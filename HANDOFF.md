@@ -87,9 +87,12 @@ Unflatten is a free, client-side application that turns 2–8 photos of one obje
 
 ## 5. Upload and deployment workflow
 
-- Upload exactly one feature ZIP to the repository's `uploads/` directory on branch `main`.
-- GitHub Actions extracts its internal paths at repository root, overwriting matching files; it then deletes the uploaded archive.
-- The workflow is displayed as **Unflatten CI and Deploy** and runs `node tests/audit.js --update-handoff-index` followed by `node tests/audit.js`, commits extracted changes, assembles the static site, and deploys it to GitHub Pages. Upload ZIP names should be URL-safe and contain no spaces.
+- Upload feature ZIP files directly inside the repository's `uploads/` directory on branch `main`. Do not put ZIPs in nested subfolders.
+- The workflow trigger is restricted to pushes on `main` that add, change, or delete `uploads/*.zip`; it only selects direct-child ZIP files with the `uploads/*.zip` pattern. It does not discover or extract ZIPs from other repository folders.
+- The workflow does not print or enumerate the repository-wide folder tree. The audit script intentionally walks tracked project files only to regenerate the complete raw URL index in this handoff.
+- GitHub Actions extracts archive paths at repository root, overwriting matching files, then deletes each processed archive.
+- The workflow is displayed as **Unflatten CI and Deploy**. The GitHub Pages `environment` is configured at the job level, not on the deploy step. The run executes `node tests/audit.js --update-handoff-index` followed by `node tests/audit.js`, commits extracted changes, assembles the static site, and deploys to GitHub Pages.
+- Use URL-safe ZIP names without spaces or percent-encoding, such as `v0.1.2-workflow-scope-fix.zip`.
 - Required repository Actions permission: **Settings → Actions → General → Workflow permissions → Read and write permissions**.
 - Optional repository secret `UNFLATTEN_PAT`: use a fine-grained token restricted to this repository with **Contents: Read and write** and **Workflows: Read and write** when a ZIP changes files under `.github/workflows/`. Without it, ordinary source-file ZIP updates continue to use `GITHUB_TOKEN`.
 - Required Pages setting: **Settings → Pages → Build and deployment → Source → GitHub Actions**.
