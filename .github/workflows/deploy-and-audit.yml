@@ -1,4 +1,5 @@
-name: Upload, Audit & Deploy
+name: Unflatten CI and Deploy
+run-name: "Unflatten CI #${{ github.run_number }} - ${{ github.event_name }}"
 
 on:
   push:
@@ -18,6 +19,7 @@ concurrency:
 
 jobs:
   process-audit-deploy:
+    name: Process upload, audit, and deploy
     runs-on: ubuntu-latest
     steps:
       - name: Check out main
@@ -25,49 +27,59 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          # UNFLATTEN_PAT is only needed when a ZIP changes workflow files.
+          token: ${{ secrets.UNFLATTEN_PAT || github.token }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: Extract uploaded ZIP packages
+      - name: Validate and extract uploaded ZIP packages
         shell: bash
         run: |
           set -euo pipefail
           shopt -s nullglob
           archives=(uploads/*.zip)
           if (( ${#archives[@]} == 0 )); then
-            echo "No upload archive found. Nothing to extract."
+            echo "No ZIP upload found. Continuing with repository audit and Pages deployment."
           else
             for archive in "${archives[@]}"; do
-              echo "Processing: ${archive}"
+              echo "Validating archive: ${archive}"
+              unzip -t "$archive"
               while IFS= read -r entry; do
                 case "$entry" in
                   /*|..|../*|*/../*|*/..|.git|.git/*)
-                    echo "Unsafe path in archive: $entry" >&2
+                    echo "::error::Unsafe path in archive: $entry" >&2
                     exit 1
                     ;;
                 esac
               done < <(unzip -Z1 "$archive")
+              echo "Extracting ${archive} into repository root"
               unzip -o "$archive" -d "$GITHUB_WORKSPACE"
               rm -f -- "$archive"
             done
           fi
+          echo "Files after extraction:"
+          find . -maxdepth 4 -type f \
+            ! -path './.git/*' ! -path './_site/*' \
+            | sort
 
-      - name: Regenerate HANDOFF raw URL index and audit repository
+      - name: Regenerate HANDOFF raw URL index
         shell: bash
         run: |
           set -euo pipefail
-          if [[ ! -f tests/audit.js ]]; then
-            echo "tests/audit.js is missing; the bootstrap archive was not extracted." >&2
-            exit 1
-          fi
+          test -f HANDOFF.md || { echo "::error::HANDOFF.md is missing after ZIP extraction."; exit 1; }
+          test -f tests/audit.js || { echo "::error::tests/audit.js is missing after ZIP extraction."; exit 1; }
           node tests/audit.js --update-handoff-index
-          node tests/audit.js
+
+      - name: Run repository syntax, path, and module audits
+        run: node tests/audit.js
 
       - name: Commit extracted files and updated HANDOFF
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -77,7 +89,10 @@ jobs:
             echo "No repository changes to commit."
           else
             git commit -m "chore: process Unflatten upload and update handoff"
-            git push origin HEAD:main
+            if ! git push origin HEAD:main; then
+              echo "::error::Could not push processed files to main. Check Settings > Actions > General > Workflow permissions and ensure Read and write permissions is selected. Also check whether branch protection blocks GitHub Actions pushes."
+              exit 1
+            fi
           fi
 
       - name: Configure GitHub Pages
