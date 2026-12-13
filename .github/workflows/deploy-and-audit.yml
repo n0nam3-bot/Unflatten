@@ -3,7 +3,8 @@ run-name: "Unflatten CI #${{ github.run_number }} - ${{ github.event_name }}"
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
     paths:
       - 'uploads/*.zip'
   workflow_dispatch:
@@ -21,13 +22,17 @@ jobs:
   process-audit-deploy:
     name: Process upload, audit, and deploy
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Check out main
         uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
-          # UNFLATTEN_PAT is only needed when a ZIP changes workflow files.
+          # A PAT is only needed when a ZIP changes a workflow file.
           token: ${{ secrets.UNFLATTEN_PAT || github.token }}
 
       - name: Set up Node.js
@@ -35,21 +40,23 @@ jobs:
         with:
           node-version: 22
 
-      - name: Validate and extract uploaded ZIP packages
+      - name: Find and extract ZIPs from uploads only
         shell: bash
         run: |
           set -euo pipefail
           shopt -s nullglob
           archives=(uploads/*.zip)
           if (( ${#archives[@]} == 0 )); then
-            echo "No ZIP upload found. Continuing with repository audit and Pages deployment."
+            echo "No direct-child ZIP files found in uploads/. No other folders are searched."
           else
+            printf 'ZIP files selected from uploads/ only:\n'
+            printf ' - %s\n' "${archives[@]}"
             for archive in "${archives[@]}"; do
-              echo "Validating archive: ${archive}"
-              unzip -t "$archive"
+              echo "Validating: ${archive}"
+              unzip -tqq "$archive"
               while IFS= read -r entry; do
                 case "$entry" in
-                  /*|..|../*|*/../*|*/..|.git|.git/*)
+                  /*|..|../*|*/../*|*/..|.git|.git/*|*/.git/*)
                     echo "::error::Unsafe path in archive: $entry" >&2
                     exit 1
                     ;;
@@ -58,19 +65,16 @@ jobs:
               echo "Extracting ${archive} into repository root"
               unzip -o "$archive" -d "$GITHUB_WORKSPACE"
               rm -f -- "$archive"
+              echo "Removed processed archive: ${archive}"
             done
           fi
-          echo "Files after extraction:"
-          find . -maxdepth 4 -type f \
-            ! -path './.git/*' ! -path './_site/*' \
-            | sort
 
       - name: Regenerate HANDOFF raw URL index
         shell: bash
         run: |
           set -euo pipefail
-          test -f HANDOFF.md || { echo "::error::HANDOFF.md is missing after ZIP extraction."; exit 1; }
-          test -f tests/audit.js || { echo "::error::tests/audit.js is missing after ZIP extraction."; exit 1; }
+          test -f HANDOFF.md || { echo "::error::HANDOFF.md is missing after extraction."; exit 1; }
+          test -f tests/audit.js || { echo "::error::tests/audit.js is missing after extraction."; exit 1; }
           node tests/audit.js --update-handoff-index
 
       - name: Run repository syntax, path, and module audits
@@ -78,8 +82,6 @@ jobs:
 
       - name: Commit extracted files and updated HANDOFF
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -90,7 +92,7 @@ jobs:
           else
             git commit -m "chore: process Unflatten upload and update handoff"
             if ! git push origin HEAD:main; then
-              echo "::error::Could not push processed files to main. Check Settings > Actions > General > Workflow permissions and ensure Read and write permissions is selected. Also check whether branch protection blocks GitHub Actions pushes."
+              echo "::error::Push failed. Enable Actions Read and write permissions; check branch protection. A ZIP that changes workflow files also needs UNFLATTEN_PAT with Workflows write access."
               exit 1
             fi
           fi
@@ -118,6 +120,3 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
-        environment:
-          name: github-pages
-          url: ${{ steps.deployment.outputs.page_url }}
