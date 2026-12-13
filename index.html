@@ -24,17 +24,22 @@
         <span class="brand-mark" aria-hidden="true">U</span>
         <span>unflatten</span>
       </a>
-      <span class="version-tag">BROWSER PREVIEW · v0.1.0</span>
+      <div class="topbar-meta">
+        <span class="version-tag">BROWSER PREVIEW · v0.1.0</span>
+        <a class="source-link" href="https://github.com/n0nam3-bot/Unflatten" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+      </div>
     </header>
 
     <section class="intro" aria-labelledby="page-title">
-      <p class="eyebrow">LOCAL 2D → 3D WORKSPACE</p>
-      <h1 id="page-title">Turn a few photos into a 3D shape.</h1>
-      <p class="intro-copy">Choose 2–8 views of the same object. Unflatten builds a coarse, colored visual-hull mesh in this browser — no account or AI API required.</p>
+      <div class="intro-heading">
+        <p class="eyebrow">LOCAL 2D → 3D WORKSPACE</p>
+        <h1 id="page-title">Turn photos into 3D.</h1>
+      </div>
+      <p class="intro-copy">Choose 2–8 views of one object. Build a coarse, colored mesh locally — no account or AI API.</p>
     </section>
 
     <section class="workspace" aria-label="3D reconstruction workspace">
-      <aside class="control-panel">
+      <aside class="control-panel" aria-label="Reconstruction controls">
         <div class="panel-heading">
           <div>
             <p class="eyebrow">01 / INPUT</p>
@@ -64,19 +69,52 @@
 
         <div class="tip-card">
           <span class="tip-icon" aria-hidden="true">i</span>
-          <p>For this preview, photograph the object against a plain, contrasting background. Images are treated as evenly spaced views around a turntable.</p>
+          <p>Use a plain, contrasting background. Views are treated as evenly spaced around a turntable.</p>
         </div>
 
         <button id="reconstruct-button" class="primary-button" type="button" disabled>
           <span>Reconstruct model</span><span aria-hidden="true">↗</span>
         </button>
         <p id="input-hint" class="input-hint">Select at least 2 photos to begin.</p>
+
+        <section class="progress-panel" aria-label="Reconstruction progress">
+          <div class="panel-heading compact-heading">
+            <div>
+              <p class="eyebrow">02 / PROCESS</p>
+              <h2>Reconstruction</h2>
+            </div>
+            <span id="progress-number" class="progress-number">0%</span>
+          </div>
+          <div class="progress-track" role="progressbar" aria-label="Reconstruction progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-track">
+            <span id="progress-fill"></span>
+          </div>
+          <p id="status-message" class="status-message" role="status" aria-live="polite">Ready when you are.</p>
+          <ol class="stage-list" aria-label="Reconstruction stages">
+            <li data-stage="segment">Segment</li>
+            <li data-stage="carve">Carve</li>
+            <li data-stage="mesh">Build mesh</li>
+          </ol>
+        </section>
+
+        <section class="export-panel" aria-label="Model exports">
+          <div class="panel-heading compact-heading">
+            <div>
+              <p class="eyebrow">03 / OUTPUT</p>
+              <h2>Export model</h2>
+            </div>
+          </div>
+          <div class="export-actions">
+            <button id="export-obj" class="secondary-button" type="button" disabled>Download .OBJ <span aria-hidden="true">↓</span></button>
+            <button id="export-glb" class="secondary-button" type="button" disabled>Download .GLB <span aria-hidden="true">↓</span></button>
+          </div>
+          <p class="export-note">Generated locally. Photos are never uploaded.</p>
+        </section>
       </aside>
 
       <section class="viewer-panel" aria-label="3D model preview">
         <div class="viewer-topline">
           <div>
-            <p class="eyebrow">02 / VIEWPORT</p>
+            <p class="eyebrow">04 / VIEWPORT</p>
             <h2>3D preview</h2>
           </div>
           <span id="model-state" class="state-pill">WAITING FOR PHOTOS</span>
@@ -90,52 +128,11 @@
           <div class="viewer-hud" aria-hidden="true"><span>ORBIT VIEW</span><span>WEBGL</span></div>
         </div>
         <div class="viewer-footer">
-          <span>Touch: one finger to orbit · two fingers to zoom/pan</span>
+          <span>Drag to orbit · Scroll or pinch to zoom</span>
           <span id="mesh-stats">No mesh</span>
         </div>
       </section>
     </section>
-
-    <section class="bottom-grid" aria-label="Reconstruction status and exports">
-      <section class="progress-panel">
-        <div class="panel-heading compact-heading">
-          <div>
-            <p class="eyebrow">03 / PROCESS</p>
-            <h2>Reconstruction</h2>
-          </div>
-          <span id="progress-number" class="progress-number">0%</span>
-        </div>
-        <div class="progress-track" role="progressbar" aria-label="Reconstruction progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-track">
-          <span id="progress-fill"></span>
-        </div>
-        <p id="status-message" class="status-message" role="status" aria-live="polite">Ready when you are.</p>
-        <ol class="stage-list" aria-label="Reconstruction stages">
-          <li data-stage="segment">Segment photos</li>
-          <li data-stage="carve">Carve visual hull</li>
-          <li data-stage="mesh">Build surface mesh</li>
-        </ol>
-      </section>
-
-      <section class="export-panel">
-        <div class="panel-heading compact-heading">
-          <div>
-            <p class="eyebrow">04 / OUTPUT</p>
-            <h2>Export model</h2>
-          </div>
-          <span class="step-dot">04</span>
-        </div>
-        <div class="export-actions">
-          <button id="export-obj" class="secondary-button" type="button" disabled>Download .OBJ <span aria-hidden="true">↓</span></button>
-          <button id="export-glb" class="secondary-button" type="button" disabled>Download .GLB <span aria-hidden="true">↓</span></button>
-        </div>
-        <p class="export-note">Exports are generated locally from the reconstructed mesh. No photos are uploaded.</p>
-      </section>
-    </section>
-
-    <footer class="footer">
-      <span>UNFLATTEN · FREE · CLIENT-SIDE</span>
-      <a href="https://github.com/n0nam3-bot/Unflatten" target="_blank" rel="noreferrer">Source on GitHub ↗</a>
-    </footer>
   </main>
 </body>
 </html>
