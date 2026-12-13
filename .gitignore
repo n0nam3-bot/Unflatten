@@ -1,0 +1,8 @@
+# GitHub Pages build output
+_site/
+
+# Local editor and operating-system files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
