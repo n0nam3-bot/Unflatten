@@ -69,18 +69,18 @@ jobs:
             done
           fi
 
-      - name: Regenerate HANDOFF raw URL index
+      - name: Regenerate dedicated raw file URL index
         shell: bash
         run: |
           set -euo pipefail
-          test -f HANDOFF.md || { echo "::error::HANDOFF.md is missing after extraction."; exit 1; }
+          test -f FILE_INDEX.md || { echo "::error::FILE_INDEX.md is missing after extraction."; exit 1; }
           test -f tests/audit.js || { echo "::error::tests/audit.js is missing after extraction."; exit 1; }
-          node tests/audit.js --update-handoff-index
+          node tests/audit.js --update-file-index
 
       - name: Run repository syntax, path, and module audits
         run: node tests/audit.js
 
-      - name: Commit extracted files and updated HANDOFF
+      - name: Commit extracted files and updated documentation index
         shell: bash
         run: |
           set -euo pipefail
@@ -90,7 +90,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "No repository changes to commit."
           else
-            git commit -m "chore: process Unflatten upload and update handoff"
+            git commit -m "chore: process Unflatten upload and update file index"
             if ! git push origin HEAD:main; then
               echo "::error::Push failed. Enable Actions Read and write permissions; check branch protection. A ZIP that changes workflow files also needs UNFLATTEN_PAT with Workflows write access."
               exit 1

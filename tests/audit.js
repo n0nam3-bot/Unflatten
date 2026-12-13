@@ -7,8 +7,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OWNER = 'n0nam3-bot';
 const REPOSITORY = 'Unflatten';
 const BRANCH = 'main';
-const INDEX_START = '<!-- RAW_CODE_URL_INDEX:START -->';
-const INDEX_END = '<!-- RAW_CODE_URL_INDEX:END -->';
+const INDEX_START = '<!-- RAW_FILE_URL_INDEX:START -->';
+const INDEX_END = '<!-- RAW_FILE_URL_INDEX:END -->';
 const errors = [];
 const warnings = [];
 
@@ -83,26 +83,50 @@ function validateBalanced(source, file) {
   }
 }
 
-function updateHandoffIndex(allFiles) {
-  const handoffPath = path.join(ROOT, 'HANDOFF.md');
-  if (!fs.existsSync(handoffPath)) {
-    fail('HANDOFF.md is missing; cannot regenerate the raw URL index.');
-    return;
-  }
-  const source = fs.readFileSync(handoffPath, 'utf8');
-  const start = source.indexOf(INDEX_START);
-  const end = source.indexOf(INDEX_END);
-  if (start < 0 || end < 0 || end <= start) {
-    fail('HANDOFF.md raw URL index markers are missing or out of order.');
-    return;
-  }
-  const index = allFiles
+function buildFileIndexEntries(allFiles) {
+  return [...allFiles]
     .sort((a, b) => a.localeCompare(b))
     .map((file) => `- \`${file}\` — https://raw.githubusercontent.com/${OWNER}/${REPOSITORY}/${BRANCH}/${file}`)
     .join('\n');
-  const replacement = `${INDEX_START}\n${index}\n${INDEX_END}`;
+}
+
+function updateFileIndex(allFiles) {
+  const indexPath = path.join(ROOT, 'FILE_INDEX.md');
+  if (!fs.existsSync(indexPath)) {
+    fail('FILE_INDEX.md is missing; cannot regenerate the raw URL index.');
+    return;
+  }
+  const source = fs.readFileSync(indexPath, 'utf8');
+  const start = source.indexOf(INDEX_START);
+  const end = source.indexOf(INDEX_END);
+  if (start < 0 || end < 0 || end <= start) {
+    fail('FILE_INDEX.md raw URL index markers are missing or out of order.');
+    return;
+  }
+  const entries = buildFileIndexEntries(allFiles);
+  const replacement = `${INDEX_START}\n${entries}\n${INDEX_END}`;
   const updated = `${source.slice(0, start)}${replacement}${source.slice(end + INDEX_END.length)}`;
-  fs.writeFileSync(handoffPath, updated);
+  fs.writeFileSync(indexPath, updated);
+}
+
+function validateFileIndex(allFiles) {
+  const indexPath = path.join(ROOT, 'FILE_INDEX.md');
+  if (!fs.existsSync(indexPath)) {
+    fail('FILE_INDEX.md is missing; the repository raw URL index cannot be checked.');
+    return;
+  }
+  const source = fs.readFileSync(indexPath, 'utf8');
+  const start = source.indexOf(INDEX_START);
+  const end = source.indexOf(INDEX_END);
+  if (start < 0 || end < 0 || end <= start) {
+    fail('FILE_INDEX.md raw URL index markers are missing or out of order.');
+    return;
+  }
+  const actual = source.slice(start + INDEX_START.length, end).trim();
+  const expected = buildFileIndexEntries(allFiles);
+  if (actual !== expected) {
+    fail('FILE_INDEX.md is stale. Run node tests/audit.js --update-file-index to regenerate it.');
+  }
 }
 
 async function checkModuleExports() {
@@ -126,11 +150,14 @@ async function checkModuleExports() {
 
 async function main() {
   const allFiles = walk(ROOT).sort((a, b) => a.localeCompare(b));
-  const updateIndex = process.argv.includes('--update-handoff-index');
+  const updateIndex = process.argv.includes('--update-file-index') || process.argv.includes('--update-handoff-index');
   const required = [
     '.github/workflows/deploy-and-audit.yml',
     'uploads/.gitkeep',
     'HANDOFF.md',
+    'README.md',
+    'ROADMAP.md',
+    'FILE_INDEX.md',
     'index.html',
     'styles.css',
     'src/ui/app.js',
@@ -198,7 +225,8 @@ async function main() {
     }
   }
 
-  if (updateIndex) updateHandoffIndex(allFiles);
+  if (updateIndex) updateFileIndex(allFiles);
+  validateFileIndex(allFiles);
   await checkModuleExports();
 
   if (errors.length) {
@@ -209,7 +237,8 @@ async function main() {
   }
   console.log(`UNFLATTEN AUDIT PASSED — ${allFiles.length} repository files checked.`);
   console.log('✓ Required files, HTML references, CSS delimiters, JS syntax, relative imports, and core exports are valid.');
-  if (updateIndex) console.log('✓ HANDOFF.md raw URL index regenerated.');
+  if (updateIndex) console.log('✓ FILE_INDEX.md raw URL index regenerated.');
+  console.log('✓ FILE_INDEX.md matches the current repository file tree.');
   for (const warning of warnings) console.warn(`WARNING: ${warning}`);
 }
 

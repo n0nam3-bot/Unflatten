@@ -1,123 +1,103 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Version:** v0.1.0 · **Status:** Bootstrap shell and deterministic visual-hull preview
-> **Repository:** `n0nam3-bot/Unflatten` · **Default branch:** `main`
-> **Deployment:** GitHub Pages · static browser application · no backend
+> **Application baseline:** v0.1.0 · **Current capability:** browser-side turntable visual-hull prototype
+> **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages
+> **Purpose of this file:** required AI/agent entry point, navigation map, and non-negotiable project guardrails.
 
-## 1. Current version & project status
+## Start here — required reading order
 
-Unflatten is a free, client-side application that turns 2–8 photos of one object into a coarse 3D visual-hull mesh. The v0.1.0 release establishes the responsive UI, Three.js viewport, browser-side silhouette carving, vertex-color mesh generation, OBJ/GLB download, automated audit workflow, and this handoff index.
+Every new AI/agent session must read the following live files from the repository's `main` branch before proposing or changing code:
 
-**Important accuracy statement:** v0.1.0 is a turntable-style visual-hull prototype, not full photogrammetry and not a general single-image-to-3D system. The current algorithm assumes approximately evenly spaced views around a stationary object, a similar camera elevation, and a plain contrasting background. It does not estimate camera poses or recover concave details hidden from all silhouettes. Keep these limitations visible until the corresponding algorithms are implemented and tested.
+1. **This file — `HANDOFF.md`:** onboarding rules, architecture invariants, current repository map, and delivery requirements.
+2. **[`README.md`](README.md):** product purpose, current user-facing capability, limitations, setup, permissions, and upload/deployment workflow.
+3. **[`ROADMAP.md`](ROADMAP.md):** authoritative completed, in-progress, and upcoming engineering work. Do not duplicate or invent roadmap status elsewhere.
+4. **[`FILE_INDEX.md`](FILE_INDEX.md):** generated raw GitHub URL index for every project file. Use it to locate and fetch live source files; do not assume that remembered paths or prior-chat snapshots are current.
+5. **[`docs/reconstruction-pipeline.md`](docs/reconstruction-pipeline.md):** current reconstruction stages, coordinate math, assumptions, known failure cases, and planned algorithm expansion.
+6. **[`.github/workflows/deploy-and-audit.yml`](.github/workflows/deploy-and-audit.yml):** actual ZIP trigger, archive-selection scope, extraction behavior, audit, commit, and Pages deployment.
+7. **[`tests/audit.js`](tests/audit.js):** exact automated checks and generated file-index behavior.
 
-### Implemented
+After reading these documents, inspect the latest commit/tree and fetch the specific source modules relevant to the task using the URLs in `FILE_INDEX.md`. Read imports and callers before changing an API. The index is navigation, not a substitute for inspecting implementation details.
 
-- Mobile-first and desktop-responsive static app shell.
-- Multi-image picker for 2–8 photos.
-- Perimeter-color foreground segmentation with adjustable tolerance.
-- Deterministic voxel visual-hull carving with incremental progress reporting.
-- Exposed-face mesh generation and approximate vertex-color sampling.
-- Three.js orbit/zoom viewport with touch controls.
-- OBJ and binary GLB exports.
-- GitHub Actions upload extraction, audit, HANDOFF index regeneration, commit, and Pages deployment.
-- Node-based syntax, local-path, module-import, and export smoke audits.
+## Sources of truth — keep responsibilities separate
 
-### In progress
+| File | Owns this information |
+|---|---|
+| `HANDOFF.md` | AI onboarding, architecture invariants, file navigation, delivery protocol |
+| `README.md` | What the app is, current user experience, limitations, setup, permissions, usage |
+| `ROADMAP.md` | Completed/in-progress/upcoming feature status and acceptance criteria |
+| `FILE_INDEX.md` | Automatically generated raw URLs for all repository files |
+| `docs/reconstruction-pipeline.md` | Reconstruction algorithm, equations, assumptions, and technical limitations |
+| `.github/workflows/deploy-and-audit.yml` | Actual automation and deployment behavior |
+| `tests/audit.js` | Actual automated integrity checks |
 
-- Robust foreground mask cleanup and user-editable silhouettes.
-- Mobile performance profiling at larger voxel resolutions.
-- Better color projection and watertight topology validation.
+Do not copy the entire roadmap or raw URL list into this file. Link to the dedicated documents and keep this handoff focused on agent navigation and invariants.
 
-## 2. Architecture & invariants
+## Current project state
 
-- **100% client-side reconstruction.** Never add a paid generator, hosted inference service, API key, user account, or required backend.
-- Keep the app static and GitHub Pages compatible. Use native HTML/CSS/ES modules. No bundler or build step is required.
-- Three.js is loaded as a pinned static ESM dependency from jsDelivr. It is a rendering/export library, not a reconstruction API. The viewer requires network access to fetch that library unless it is vendored in a later release.
-- Keep source modules small and separated by responsibility: reconstruction in `src/core/`, interface in `src/ui/`, reusable processing/export helpers in `src/utils/`.
-- Preserve touch-friendly controls, accessible status/progress messages, and conservative mobile defaults.
-- Never label the visual-hull result as complete photogrammetry. Document assumptions and failure cases.
-- Exports must be generated from the same in-memory geometry shown in the viewport.
-- All input photos remain in the browser; do not upload them or persist them without an explicit product decision.
-- Every shipped change must pass `node tests/audit.js` and be delivered as one ZIP with repository-relative paths.
+Unflatten currently accepts 2–8 photos and performs perimeter-color segmentation plus deterministic voxel visual-hull carving. It renders the resulting mesh in Three.js and can export OBJ or binary GLB. The algorithm assumes ordered, approximately evenly spaced turntable views, similar camera elevation, and a reasonably contrasting background. It does not estimate camera poses, infer unseen concavities, create UV textures, or provide a general single-image-to-3D model.
 
-## 3. Complete roadmap
+Treat these as hard capability boundaries. Never describe planned photogrammetry stages as already implemented. The status of individual roadmap tasks is maintained only in `ROADMAP.md`.
 
-### Completed — v0.1.0
+## Architecture invariants
 
-- [x] Repository structure and GitHub Pages workflow.
-- [x] Upload ZIP processing and automatic cleanup.
-- [x] HANDOFF raw file URL index generator.
-- [x] Static mobile/desktop app shell and Three.js viewport.
-- [x] Multi-photo selection and reconstruction progress.
-- [x] Perimeter segmentation and turntable visual-hull carving scaffold.
-- [x] Voxel boundary mesh and approximate vertex colors.
-- [x] OBJ and GLB download path.
-- [x] Syntax, link, import, and core export audits.
+- **Free and local:** reconstruction must run in the visitor's browser. No paid AI generator, hosted inference API, required account, API key, upload server, or backend may be introduced.
+- **Static deployment:** preserve GitHub Pages compatibility using native HTML, CSS, and JavaScript ES modules. No bundler/build system is required for the app.
+- **Rendering vs reconstruction:** Three.js is for viewport/rendering/export. It is not the reconstruction engine. It is loaded as a pinned ESM dependency from jsDelivr, so initial viewer load currently requires network access for that dependency.
+- **Privacy:** input photos stay in the browser. Do not transmit, persist, or analyze them through external services.
+- **Mobile-first:** protect memory and responsiveness; preserve touch controls, accessible progress/error feedback, and safe resolution defaults.
+- **Honest geometry claims:** visual hull, camera geometry, depth fusion, manifold mesh validation, and UV texture projection are distinct capabilities. Claim each only after implementation and tests.
+- **Export consistency:** OBJ and GLB must represent the same in-memory geometry shown in the viewport.
+- **Modular boundaries:** reconstruction in `src/core/`, UI orchestration in `src/ui/`, reusable image/mesh helpers in `src/utils/`, technical specifications in `docs/`.
+- **Validation:** every delivery must pass `node tests/audit.js`; new algorithms require deterministic tests and representative fixtures where practical.
 
-### In progress — v0.2.0
+## Repository map
 
-- [ ] Connected-component filtering, silhouette hole filling, and mask preview/editing.
-- [ ] Per-view angle controls rather than assuming equal spacing.
-- [ ] Voxel occupancy diagnostics and user-adjustable resolution with memory limits.
-- [ ] Automated mesh manifold / boundary-edge tests and OBJ/GLB fixture tests.
-- [ ] Better face-aware color projection and texture alignment.
+- `index.html`, `styles.css` — static application entry and responsive styling.
+- `src/core/` — core reconstruction algorithm and stages.
+- `src/ui/` — photo input, status/progress, viewer, user controls.
+- `src/utils/` — image processing and mesh encoders/exporters.
+- `docs/` — mathematical and architectural specifications.
+- `tests/` — Node-based syntax, path, module, export, and repository-index audits.
+- `.github/workflows/` — upload, audit, commit, and deployment automation.
+- `uploads/` — dropzone for ZIP archives placed directly in this folder.
 
-### Upcoming — v0.3.0 and beyond
+Use `FILE_INDEX.md` for the complete file list and raw URLs rather than maintaining a second manual list here.
 
-- [ ] Feature detection and descriptor matching (ORB-style, implemented locally).
-- [ ] Robust feature matching and epipolar outlier rejection.
-- [ ] Camera intrinsics / extrinsics estimation and bundle adjustment.
-- [ ] Multi-view stereo depth estimation and depth-map fusion.
-- [ ] Marching Cubes or dual contouring with surface cleanup and normal generation.
-- [ ] UV unwrapping, texture atlas generation, and photo projection.
-- [ ] Point-cloud import/export and mesh decimation.
-- [ ] Web Worker processing, cancellation, and progressive preview for mobile.
-- [ ] Optional camera calibration / scale reference workflow.
+## ZIP-only delivery protocol
 
-## 4. Next AI chat session — mandatory onboarding
+The user works from GitHub Mobile/Web and does not manually edit source files or use a local terminal. Follow these rules:
 
-1. Read this entire `HANDOFF.md` from the live `main` branch before editing anything.
-2. Inspect the current raw file URL index below and fetch the live source for every file relevant to the task. Do not rely on a previous chat's code snapshot.
-3. Verify the current branch, latest commit, and deployed app state before making assumptions.
-4. Preserve the architecture invariants above. Work on the highest-value roadmap item that can be completed without destabilizing the current app.
-5. Do not ask the user to paste code, edit files manually, run a terminal, or upload source files into chat. Delivery is a single downloadable ZIP containing only changed/new files at their exact repository paths.
-6. Use URL-safe ZIP names with no spaces or percent-encoding: `vX.Y.Z-short-feature-or-fix.zip` (example: `v0.1.1-unflatten-workflow-fix.zip`).
-7. Run `node tests/audit.js` and any new deterministic tests before delivery. Report limitations honestly; never claim an algorithm works beyond its implemented assumptions.
-8. The user uploads each ZIP to `/uploads/` on `main`. The Actions workflow extracts it, removes the archive, runs audits, rebuilds this index, commits, and deploys Pages.
+1. Never ask the user to paste code or upload source files into chat.
+2. Deliver code/documentation updates as one downloadable ZIP. Include only changed/new files, with exact repository-relative paths inside the archive; do not add an enclosing project folder.
+3. Use a URL-safe filename with no spaces or percent encoding: `vX.Y.Z-short-feature-name.zip` (example: `v0.1.3-project-docs-and-agent-handoff.zip`).
+4. The user uploads the ZIP directly into `/uploads/` on `main` and commits it. Never ask them to place archives in nested folders.
+5. Do not deliver a workflow change without understanding that the currently active workflow performs the extraction; preserve compatibility where possible.
+6. Explicitly list obsolete paths under **FILES TO DELETE**. Omit that section when no files become obsolete.
+7. Report audit results, file changes, API/AI/token usage, and any new/changed configuration. Keep the final response brief and operational.
 
-## 5. Upload and deployment workflow
+## Upload workflow behavior
 
-- Upload feature ZIP files directly inside the repository's `uploads/` directory on branch `main`. Do not put ZIPs in nested subfolders.
-- The workflow trigger is restricted to pushes on `main` that add, change, or delete `uploads/*.zip`; it only selects direct-child ZIP files with the `uploads/*.zip` pattern. It does not discover or extract ZIPs from other repository folders.
-- The workflow does not print or enumerate the repository-wide folder tree. The audit script intentionally walks tracked project files only to regenerate the complete raw URL index in this handoff.
-- GitHub Actions extracts archive paths at repository root, overwriting matching files, then deletes each processed archive.
-- The workflow is displayed as **Unflatten CI and Deploy**. The GitHub Pages `environment` is configured at the job level, not on the deploy step. The run executes `node tests/audit.js --update-handoff-index` followed by `node tests/audit.js`, commits extracted changes, assembles the static site, and deploys to GitHub Pages.
-- Use URL-safe ZIP names without spaces or percent-encoding, such as `v0.1.2-workflow-scope-fix.zip`.
-- Required repository Actions permission: **Settings → Actions → General → Workflow permissions → Read and write permissions**.
-- Optional repository secret `UNFLATTEN_PAT`: use a fine-grained token restricted to this repository with **Contents: Read and write** and **Workflows: Read and write** when a ZIP changes files under `.github/workflows/`. Without it, ordinary source-file ZIP updates continue to use `GITHUB_TOKEN`.
-- Required Pages setting: **Settings → Pages → Build and deployment → Source → GitHub Actions**.
-- The initial empty-repository bootstrap has a first-install constraint: GitHub Actions cannot run a workflow that is only inside an unextracted ZIP. The workflow file and `uploads/.gitkeep` must exist in a first repository commit before the first upload ZIP can trigger it. This must be seeded once (the initial delivery package contains both files); after that, ZIP-only updates work normally.
+The active workflow is named **Unflatten CI and Deploy**. It is triggered by pushes to `main` matching `uploads/*.zip`. Both the path trigger and the shell glob are scoped to ZIP files directly inside `uploads/`; nested directories and ZIPs elsewhere in the repository are not upload sources.
 
-## 6. Raw Code URL Index
+For each selected archive, the workflow validates ZIP integrity and rejects unsafe traversal paths, extracts the archive into the repository root, and removes the processed ZIP. It then runs the file-index generator and audit, commits the resulting files, assembles the static Pages artifact, and deploys it. The full current implementation is in the workflow file linked above; never assume prose here overrides executable workflow configuration.
 
-The URLs below use GitHub's actual raw-content host (`raw.githubusercontent.com`) so files can be fetched as plain text. This is the valid raw-file URL form for this repository.
+The generated raw URL list belongs in `FILE_INDEX.md`, not in this handoff. The workflow runs `node tests/audit.js --update-file-index`; `node tests/audit.js` then verifies that the index matches the current repository tree. The older `--update-handoff-index` flag remains accepted as a compatibility alias.
 
-<!-- RAW_CODE_URL_INDEX:START -->
-- `.github/workflows/deploy-and-audit.yml` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/.github/workflows/deploy-and-audit.yml
-- `.gitignore` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/.gitignore
-- `docs/reconstruction-pipeline.md` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/docs/reconstruction-pipeline.md
-- `HANDOFF.md` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/HANDOFF.md
-- `index.html` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/index.html
-- `package.json` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/package.json
-- `src/core/reconstructor.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/core/reconstructor.js
-- `src/ui/app.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/ui/app.js
-- `src/utils/image-processing.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/utils/image-processing.js
-- `src/utils/mesh-exporters.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/utils/mesh-exporters.js
-- `styles.css` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/styles.css
-- `tests/audit.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/audit.js
-- `uploads/.gitkeep` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/uploads/.gitkeep
-<!-- RAW_CODE_URL_INDEX:END -->
+## Repository settings
 
----
+- Actions: **Settings → Actions → General → Workflow permissions → Read and write permissions**.
+- Pages: **Settings → Pages → Build and deployment → Source → GitHub Actions**.
+- Optional `UNFLATTEN_PAT` repository secret: fine-grained token limited to this repository with Contents read/write and Workflows read/write, used when an uploaded package changes a workflow file and the default token cannot update it.
+- Never put credentials in source files or ZIP packages.
 
-**Current release target:** v0.2.0 — improve visual-hull robustness, segmentation controls, and mesh validation before starting camera-pose estimation.
+## Required close-out for every task
+
+Before creating a ZIP:
+
+1. Compare the latest `main` commit and file tree with the supplied task context.
+2. Read the relevant current source and all direct imports/callers from `FILE_INDEX.md`.
+3. Update `ROADMAP.md` only when implementation status genuinely changes; update `README.md` when user-facing setup/capabilities change; update technical specs when algorithm behavior changes.
+4. Keep `HANDOFF.md` navigation and guardrails current without duplicating other documents.
+5. Ensure new/changed files are represented in `FILE_INDEX.md` by running the generator.
+6. Run the full repository audit and any targeted tests; inspect the ZIP contents and paths.
+7. Provide one URL-safe downloadable ZIP and a concise summary of changed files, validation, API/AI usage, configuration changes, and obsolete files (if any).
