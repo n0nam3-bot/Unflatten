@@ -10,7 +10,6 @@ const BRANCH = 'main';
 const INDEX_START = '<!-- RAW_FILE_URL_INDEX:START -->';
 const INDEX_END = '<!-- RAW_FILE_URL_INDEX:END -->';
 const errors = [];
-const warnings = [];
 
 function walk(directory, relative = '') {
   const entries = fs.readdirSync(directory, { withFileTypes: true });
@@ -30,7 +29,9 @@ function fail(message) {
 }
 
 function isExternal(reference) {
-  return /^(?:[a-z]+:)?\/\//i.test(reference) || reference.startsWith('data:') || reference.startsWith('blob:') || reference.startsWith('mailto:') || reference.startsWith('tel:') || reference.startsWith('#');
+  return /^(?:[a-z]+:)?\/\//i.test(reference)
+    || /^(?:data|blob|mailto|tel):/i.test(reference)
+    || reference.startsWith('#');
 }
 
 function resolveLocalReference(fromFile, reference) {
@@ -45,11 +46,12 @@ function resolveLocalReference(fromFile, reference) {
 function validateBalanced(source, file) {
   let braces = 0;
   let parentheses = 0;
-  let bracket = 0;
+  let brackets = 0;
   let quote = null;
   let escaped = false;
   let lineComment = false;
   let blockComment = false;
+
   for (let index = 0; index < source.length; index += 1) {
     const current = source[index];
     const next = source[index + 1];
@@ -74,11 +76,11 @@ function validateBalanced(source, file) {
     if (current === '}') braces -= 1;
     if (current === '(') parentheses += 1;
     if (current === ')') parentheses -= 1;
-    if (current === '[') bracket += 1;
-    if (current === ']') bracket -= 1;
-    if (braces < 0 || parentheses < 0 || bracket < 0) break;
+    if (current === '[') brackets += 1;
+    if (current === ']') brackets -= 1;
+    if (braces < 0 || parentheses < 0 || brackets < 0) break;
   }
-  if (braces !== 0 || parentheses !== 0 || bracket !== 0 || quote || blockComment) {
+  if (braces !== 0 || parentheses !== 0 || brackets !== 0 || quote || blockComment) {
     fail(`Unbalanced syntax delimiters in ${path.relative(ROOT, file)}`);
   }
 }
@@ -100,51 +102,83 @@ function updateFileIndex(allFiles) {
   const start = source.indexOf(INDEX_START);
   const end = source.indexOf(INDEX_END);
   if (start < 0 || end < 0 || end <= start) {
-    fail('FILE_INDEX.md raw URL index markers are missing or out of order.');
+    fail('FILE_INDEX.md raw URL markers are missing or out of order.');
     return;
   }
   const entries = buildFileIndexEntries(allFiles);
   const replacement = `${INDEX_START}\n${entries}\n${INDEX_END}`;
-  const updated = `${source.slice(0, start)}${replacement}${source.slice(end + INDEX_END.length)}`;
-  fs.writeFileSync(indexPath, updated);
+  fs.writeFileSync(indexPath, `${source.slice(0, start)}${replacement}${source.slice(end + INDEX_END.length)}`);
 }
 
 function validateFileIndex(allFiles) {
   const indexPath = path.join(ROOT, 'FILE_INDEX.md');
   if (!fs.existsSync(indexPath)) {
-    fail('FILE_INDEX.md is missing; the repository raw URL index cannot be checked.');
+    fail('FILE_INDEX.md is missing; raw URL index cannot be verified.');
     return;
   }
   const source = fs.readFileSync(indexPath, 'utf8');
   const start = source.indexOf(INDEX_START);
   const end = source.indexOf(INDEX_END);
   if (start < 0 || end < 0 || end <= start) {
-    fail('FILE_INDEX.md raw URL index markers are missing or out of order.');
+    fail('FILE_INDEX.md raw URL markers are missing or out of order.');
     return;
   }
   const actual = source.slice(start + INDEX_START.length, end).trim();
   const expected = buildFileIndexEntries(allFiles);
-  if (actual !== expected) {
-    fail('FILE_INDEX.md is stale. Run node tests/audit.js --update-file-index to regenerate it.');
+  if (actual !== expected) fail('FILE_INDEX.md is stale. Run node tests/audit.js --update-file-index to regenerate it.');
+}
+
+function validateHtml(html, htmlPath) {
+  for (const match of html.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/gi)) {
+    resolveLocalReference(htmlPath, match[1]);
+  }
+  const ids = [...html.matchAll(/\bid\s*=\s*["']([^"']+)["']/gi)].map((match) => match[1]);
+  if (new Set(ids).size !== ids.length) fail('index.html contains duplicate element IDs.');
+  if (!/<html\b/i.test(html) || !/<\/html>/i.test(html)) fail('index.html is missing its document boundary.');
+
+  const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+  const tagStack = [];
+  for (const match of html.matchAll(/<!--[\s\S]*?-->|<\/?([a-z][a-z0-9-]*)\b[^>]*>/gi)) {
+    if (match[0].startsWith('<!--')) continue;
+    const tag = match[1].toLowerCase();
+    if (/^<\//.test(match[0])) {
+      const openTag = tagStack.pop();
+      if (openTag !== tag) fail(`HTML tag mismatch in index.html: expected </${openTag || 'none'}> but found </${tag}>.`);
+    } else if (!/\/>$/.test(match[0]) && !voidTags.has(tag)) tagStack.push(tag);
+  }
+  if (tagStack.length) fail(`index.html has unclosed HTML tags: ${tagStack.join(', ')}.`);
+
+  const importMap = html.match(/<script\s+type=["']importmap["'][^>]*>([\s\S]*?)<\/script>/i);
+  if (!importMap) fail('index.html is missing its Three.js import map.');
+  else {
+    try { JSON.parse(importMap[1]); }
+    catch (error) { fail(`Invalid import map JSON: ${error.message}`); }
   }
 }
 
-async function checkModuleExports() {
+async function validateModuleExports() {
   const expected = [
     ['src/core/reconstructor.js', ['reconstructFromImages', 'getReconstructionStages']],
-    ['src/utils/image-processing.js', ['createSilhouetteMask', 'prepareViewSilhouettes']],
+    ['src/utils/image-processing.js', ['createSilhouetteMask', 'prepareViewSilhouettes', 'cleanSilhouetteMask']],
     ['src/utils/mesh-exporters.js', ['meshToOBJ', 'createBufferGeometry', 'downloadOBJ', 'downloadGLB']]
   ];
   for (const [relative, exportsNeeded] of expected) {
-    const absolute = path.join(ROOT, relative);
     try {
-      const loaded = await import(pathToFileURL(absolute).href);
-      for (const name of exportsNeeded) {
-        if (!(name in loaded)) fail(`${relative} is missing expected export: ${name}`);
-      }
+      const loaded = await import(pathToFileURL(path.join(ROOT, relative)).href);
+      for (const name of exportsNeeded) if (!(name in loaded)) fail(`${relative} is missing expected export: ${name}`);
     } catch (error) {
       fail(`Could not import ${relative}: ${error.message}`);
     }
+  }
+}
+
+async function runTests() {
+  try {
+    const { runSilhouetteCleanupTests } = await import('./silhouette-cleanup.test.js');
+    const result = await runSilhouetteCleanupTests();
+    console.log(`✓ Silhouette cleanup unit tests passed (${result.componentCount} components, ${result.removedPixelCount} noise pixels removed, ${result.filledHolePixels} pinhole pixels filled).`);
+  } catch (error) {
+    fail(`Silhouette cleanup unit tests failed: ${error.stack || error.message}`);
   }
 }
 
@@ -152,66 +186,21 @@ async function main() {
   const allFiles = walk(ROOT).sort((a, b) => a.localeCompare(b));
   const updateIndex = process.argv.includes('--update-file-index') || process.argv.includes('--update-handoff-index');
   const required = [
-    '.github/workflows/deploy-and-audit.yml',
-    'uploads/.gitkeep',
-    'HANDOFF.md',
-    'README.md',
-    'ROADMAP.md',
-    'FILE_INDEX.md',
-    'index.html',
-    'styles.css',
-    'src/ui/app.js',
-    'src/core/reconstructor.js',
-    'src/utils/image-processing.js',
-    'src/utils/mesh-exporters.js',
-    'tests/audit.js',
-    'package.json'
+    '.github/workflows/deploy-and-audit.yml', 'uploads/.gitkeep', 'HANDOFF.md', 'README.md', 'ROADMAP.md',
+    'FILE_INDEX.md', 'index.html', 'styles.css', 'src/ui/app.js', 'src/core/reconstructor.js',
+    'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'tests/audit.js',
+    'tests/silhouette-cleanup.test.js', 'package.json'
   ];
-  for (const file of required) {
-    if (!fs.existsSync(path.join(ROOT, file))) fail(`Required project file is missing: ${file}`);
-  }
+  for (const file of required) if (!fs.existsSync(path.join(ROOT, file))) fail(`Required project file is missing: ${file}`);
 
   const htmlPath = path.join(ROOT, 'index.html');
+  if (fs.existsSync(htmlPath)) validateHtml(fs.readFileSync(htmlPath, 'utf8'), htmlPath);
   const cssPath = path.join(ROOT, 'styles.css');
-  if (fs.existsSync(htmlPath)) {
-    const html = fs.readFileSync(htmlPath, 'utf8');
-    for (const match of html.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/gi)) {
-      resolveLocalReference(htmlPath, match[1]);
-    }
-    const ids = [...html.matchAll(/\bid\s*=\s*["']([^"']+)["']/gi)].map((match) => match[1]);
-    if (new Set(ids).size !== ids.length) fail('index.html contains duplicate element IDs.');
-    if (!/<html\b/i.test(html) || !/<\/html>/i.test(html)) fail('index.html is missing its document boundary.');
-    const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
-    const tagStack = [];
-    for (const match of html.matchAll(/<!--[\s\S]*?-->|<\/?([a-z][a-z0-9-]*)\b[^>]*>/gi)) {
-      if (match[0].startsWith('<!--')) continue;
-      const tag = match[1].toLowerCase();
-      const isClosing = /^<\//.test(match[0]);
-      const isSelfClosing = /\/>$/.test(match[0]);
-      if (isClosing) {
-        const openTag = tagStack.pop();
-        if (openTag !== tag) fail(`HTML tag mismatch in index.html: expected </${openTag || 'none'}> but found </${tag}>.`);
-      } else if (!isSelfClosing && !voidTags.has(tag)) {
-        tagStack.push(tag);
-      }
-    }
-    if (tagStack.length) fail(`index.html has unclosed HTML tags: ${tagStack.join(', ')}.`);
-    const importMap = html.match(/<script\s+type=["']importmap["'][^>]*>([\s\S]*?)<\/script>/i);
-    if (!importMap) fail('index.html is missing its Three.js import map.');
-    else {
-      try { JSON.parse(importMap[1]); } catch (error) { fail(`Invalid import map JSON: ${error.message}`); }
-    }
-  }
-
   if (fs.existsSync(cssPath)) {
     const css = fs.readFileSync(cssPath, 'utf8');
     validateBalanced(css, cssPath);
-    for (const match of css.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/gi)) {
-      resolveLocalReference(cssPath, match[1].trim());
-    }
-    for (const match of css.matchAll(/@import\s+["']([^"']+)["']/gi)) {
-      resolveLocalReference(cssPath, match[1]);
-    }
+    for (const match of css.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/gi)) resolveLocalReference(cssPath, match[1].trim());
+    for (const match of css.matchAll(/@import\s+["']([^"']+)["']/gi)) resolveLocalReference(cssPath, match[1]);
   }
 
   for (const relative of allFiles.filter((file) => file.endsWith('.js'))) {
@@ -227,7 +216,8 @@ async function main() {
 
   if (updateIndex) updateFileIndex(allFiles);
   validateFileIndex(allFiles);
-  await checkModuleExports();
+  await validateModuleExports();
+  await runTests();
 
   if (errors.length) {
     console.error(`\nUNFLATTEN AUDIT FAILED (${errors.length} error(s))`);
@@ -236,10 +226,8 @@ async function main() {
     return;
   }
   console.log(`UNFLATTEN AUDIT PASSED — ${allFiles.length} repository files checked.`);
-  console.log('✓ Required files, HTML references, CSS delimiters, JS syntax, relative imports, and core exports are valid.');
+  console.log('✓ Required files, HTML references, CSS delimiters, JavaScript syntax, relative imports, core exports, and FILE_INDEX.md are valid.');
   if (updateIndex) console.log('✓ FILE_INDEX.md raw URL index regenerated.');
-  console.log('✓ FILE_INDEX.md matches the current repository file tree.');
-  for (const warning of warnings) console.warn(`WARNING: ${warning}`);
 }
 
 main().catch((error) => {

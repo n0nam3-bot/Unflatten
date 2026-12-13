@@ -2,7 +2,7 @@
 
 This document is the authoritative implementation roadmap. Checkboxes describe repository reality, not aspiration. Move an item to **Completed** only after its implementation is present, the audit passes, and the behavior has been verified.
 
-**Current application baseline:** `v0.1.0` — responsive browser app, local silhouette-based visual-hull reconstruction, Three.js preview, OBJ/GLB export. Documentation and workflow maintenance releases do not imply that reconstruction algorithms have advanced.
+**Current application baseline:** `v0.1.0` — responsive browser app, local silhouette-based visual-hull reconstruction, Three.js preview, OBJ/GLB export. The current `v0.2.0` work adds robustness to the silhouette stage; documentation and workflow maintenance releases do not imply that camera-pose photogrammetry is complete.
 
 ## Completed — v0.1.x foundation
 
@@ -21,8 +21,9 @@ This document is the authoritative implementation roadmap. Checkboxes describe r
 
 **Goal:** make the current silhouette workflow more predictable and inspectable before starting general camera-pose photogrammetry.
 
-- [ ] Connected-component filtering to remove isolated foreground noise.
-- [ ] Silhouette hole filling and boundary cleanup with conservative defaults.
+- [x] Eight-connected foreground component filtering removes small detached noise while always retaining the largest component.
+- [x] Conservative small-hole filling closes tiny enclosed segmentation gaps while preserving larger openings and edge-connected background.
+- [x] Deterministic Node tests cover disconnected components, retained meaningful fragments, small and large holes, edge-connected notches, and largest-component fallback.
 - [ ] Per-image mask preview and simple user-controlled foreground/background correction.
 - [ ] Per-view azimuth controls; do not silently assume equal spacing when the user can provide angles.
 - [ ] Voxel occupancy preview/diagnostics and adjustable resolution with device-aware memory limits.

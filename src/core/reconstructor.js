@@ -1,4 +1,4 @@
-import { prepareViewSilhouettes } from '../utils/image-processing.js';
+import { createSilhouetteMask } from '../utils/image-processing.js';
 
 const STAGES = Object.freeze([
   { id: 'segment', label: 'Segment photos' },
@@ -145,15 +145,28 @@ export async function reconstructFromImages(images, options = {}) {
 
   try {
     for (let index = 0; index < images.length; index += 1) {
-      const [view] = prepareViewSilhouettes([images[index]], {
-        size: maskSize,
-        threshold: options.backgroundThreshold ?? 40
-      });
+      const view = {
+        index,
+        ...createSilhouetteMask(images[index], {
+          size: maskSize,
+          threshold: options.backgroundThreshold ?? 40
+        })
+      };
       if (view.foregroundCount < 24) {
         throw new Error(`Photo ${index + 1} has no clear foreground. Try a plain, contrasting background or adjust background tolerance.`);
       }
       views.push(view);
-      report(options.onProgress, 'segment', (index + 1) / images.length, ((index + 1) / images.length) * 18, `Segmenting photo ${index + 1} of ${images.length}…`);
+      const cleanup = view.cleanup;
+      const cleanupNote = cleanup.removedPixelCount || cleanup.filledHolePixels
+        ? ` Cleaned ${cleanup.removedPixelCount} stray pixels and filled ${cleanup.filledHolePixels} tiny hole pixels.`
+        : '';
+      report(
+        options.onProgress,
+        'segment',
+        (index + 1) / images.length,
+        ((index + 1) / images.length) * 18,
+        `Segmenting photo ${index + 1} of ${images.length}…${cleanupNote}`
+      );
       await yieldToBrowser();
     }
 
@@ -199,7 +212,12 @@ export async function reconstructFromImages(images, options = {}) {
       ...mesh,
       viewCount: images.length,
       reconstructionMethod: 'turntable-visual-hull',
-      limitations: ['Assumes evenly spaced camera angles and a stationary object.', 'Foreground extraction is based on perimeter color contrast.', 'The visual hull cannot recover concave details hidden from every silhouette.']
+      silhouetteCleanup: views.map((view, index) => ({ view: index + 1, ...view.cleanup })),
+      limitations: [
+        'Assumes evenly spaced camera angles and a stationary object.',
+        'Foreground extraction is based on perimeter color contrast with conservative small-component and small-hole cleanup.',
+        'The visual hull cannot recover concave details hidden from every silhouette.'
+      ]
     };
   } catch (error) {
     report(options.onProgress, 'error', 0, 0, error.message || 'Reconstruction failed.');

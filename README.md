@@ -2,22 +2,24 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It takes a small set of photographs of one object and builds a downloadable 3D mesh locally in the browser. The project is designed for GitHub Pages: static files, no backend, no paid services, and no reconstruction API keys.
 
-> **Current capability:** the v0.1.x baseline uses a deterministic, turntable-style visual-hull method. It is an early reconstruction prototype, not yet a general-purpose photogrammetry package. Read [the reconstruction pipeline](docs/reconstruction-pipeline.md) before choosing photos or interpreting results.
+> **Current capability:** the v0.1.x baseline uses a deterministic, turntable-style visual-hull method. Silhouette cleanup now removes small disconnected foreground noise and fills only tiny enclosed holes. This is an early reconstruction prototype, not yet a general-purpose photogrammetry package. Read [the reconstruction pipeline](docs/reconstruction-pipeline.md) before choosing photos or interpreting results.
 
 ## What it currently does
 
 - Accepts 2–8 photographs of the same stationary object.
 - Segments an object from its background using a perimeter-color estimate and adjustable tolerance.
-- Carves a voxel volume using the silhouettes, assuming ordered, approximately evenly spaced views around a turntable.
+- Removes small disconnected foreground components while always preserving the largest component.
+- Fills only small enclosed segmentation holes; larger openings and edge-connected background remain unchanged.
+- Carves a voxel volume using the cleaned silhouettes, assuming ordered, approximately evenly spaced views around a turntable.
 - Builds a colored mesh and previews it in an interactive Three.js viewport.
 - Exports the current mesh as `.obj` or binary `.glb`.
 - Runs entirely in the visitor's browser; the photos are not sent to a reconstruction server.
 
 ## Current limitations
 
-The current algorithm does **not** estimate camera poses, focal length, or camera motion. It assumes approximately evenly spaced azimuth views, similar camera elevation, and a reasonably plain background that contrasts with the object. It cannot recover concavities that are not visible in the silhouettes. Color is an approximation based on sampled photo colors; full UV texture reconstruction is not implemented. Results are coarse and should be treated as a preview mesh rather than production-ready geometry.
+The current algorithm does **not** estimate camera poses, focal length, or camera motion. It assumes approximately evenly spaced azimuth views, similar camera elevation, and a reasonably plain background that contrasts with the object. It cannot recover concavities that are not visible in the silhouettes. Silhouette cleanup uses conservative pixel-count thresholds, not object understanding; it may remove very small detached parts or fill a tiny opening. Color is an approximation based on sampled photo colors; full UV texture reconstruction is not implemented. Results are coarse and should be treated as a preview mesh rather than production-ready geometry.
 
-See [ROADMAP.md](ROADMAP.md) for planned improvements and [docs/reconstruction-pipeline.md](docs/reconstruction-pipeline.md) for algorithm assumptions and coordinate math.
+See [ROADMAP.md](ROADMAP.md) for planned improvements and [docs/reconstruction-pipeline.md](docs/reconstruction-pipeline.md) for algorithm assumptions, cleanup thresholds, and coordinate math.
 
 ## Run the app
 
@@ -67,29 +69,30 @@ The workflow does not search for or extract ZIP files from other directories. It
 | `index.html`, `styles.css` | Static app entry point and responsive UI styling |
 | `src/ui/` | Photo selection, progress, viewer orchestration, export controls |
 | `src/core/` | Reconstruction orchestration and visual-hull mesh generation |
-| `src/utils/` | Silhouette processing, mesh serialization, reusable helpers |
+| `src/utils/` | Silhouette processing and cleanup, mesh serialization, reusable helpers |
 | `docs/` | Algorithm and architecture notes |
-| `tests/audit.js` | Syntax, local-path, import, export, and file-index checks |
+| `tests/audit.js` | Syntax, local-path, import, export, and file-index checks, plus unit-test runner |
+| `tests/silhouette-cleanup.test.js` | Deterministic foreground component and hole-cleanup fixtures |
 | `.github/workflows/` | ZIP processing, audit, commit, and Pages deployment |
 | `uploads/` | Direct-child ZIP dropzone |
 | `HANDOFF.md` | AI/agent onboarding and project guardrails |
 | `ROADMAP.md` | Implementation status and future milestones |
-| `FILE_INDEX.md` | Generated raw URL index for every tracked project file |
+| `FILE_INDEX.md` | Generated raw URL index for every project file |
 
 ## Documentation map
 
 - **[HANDOFF.md](HANDOFF.md)** — required starting point for AI agents; explains the onboarding order and where authoritative information lives.
 - **[ROADMAP.md](ROADMAP.md)** — completed, in-progress, and planned engineering work.
 - **[FILE_INDEX.md](FILE_INDEX.md)** — generated raw GitHub URLs for every project file.
-- **[docs/reconstruction-pipeline.md](docs/reconstruction-pipeline.md)** — current algorithm, coordinate convention, assumptions, and planned algorithm expansion.
+- **[docs/reconstruction-pipeline.md](docs/reconstruction-pipeline.md)** — current algorithm, cleanup rules, coordinate convention, assumptions, and planned algorithm expansion.
 - **[.github/workflows/deploy-and-audit.yml](.github/workflows/deploy-and-audit.yml)** — actual upload automation and deployment behavior.
-- **[tests/audit.js](tests/audit.js)** — checks run before committing/deploying.
+- **[tests/audit.js](tests/audit.js)** — checks run before committing/deploying, including the silhouette cleanup fixture tests.
 
 ## Run the audit
 
 The repository audit uses Node.js built-in modules only:
 
-- `node tests/audit.js` — validate required files, HTML/CSS references, JavaScript syntax, relative imports, core exports, and that `FILE_INDEX.md` matches the current repository tree.
+- `node tests/audit.js` — validate required files, HTML/CSS references, JavaScript syntax, relative imports, core exports, silhouette cleanup tests, and that `FILE_INDEX.md` matches the current repository tree.
 - `node tests/audit.js --update-file-index` — regenerate the raw URL entries in `FILE_INDEX.md`, then run the audit.
 
-The legacy `--update-handoff-index` flag remains an alias for compatibility with a workflow run that started before the workflow update was extracted.
+The legacy `--update-handoff-index` flag remains an alias for compatibility with an older workflow run.

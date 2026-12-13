@@ -18,5 +18,6 @@ This file is generated automatically by `tests/audit.js`. It lists each project 
 - `src/utils/mesh-exporters.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/utils/mesh-exporters.js
 - `styles.css` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/styles.css
 - `tests/audit.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/audit.js
+- `tests/silhouette-cleanup.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/silhouette-cleanup.test.js
 - `uploads/.gitkeep` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/uploads/.gitkeep
 <!-- RAW_FILE_URL_INDEX:END -->
