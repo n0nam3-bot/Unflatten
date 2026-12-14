@@ -248,12 +248,12 @@ async function openMaskEditor(index) {
   maskEditingIndex = index;
   elements.maskEditor.hidden = false;
   elements.maskPhotoName.textContent = 'Preparing mask…';
-  setStatus(`Preparing foreground preview for ${selectedPhotos[index].file.name}…`);
+  setStatus(`Preparing automatic cutout for ${selectedPhotos[index].file.name}…`);
   try {
     await ensurePhotoMask(selectedPhotos[index]);
     if (maskEditingIndex !== index || !selectedPhotos[index]) return;
     renderMaskCanvas();
-    setStatus('Mask preview ready. Paint away any remaining background or restore clipped subject areas.');
+    setStatus('Automatic cutout ready. Manual mask refinement is optional.');
   } catch (error) {
     setStatus(`Could not prepare mask preview: ${error.message}`);
     closeMaskEditor();
@@ -375,7 +375,9 @@ function renderFileList() {
       const maskButton = document.createElement('button');
       maskButton.type = 'button';
       maskButton.className = 'file-mask';
-      maskButton.textContent = photo.maskManuallyEdited ? 'Mask edited' : 'Edit mask';
+      maskButton.textContent = photo.maskManuallyEdited ? 'Adjusted' : 'Refine';
+      maskButton.title = 'Optional manual correction; automatic background removal runs first.';
+      maskButton.setAttribute('aria-label', `Optional mask refinement for ${photo.file.name}`);
       maskButton.disabled = isProcessing;
       maskButton.addEventListener('click', () => openMaskEditor(index));
 
@@ -549,7 +551,7 @@ elements.maskCanvas.addEventListener('pointerdown', (event) => {
   lastMaskPoint = null;
   elements.maskCanvas.setPointerCapture(event.pointerId);
   paintMaskTo(event.clientX, event.clientY);
-  setStatus('Editing foreground mask. Your brush changes will be used for reconstruction.');
+  setStatus('Optional mask refinement saved. Reconstruction will use this adjustment.');
 });
 elements.maskCanvas.addEventListener('pointermove', (event) => {
   if (maskPointerDown) paintMaskTo(event.clientX, event.clientY);

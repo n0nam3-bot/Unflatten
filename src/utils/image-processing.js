@@ -134,15 +134,13 @@ function createBorderBackgroundMask(imageData, width, height, palette, threshold
   let head = 0;
   let tail = 0;
 
-  // Transparent letterbox pixels are background, but their RGB values are
-  // meaningless. Only compare opaque pixels against colors sampled from the
-  // image's true rectangular edge.
+  // Transparent letterbox pixels can be marked immediately. Opaque pixels
+  // that merely resemble the edge palette are not background by themselves:
+  // they must be reached by the edge-seeded flood below. This protects light
+  // hair, skin, highlights, and clothing details inside the character when
+  // those colors overlap the backdrop palette.
   for (let pixel = 0; pixel < total; pixel += 1) {
-    const offset = pixel * 4;
-    if (data[offset + 3] < 24) background[pixel] = 1;
-    else if (palette.length && nearestBackgroundDistanceSquared(data, offset, palette) <= thresholdSquared) {
-      background[pixel] = 1;
-    }
+    if (data[pixel * 4 + 3] < 24) background[pixel] = 1;
   }
 
   const seed = (x, y) => {
@@ -455,7 +453,7 @@ export function createSilhouetteMask(source, options = {}) {
   const photoArea = sourceRect.width * sourceRect.height;
   const foregroundRatio = photoArea ? cleanup.foregroundCount / photoArea : 1;
   if (!Number.isFinite(foregroundRatio) || foregroundRatio > 0.78) {
-    throw new Error(`Background removal failed: ${(foregroundRatio * 100).toFixed(0)}% of the photo is still marked as foreground. The photo background must be removed before a valid 3D shape can be built. Check the background contrast or edit this photo's mask.`);
+    throw new Error(`Background removal failed: ${(foregroundRatio * 100).toFixed(0)}% of the photo is still marked as foreground. Try adjusting Background tolerance or using a more contrasting backdrop; optional mask refinement is available for this exceptional case.`);
   }
   return {
     width: size,

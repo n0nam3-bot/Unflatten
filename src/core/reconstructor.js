@@ -437,7 +437,7 @@ export async function reconstructFromImages(images, options = {}) {
       limitations: [
         'Photos are assigned to explicit Front, Right, Back and Left directions; camera pose, focal length, elevation and perspective are not estimated.',
         'When one side profile is missing, its silhouette is mirrored from the supplied opposite-side photo.',
-        'Foreground extraction uses a perimeter palette with border-connected color-continuity expansion; difficult scenes may still require manual mask editing, which is not yet available.',
+        'Foreground extraction uses a perimeter palette with border-connected color-continuity expansion. Optional mask refinement is available for ambiguous edges, but normal reconstruction does not require it.',
         'The visual hull cannot recover concave details hidden from every silhouette. Surface smoothing softens voxel edges but does not add unseen geometry.'
       ]
     };

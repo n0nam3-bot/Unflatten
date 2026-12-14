@@ -2,7 +2,7 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable visual-hull mesh from directional photographs locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current capability:** v0.3.2 fixes portrait-photo background sampling (transparent square-canvas margins were previously mistaken for the image border), auto-assigns direction words in filenames, rejects failed full-frame masks, and retains editable masks plus dimensional visual-hull reconstruction. It remains an approximation, not general photogrammetry.
+> **Current capability:** v0.3.3 uses border-connected background removal: opaque pixels are removed only when reachable from the photograph edge, so enclosed pale hair, skin, and highlights are not deleted merely because they resemble the backdrop. It also retains directional visual-hull reconstruction, dimensional geometry, and OBJ/GLB export. It remains an approximation, not general photogrammetry.
 
 ## What it currently does
 
@@ -10,8 +10,8 @@
 - Assigns photos to explicit **Front**, **Right side**, **Back**, and **Left side** directions. Direction words in filenames (front/back/left/right) are detected automatically; unknown filenames use the next open slot. Always verify the direction dropdowns before reconstruction.
 - Allows each photo to be removed individually without clearing the remaining photos.
 - Requires Front, Back, and at least one side view. When only one side photo is supplied, its silhouette is horizontally mirrored and used as the missing opposite-side constraint.
-- Removes backgrounds using a multi-color palette sampled from the actual source-photo rectangle plus border-connected color-continuity growth. Transparent letterboxing around portrait images is ignored; high-coverage masks are rejected rather than generating a solid box.
-- Provides a per-photo mask preview. Paint with **Remove background** to erase leftovers or **Keep subject** to restore clipped details; edits are retained and used directly during reconstruction.
+- Detects backgrounds automatically from a multi-color palette sampled around the actual photo boundary. Only border-connected pixels are removed; disconnected character details that share a background color are preserved. Transparent letterboxing is ignored and failed full-frame masks are rejected.
+- Provides an optional per-photo mask preview and refinement brush for exceptional edge cases. Normal reconstruction uses the automatic cutout; manual edits are never required and are retained when made.
 - Removes small detached foreground noise and fills only tiny enclosed mask holes.
 - Registers each silhouette to its detected foreground bounds instead of sampling against the padded square canvas. This fixes the previous projection shrink and keeps the four directions aligned around the subject.
 - Builds a true occupied 3D visual-hull volume with independently estimated front width, height, and side depth; the model is no longer forced into a unit cube.
@@ -23,14 +23,14 @@
 
 Choose four consistent views when possible. The direction names refer to the subject: Front is the character's front, Back is its back, and Left / Right are its corresponding side profiles. The app reads direction words from filenames first, so `front facing.jpg`, `right facing.jpg`, `back facing.jpg`, and `left facing.jpg` are assigned to the matching slots even when the file picker returns them in a different order. Unknown filenames use the next open slot. Confirm the dropdowns before reconstructing.
 
-Use Front + Back + either Left or Right at minimum. The missing opposite side is mirrored automatically. That is a symmetry assumption, not a recovered photograph; asymmetrical details on the missing side will be mirrored too. Supplying both side photos is strongly preferred. Select **Edit mask** beside each photo and use the two brush modes to correct the cutout before reconstructing.
+Use Front + Back + either Left or Right at minimum. The missing opposite side is mirrored automatically. That is a symmetry assumption, not a recovered photograph; asymmetrical details on the missing side will be mirrored too. Supplying both side photos is strongly preferred. Background removal runs automatically. Use **Refine** beside a photo only when its automatic cutout visibly needs correction.
 
-Keep the subject at a similar scale, centered in the frame, upright, and at a similar camera height. A plain background with a strong color contrast gives the most reliable silhouette. Use the Background tolerance slider to tune removal; increasing it treats a wider range of colors near the sampled edge palette as background.
+Keep the subject at a similar scale, centered in the frame, upright, and at a similar camera height. A plain background with a strong color contrast gives the most reliable silhouette. Background tolerance is an optional fine-tuning control for difficult backdrops; the normal workflow does not require manual mask painting.
 
 ## Current limitations
 
 - The app does not estimate camera pose, elevation, focal length, or perspective. It uses the explicit direction slot and assumes approximately orthographic, consistently framed views.
-- Automatic background removal remains color-based, not semantic object recognition. The manual mask brush is the correction path for busy scenes, shadows touching the subject, hair/fur against similar backgrounds, and colors repeated around the image edge.
+- Automatic background removal is border-connected color segmentation, not a semantic AI model. It protects disconnected subject details that resemble the backdrop, but can still struggle when the subject touches the image edge or blends continuously into the background. Manual mask refinement is optional for those exceptional cases.
 - A mirrored side view imposes bilateral symmetry. It cannot reproduce genuine left/right asymmetry that is not photographed.
 - A visual hull cannot recover concavities hidden from every silhouette, and four views cannot restore details not visible in those views.
 - The dimensions come from the foreground bounding-box ratios of the front/back and side silhouettes. They are an envelope estimate, not camera-calibrated physical measurements.
@@ -55,7 +55,7 @@ Serve the repository root using any static HTTP server. Do not open `index.html`
 ## Mobile ZIP upload workflow
 
 1. Create a ZIP with repository-relative paths inside it (no wrapper folder).
-2. Use a URL-safe name without spaces, such as `v0.3.2-mask-editor-and-dimensional-mesh.zip`.
+2. Use a URL-safe name without spaces, such as `v0.3.3-background-mask-fix.zip`.
 3. Upload the ZIP directly to `/uploads/` on `main` and commit it.
 4. The workflow validates and extracts direct-child `uploads/*.zip` archives into the repository root, removes processed ZIPs, regenerates `FILE_INDEX.md`, audits, commits, and deploys.
 5. Review the Actions run before assuming the update is live.

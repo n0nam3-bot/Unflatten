@@ -25,18 +25,10 @@
         <span>unflatten</span>
       </a>
       <div class="topbar-meta">
-        <span class="version-tag">BROWSER PREVIEW · v0.3.2</span>
+        <span class="version-tag">BROWSER PREVIEW · v0.3.3</span>
         <a class="source-link" href="https://github.com/n0nam3-bot/Unflatten" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
       </div>
     </header>
-
-    <section class="intro" aria-labelledby="page-title">
-      <div class="intro-heading">
-        <p class="eyebrow">LOCAL 2D → 3D WORKSPACE</p>
-        <h1 id="page-title">Turn photos into 3D.</h1>
-      </div>
-      <p class="intro-copy">Clean each photo mask, then build a solid, dimensioned 3D silhouette locally. No reconstruction API or AI account.</p>
-    </section>
 
     <section class="workspace" aria-label="3D reconstruction workspace">
       <aside class="control-panel" aria-label="Reconstruction controls">
@@ -61,7 +53,7 @@
         <div class="setting-row">
           <div class="setting-copy">
             <label for="sensitivity">Background tolerance</label>
-            <p>Adjust until the backdrop is removed without cutting into the subject.</p>
+            <p>Optional fine-tuning for difficult backdrops; automatic edge detection runs first.</p>
           </div>
           <output id="sensitivity-value" for="sensitivity">40</output>
         </div>
@@ -69,7 +61,7 @@
 
         <div class="tip-card">
           <span class="tip-icon" aria-hidden="true">i</span>
-          <p>Assign the true direction, inspect each mask, and brush away leftover background or restore clipped subject areas. Front, Back and one side are required.</p>
+          <p>Backgrounds are detected automatically. Refine a photo mask only when its cutout needs a correction. Front, Back and one side are required.</p>
         </div>
         <button id="reconstruct-button" class="primary-button" type="button" disabled>
           <span>Reconstruct model</span><span aria-hidden="true">↗</span>

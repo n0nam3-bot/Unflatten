@@ -126,6 +126,15 @@ export async function runSilhouetteCleanupTests() {
           if (head || neck || torso || arms || skirt || leftLeg || rightLeg) paint(x, y, [45, 70, 110]);
         }
       }
+      // A pale hair highlight exactly matches the backdrop color, but is
+      // enclosed by the character and must remain part of the foreground.
+      const highlightX = Math.round(cx);
+      const highlightY = Math.round(top + rectHeight * 0.13);
+      for (let offsetY = -1; offsetY <= 1; offsetY += 1) {
+        for (let offsetX = -1; offsetX <= 1; offsetX += 1) {
+          paint(highlightX + offsetX, highlightY + offsetY, [244, 242, 235]);
+        }
+      }
       return pixels;
     }
     for (let y = 0; y < size; y += 1) {
@@ -164,9 +173,7 @@ export async function runSilhouetteCleanupTests() {
     for (let y = holeStart; y < holeStart + 2; y += 1) {
       for (let x = holeStart; x < holeStart + 2; x += 1) {
         const offset = index(x, y, size) * 4;
-        pixels.data[offset] = 0;
-        pixels.data[offset + 1] = 0;
-        pixels.data[offset + 2] = 0;
+        pixels.data[offset + 3] = 0;
       }
     }
     const speckOffset = index(5, 5, size) * 4;
@@ -223,6 +230,10 @@ export async function runSilhouetteCleanupTests() {
       "a portrait's plain backdrop must not be counted as foreground");
     assert.ok(portraitProcessed.bounds.width < portraitProcessed.sourceRect.width * 0.8,
       'portrait mask bounds should follow the figure, not the rectangular photo frame');
+    const portraitHighlightX = Math.round(portraitProcessed.sourceRect.left + portraitProcessed.sourceRect.width * 0.5);
+    const portraitHighlightY = Math.round(portraitProcessed.sourceRect.top + portraitProcessed.sourceRect.height * 0.13);
+    assert.equal(portraitProcessed.mask[index(portraitHighlightX, portraitHighlightY, 128)], 1,
+      'a character highlight that matches the backdrop color must remain foreground when enclosed by the subject');
     const portraitBackgroundX = Math.round(portraitProcessed.sourceRect.left + 2);
     const portraitBackgroundY = Math.round(portraitProcessed.sourceRect.top + portraitProcessed.sourceRect.height * 0.5);
     assert.equal(portraitProcessed.mask[index(portraitBackgroundX, portraitBackgroundY, 128)], 0,
