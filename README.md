@@ -2,7 +2,7 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable directional visual-hull mesh from reference photos locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current capability:** v0.4.2 supports eight turntable directions, adaptive FAST/BRIEF matching and pose-graph diagnostics, and replaces exposed voxel faces with a Gaussian-filtered, interpolated marching-tetrahedra surface. The result is a smoother topology-checked visual hull, not semantic person recognition or full photogrammetry.
+> **Current capability:** v0.4.3 supports eight turntable directions, all-pairs FAST/BRIEF matching and pose-graph diagnostics, Gaussian-filtered marching-tetrahedra surface extraction, and topology-checked mesh reduction shared by the viewport and exports. OBJ files use compact numeric formatting and chunked browser Blob creation. The result remains a visual hull, not semantic person recognition or full photogrammetry.
 
 ## What it currently does
 
@@ -18,7 +18,8 @@
 - Converts sampled sRGB image colors to linear-light values at the Three.js / GLB boundary, preserves sRGB values for OBJ vertex colors, and avoids the old green-tinted high-exposure viewer lighting.
 - Detects foreground-only FAST-9 features, creates oriented BRIEF descriptors, matches all unordered image pairs with an adaptive relaxed pass for sparse views, estimates fundamental matrices with normalized eight-point RANSAC, and estimates relative camera rotation / translation direction using a pinhole-camera prior and positive-depth selection. Reliable pair poses are reconciled through robust global rotation averaging and arbitrary-scale translation-direction graph refinement.
 - Converts the occupied visual hull into a lightly Gaussian-filtered scalar field, then extracts an interpolated triangle surface with marching tetrahedra instead of flat exposed voxel quads. Reports boundary-edge, non-manifold-edge, and degenerate-triangle diagnostics and samples source-photo color using the resulting surface normals.
-- Uses an interactive Three.js viewport and exports the same solid in-memory mesh as `.obj` or binary `.glb`.
+- Applies conservative spatial vertex clustering before preview/export when the simplified indexed surface remains closed and manifold; positions and sRGB vertex colors are averaged per cluster. If no topology-safe reduction is found, the original mesh is retained.
+- Exports the exact mesh shown in the viewport as `.obj` or binary `.glb`. OBJ uses 3-decimal positions and colors plus chunked Blob parts to avoid holding one huge joined string in memory. The UI reports actual exported file size after download.
 - Processes photos in the browser; reference images are never uploaded.
 
 ## Photo setup
@@ -38,6 +39,7 @@ Keep the subject at a similar scale, centered in the frame, upright, and at a si
 - Isosurface interpolation and mild Gaussian filtering reduce voxel stair-stepping but do not invent observed geometry. Higher resolution improves sampling; it does not replace additional views or depth information.
 - Sparse feature matches and pose-graph results are currently diagnostics only; they do not yet change the visual-hull mesh or provide dense depth. Intrinsics use a focal-length prior, translation scale is arbitrary, and landmark-based bundle adjustment remains unfinished.
 - Vertex colors are not UV textures. Color detail is limited by the geometry and source-photo resolution. UV unwrap, texture atlases, and full texture projection are not implemented.
+- Export simplification is conservative and topology-checked, but is not a full quadric-error decimator; some models may receive little or no reduction when clustering would open or damage the surface.
 - Output scale is normalized, not metric. Mesh manifoldness and production-ready topology are not guaranteed.
 
 ## Run the app
@@ -58,7 +60,7 @@ Serve the repository root using any static HTTP server. Do not open `index.html`
 ## Mobile ZIP upload workflow
 
 1. Create a ZIP with repository-relative paths inside it (no wrapper folder).
-2. Use a URL-safe name without spaces, such as `v0.4.2-smoothed-isosurface-mesh.zip`.
+2. Use a URL-safe name without spaces, such as `v0.4.3-compact-mesh-export.zip`.
 3. Upload the ZIP directly to `/uploads/` on `main` and commit it.
 4. The workflow validates and extracts direct-child `uploads/*.zip` archives into the repository root, removes processed ZIPs, regenerates `FILE_INDEX.md`, audits, commits, and deploys.
 5. Review the Actions run before assuming the update is live.
@@ -78,7 +80,7 @@ The optional `UNFLATTEN_PAT` repository secret is needed only when an uploaded p
 | `index.html`, `styles.css` | Static app entry and responsive styling |
 | `src/ui/` | Photo selection, direction assignment, progress, viewer, exports |
 | `src/core/` | Directional silhouette carving and surface meshing |
-| `src/utils/` | Background segmentation, cleanup, photo/direction helpers, mesh exporters |
+| `src/utils/` | Background segmentation, cleanup, photo/direction helpers, optimized mesh exporters |
 | `docs/reconstruction-pipeline.md` | Reconstruction method, assumptions, and limitations |
 | `tests/` | Syntax, path, module, segmentation, reconstruction, and quality tests |
 | `.github/workflows/` | ZIP extraction, audit, commit, and Pages deployment |

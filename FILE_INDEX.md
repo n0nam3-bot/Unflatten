@@ -19,6 +19,7 @@
 - `styles.css` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/styles.css
 - `tests/audit.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/audit.js
 - `tests/camera-geometry.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/camera-geometry.test.js
+- `tests/export-optimization.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/export-optimization.test.js
 - `tests/photo-collection.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/photo-collection.test.js
 - `tests/reconstruction-quality.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/reconstruction-quality.test.js
 - `tests/silhouette-cleanup.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/silhouette-cleanup.test.js

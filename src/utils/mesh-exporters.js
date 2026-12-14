@@ -29,27 +29,243 @@ export function srgbColorsToLinear(colors) {
   return linear;
 }
 
-export function meshToOBJ(mesh) {
-  const lines = [
-    '# Unflatten browser visual-hull reconstruction',
-    '# Vertex colors are stored as the common OBJ RGB extension (sRGB)',
-    'o UnflattenModel'
-  ];
-  for (let index = 0; index < mesh.positions.length; index += 3) {
-    const color = mesh.colors;
-    lines.push(`v ${mesh.positions[index]} ${mesh.positions[index + 1]} ${mesh.positions[index + 2]} ${color[index]} ${color[index + 1]} ${color[index + 2]}`);
+function meshBounds(positions) {
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (let index = 0; index < positions.length; index += 3) {
+    for (let axis = 0; axis < 3; axis += 1) {
+      min[axis] = Math.min(min[axis], positions[index + axis]);
+      max[axis] = Math.max(max[axis], positions[index + axis]);
+    }
   }
-  for (let index = 0; index < mesh.indices.length; index += 3) {
-    lines.push(`f ${mesh.indices[index] + 1} ${mesh.indices[index + 1] + 1} ${mesh.indices[index + 2] + 1}`);
+  return { min, max, extent: max.map((value, axis) => value - min[axis]) };
+}
+
+function inspectTopology(indices, vertexCount) {
+  const edgeKeys = new Float64Array(indices.length);
+  let cursor = 0;
+  let degenerateTriangleCount = 0;
+  const edgeKey = (a, b) => a < b ? a * vertexCount + b : b * vertexCount + a;
+  for (let index = 0; index < indices.length; index += 3) {
+    const a = indices[index];
+    const b = indices[index + 1];
+    const c = indices[index + 2];
+    if (a === b || b === c || c === a) degenerateTriangleCount += 1;
+    edgeKeys[cursor++] = edgeKey(a, b);
+    edgeKeys[cursor++] = edgeKey(b, c);
+    edgeKeys[cursor++] = edgeKey(c, a);
   }
-  return `${lines.join('\n')}\n`;
+  edgeKeys.sort();
+  let boundaryEdgeCount = 0;
+  let nonManifoldEdgeCount = 0;
+  for (let index = 0; index < edgeKeys.length;) {
+    let end = index + 1;
+    while (end < edgeKeys.length && edgeKeys[end] === edgeKeys[index]) end += 1;
+    const uses = end - index;
+    if (uses === 1) boundaryEdgeCount += 1;
+    else if (uses > 2) nonManifoldEdgeCount += 1;
+    index = end;
+  }
+  return {
+    boundaryEdgeCount,
+    nonManifoldEdgeCount,
+    degenerateTriangleCount,
+    watertight: boundaryEdgeCount === 0 && nonManifoldEdgeCount === 0 && degenerateTriangleCount === 0
+  };
+}
+
+function clusterMesh(mesh, cellSize) {
+  const positions = mesh.positions;
+  const colors = mesh.colors;
+  const vertexCount = positions.length / 3;
+  const bounds = meshBounds(positions);
+  const grid = bounds.extent.map((extent) => Math.max(1, Math.ceil(extent / cellSize) + 1));
+  const remap = new Int32Array(vertexCount);
+  const clusters = new Map();
+  // Preallocate typed accumulators: regular JS number arrays and per-face string
+  // sets multiply peak heap use on mobile during large reconstructions.
+  const positionSums = new Float64Array(vertexCount * 3);
+  const colorSums = new Float64Array(vertexCount * 3);
+  const counts = new Uint32Array(vertexCount);
+  let clusterCount = 0;
+
+  for (let vertex = 0; vertex < vertexCount; vertex += 1) {
+    const offset = vertex * 3;
+    const qx = Math.max(0, Math.min(grid[0] - 1, Math.floor((positions[offset] - bounds.min[0]) / cellSize)));
+    const qy = Math.max(0, Math.min(grid[1] - 1, Math.floor((positions[offset + 1] - bounds.min[1]) / cellSize)));
+    const qz = Math.max(0, Math.min(grid[2] - 1, Math.floor((positions[offset + 2] - bounds.min[2]) / cellSize)));
+    const key = qx + grid[0] * (qy + grid[1] * qz);
+    let cluster = clusters.get(key);
+    if (cluster === undefined) {
+      cluster = clusterCount++;
+      clusters.set(key, cluster);
+    }
+    remap[vertex] = cluster;
+    positionSums[cluster * 3] += positions[offset];
+    positionSums[cluster * 3 + 1] += positions[offset + 1];
+    positionSums[cluster * 3 + 2] += positions[offset + 2];
+    colorSums[cluster * 3] += colors[offset];
+    colorSums[cluster * 3 + 1] += colors[offset + 1];
+    colorSums[cluster * 3 + 2] += colors[offset + 2];
+    counts[cluster] += 1;
+  }
+
+  const clusteredVertexCount = clusterCount;
+  if (clusteredVertexCount >= vertexCount * 0.96) return null;
+  const nextPositions = new Float32Array(clusteredVertexCount * 3);
+  const nextColors = new Float32Array(clusteredVertexCount * 3);
+  for (let vertex = 0; vertex < clusteredVertexCount; vertex += 1) {
+    const offset = vertex * 3;
+    const inverse = 1 / counts[vertex];
+    nextPositions[offset] = positionSums[offset] * inverse;
+    nextPositions[offset + 1] = positionSums[offset + 1] * inverse;
+    nextPositions[offset + 2] = positionSums[offset + 2] * inverse;
+    nextColors[offset] = colorSums[offset] * inverse;
+    nextColors[offset + 1] = colorSums[offset + 1] * inverse;
+    nextColors[offset + 2] = colorSums[offset + 2] * inverse;
+  }
+
+  const nextIndices = new Uint32Array(mesh.indices.length);
+  let nextIndexCount = 0;
+  const sourceIndices = mesh.indices;
+  for (let index = 0; index < sourceIndices.length; index += 3) {
+    const a = remap[sourceIndices[index]];
+    const b = remap[sourceIndices[index + 1]];
+    const c = remap[sourceIndices[index + 2]];
+    if (a === b || b === c || c === a) continue;
+    nextIndices[nextIndexCount++] = a;
+    nextIndices[nextIndexCount++] = b;
+    nextIndices[nextIndexCount++] = c;
+  }
+  if (nextIndexCount < 12 || nextIndexCount >= sourceIndices.length * 0.96) return null;
+
+  const indices = nextIndices.slice(0, nextIndexCount);
+  const topology = inspectTopology(indices, clusteredVertexCount);
+  if (!topology.watertight) return null;
+  return {
+    ...mesh,
+    positions: nextPositions,
+    colors: nextColors,
+    indices,
+    vertexCount: clusteredVertexCount,
+    faceCount: indices.length / 3,
+    surfaceDiagnostics: mesh.surfaceDiagnostics
+      ? {
+        ...mesh.surfaceDiagnostics,
+        ...topology,
+        sampledColorVertexCount: Math.round(clusteredVertexCount * (mesh.surfaceDiagnostics.colorCoverage ?? 1)),
+        decimated: true
+      }
+      : topology,
+    exportOptimization: {
+      applied: true,
+      method: 'topology-checked-vertex-clustering',
+      originalVertexCount: vertexCount,
+      originalTriangleCount: sourceIndices.length / 3,
+      vertexCount: clusteredVertexCount,
+      triangleCount: indices.length / 3,
+      cellSize
+    }
+  };
 }
 
 /**
- * Three.js vertex attributes and glTF expect linear-light RGB. The source
- * photos and OBJ vertex-color extension remain sRGB, so convert only at this
- * boundary to prevent dark clothes and saturated colors becoming washed out.
+ * Create a smaller export/display mesh using conservative spatial clustering.
+ * Each candidate is retained only if its indexed triangle surface remains
+ * closed and manifold. When no safe reduction is found, the original mesh is
+ * returned unchanged rather than exporting a broken simplification.
  */
+export function optimizeMeshForExport(mesh, options = {}) {
+  if (!mesh?.positions || !mesh?.colors || !mesh?.indices
+    || mesh.positions.length % 3 !== 0 || mesh.colors.length !== mesh.positions.length
+    || mesh.indices.length % 3 !== 0) {
+    throw new TypeError('Mesh optimization requires matching position/color triplets and triangle indices.');
+  }
+  const originalVertexCount = mesh.positions.length / 3;
+  const originalTriangleCount = mesh.indices.length / 3;
+  const resolution = Math.max(32, Math.min(256, Number(mesh.resolution) || 128));
+  const minimumTriangleCount = Math.max(10_000, Math.floor(Number(options.targetTriangleCount ?? 250_000)));
+  const bounds = meshBounds(mesh.positions);
+  const longestExtent = Math.max(...bounds.extent);
+  if (!Number.isFinite(longestExtent) || longestExtent <= 0 || originalTriangleCount <= minimumTriangleCount) {
+    return {
+      ...mesh,
+      exportOptimization: {
+        applied: false,
+        reason: 'below-target-size',
+        originalVertexCount,
+        originalTriangleCount,
+        vertexCount: originalVertexCount,
+        triangleCount: originalTriangleCount
+      }
+    };
+  }
+
+  let best = null;
+  const factors = options.factors || [0.95, 0.90, 0.86, 0.82, 0.78, 0.74, 0.70];
+  for (const factor of factors) {
+    const cellSize = longestExtent / (resolution * factor);
+    const candidate = clusterMesh(mesh, cellSize);
+    if (!candidate) continue;
+    if (!best || candidate.faceCount < best.faceCount) best = candidate;
+    if (candidate.faceCount <= minimumTriangleCount) break;
+  }
+
+  if (!best) {
+    return {
+      ...mesh,
+      exportOptimization: {
+        applied: false,
+        reason: 'topology-preserving-reduction-not-found',
+        originalVertexCount,
+        originalTriangleCount,
+        vertexCount: originalVertexCount,
+        triangleCount: originalTriangleCount
+      }
+    };
+  }
+  return best;
+}
+
+function compactNumber(value, decimals) {
+  if (!Number.isFinite(value)) return '0';
+  let result = Number(value).toFixed(decimals);
+  if (result.includes('.')) result = result.replace(/0+$/, '').replace(/\.$/, '');
+  if (result === '-0' || result === '') return '0';
+  result = result.replace(/^(-?)0\./, '$1.');
+  return result;
+}
+
+function* objTextChunks(mesh, options = {}) {
+  const positionDecimals = Math.max(2, Math.min(6, Math.floor(options.positionDecimals ?? 3)));
+  const colorDecimals = Math.max(2, Math.min(4, Math.floor(options.colorDecimals ?? 3)));
+  yield '# Unflatten optimized reconstruction\n# Vertex colors use the OBJ RGB extension (sRGB)\no UnflattenModel\n';
+  const linesPerChunk = 4096;
+  let lines = [];
+  for (let index = 0; index < mesh.positions.length; index += 3) {
+    lines.push(`v ${compactNumber(mesh.positions[index], positionDecimals)} ${compactNumber(mesh.positions[index + 1], positionDecimals)} ${compactNumber(mesh.positions[index + 2], positionDecimals)} ${compactNumber(mesh.colors[index], colorDecimals)} ${compactNumber(mesh.colors[index + 1], colorDecimals)} ${compactNumber(mesh.colors[index + 2], colorDecimals)}\n`);
+    if (lines.length >= linesPerChunk) {
+      yield lines.join('');
+      lines = [];
+    }
+  }
+  if (lines.length) yield lines.join('');
+  lines = [];
+  for (let index = 0; index < mesh.indices.length; index += 3) {
+    lines.push(`f ${mesh.indices[index] + 1} ${mesh.indices[index + 1] + 1} ${mesh.indices[index + 2] + 1}\n`);
+    if (lines.length >= linesPerChunk) {
+      yield lines.join('');
+      lines = [];
+    }
+  }
+  if (lines.length) yield lines.join('');
+}
+
+export function meshToOBJ(mesh, options = {}) {
+  return [...objTextChunks(mesh, options)].join('');
+}
+
+/** Three.js vertex attributes and glTF expect linear-light RGB. */
 export function createBufferGeometry(mesh, THREE) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));
@@ -60,18 +276,15 @@ export function createBufferGeometry(mesh, THREE) {
   return geometry;
 }
 
-export function downloadOBJ(mesh, filename = 'unflatten-model.obj') {
-  const contents = meshToOBJ(mesh);
-  triggerDownload(new Blob([contents], { type: 'text/plain;charset=utf-8' }), filename);
+export function downloadOBJ(mesh, filename = 'unflatten-model.obj', options = {}) {
+  const blob = new Blob([...objTextChunks(mesh, options)], { type: 'text/plain;charset=utf-8' });
+  triggerDownload(blob, filename);
+  return { bytes: blob.size, vertexCount: mesh.positions.length / 3, triangleCount: mesh.indices.length / 3 };
 }
 
 export async function downloadGLB(mesh, THREE, GLTFExporter, filename = 'unflatten-model.glb') {
   const geometry = createBufferGeometry(mesh, THREE);
-  const material = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.82,
-    metalness: 0.02
-  });
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.02 });
   const scene = new THREE.Scene();
   scene.add(new THREE.Mesh(geometry, material));
   const exporter = new GLTFExporter();
@@ -79,7 +292,9 @@ export async function downloadGLB(mesh, THREE, GLTFExporter, filename = 'unflatt
     const result = await new Promise((resolve, reject) => {
       exporter.parse(scene, resolve, reject, { binary: true, onlyVisible: true });
     });
-    triggerDownload(new Blob([result], { type: 'model/gltf-binary' }), filename);
+    const blob = new Blob([result], { type: 'model/gltf-binary' });
+    triggerDownload(blob, filename);
+    return { bytes: blob.size, vertexCount: mesh.positions.length / 3, triangleCount: mesh.indices.length / 3 };
   } finally {
     geometry.dispose();
     material.dispose();

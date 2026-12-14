@@ -1,4 +1,4 @@
-# Unflatten reconstruction pipeline — v0.4.2
+# Unflatten reconstruction pipeline — v0.4.3
 
 ## Eight-angle directional silhouette visual hull
 
@@ -28,6 +28,12 @@ The app reports feature counts, candidate matches, epipolar inliers, relative-po
 
 The visual hull remains the same intersection of the supplied silhouettes. Before meshing, its binary occupancy is embedded in a zero-padded scalar field and mildly blurred with a separable Gaussian kernel. Marching tetrahedra extracts an interpolated 0.5-isosurface. The shared edge cache prevents duplicate vertices along tetrahedral edges; face winding uses each tetrahedron's inside-to-outside direction. The app reports boundary-edge, non-manifold-edge, and degenerate-triangle counts, plus surface color coverage. This removes the flat voxel-face presentation and reduces banding, but it does not add depth observations or semantic anatomy.
 
+## Compact mesh and exports (v0.4.3)
+
+Before the viewer is updated, the app attempts uniform spatial vertex clustering. Position and source-sRGB color values are averaged in each cell; triangles that collapse or duplicate are removed. A candidate is accepted only when indexed topology inspection reports zero boundary edges, zero non-manifold edges, and zero degenerate triangles. The chosen optimized mesh is then used by the viewport, OBJ, and GLB, so all three represent the same geometry. If no safe reduction is found, the original is retained.
+
+OBJ output uses compact decimal formatting (3 decimal places for positions and vertex colors), one-based indexed triangle faces, and 4,096-line Blob chunks rather than constructing one enormous joined string. The UI reports the actual file size after creation. This is a conservative spatial-clustering simplifier, not a full quadric-error decimator; topology preservation takes priority over reaching a target size, so some complex inputs may receive little reduction. Reduced file size does not improve anatomy or create surface depth.
+
 ## Capture guidance
 
 Use the same character scale, image crop, vertical alignment, and camera distance in every view. Capture diagonal views at 45°, 135°, 225°, and 315° rather than relying only on front, side, and back. Do not rotate or pose the character between shots. More angles provide more silhouette constraints, but still cannot reveal concave surfaces that are never visible in an outline.
@@ -50,5 +56,6 @@ Background removal is edge-connected color segmentation, not semantic segmentati
 - A mirrored view assumes bilateral symmetry.
 - Eight silhouettes constrain only an outer visual hull; they cannot infer joints, fingers, facial depth, muscle contours, hidden concavities, or semantic human anatomy. Sparse camera matches are not yet fused into dense depth or the mesh.
 - The v0.4.2 Gaussian isosurface improves surface continuity and topology reporting but does not solve missing depth, merged arms, facial relief, or individual hair geometry.
+- v0.4.3 compact export reduction preserves topology when accepted, but its spatial clustering is not a substitute for advanced edge-collapse decimation or depth reconstruction.
 - Stylized illustrations from different angles may not be geometrically consistent. Additional views help only when they show the same object at matching scale and alignment.
 - Output scale is normalized, not metric. Mesh manifoldness and production-ready topology are not guaranteed.

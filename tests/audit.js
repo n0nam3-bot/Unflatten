@@ -108,7 +108,7 @@ async function validateModuleExports() {
     ['src/core/camera-geometry.js', ['detectBriefFeatures', 'matchBriefFeatures', 'estimateFundamentalMatrixRansac', 'estimateRelativeCameraPose', 'analyzeMultiViewGeometry', 'optimizeCameraPoseGraph']],
     ['src/utils/image-processing.js', ['createSilhouetteMask', 'prepareViewSilhouettes', 'cleanSilhouetteMask', 'getMaskBounds', 'mirrorSilhouetteView', 'createBorderBackgroundMask']],
     ['src/utils/photo-collection.js', ['mergePhotoFiles', 'removePhotoAt', 'createNextViewAngle', 'normalizeViewAngles', 'inferViewDirectionFromFilename']],
-    ['src/utils/mesh-exporters.js', ['meshToOBJ', 'createBufferGeometry', 'downloadOBJ', 'downloadGLB', 'srgbToLinearChannel', 'srgbColorsToLinear']]
+    ['src/utils/mesh-exporters.js', ['meshToOBJ', 'createBufferGeometry', 'downloadOBJ', 'downloadGLB', 'srgbToLinearChannel', 'srgbColorsToLinear', 'optimizeMeshForExport']]
   ];
   for (const [relative, exportsNeeded] of expected) {
     try {
@@ -139,6 +139,11 @@ async function runTests() {
     const integration = await runCameraGeometryIntegrationTests();
     console.log(`✓ Camera geometry tests passed (${unit.poseGraphEdges} pose-graph edges, ${integration.pairCount} all-pairs checks).`);
   } catch (error) { fail(`Camera geometry tests failed: ${error.stack || error.message}`); }
+  try {
+    const { runExportOptimizationTests } = await import('./export-optimization.test.js');
+    const result = runExportOptimizationTests();
+    console.log(`✓ Export optimization tests passed (${result.originalTriangles} → ${result.optimizedTriangles} triangles; OBJ ${(result.optimizedOBJBytes / (1024 * 1024)).toFixed(2)} MiB; watertight=${result.watertight}).`);
+  } catch (error) { fail(`Export optimization tests failed: ${error.stack || error.message}`); }
 }
 async function main() {
   const allFiles = walk(ROOT).sort((a, b) => a.localeCompare(b));
@@ -147,7 +152,7 @@ async function main() {
     '.github/workflows/deploy-and-audit.yml', 'uploads/.gitkeep', 'HANDOFF.md', 'README.md', 'ROADMAP.md',
     'FILE_INDEX.md', 'index.html', 'styles.css', 'src/ui/app.js', 'src/core/reconstructor.js',
     'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'src/utils/photo-collection.js', 'tests/audit.js',
-    'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'package.json'
+    'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/export-optimization.test.js', 'package.json'
   ];
   for (const file of required) if (!fs.existsSync(path.join(ROOT, file))) fail(`Required project file is missing: ${file}`);
   const htmlPath = path.join(ROOT, 'index.html');

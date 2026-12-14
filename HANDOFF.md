@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.4.2 · **Current capability:** eight-angle visual-hull reconstruction, adaptive all-pairs camera matching and pose-graph diagnostics, plus a Gaussian-filtered scalar-field surface extracted with marching tetrahedra. The exported surface is now interpolated and has boundary / manifold diagnostics; camera geometry is still diagnostic/preparatory, and dense depth fusion / anatomical reconstruction are not yet active.
+> **Application baseline:** v0.4.3 · **Current capability:** eight-angle visual-hull reconstruction, all-pairs camera-pose diagnostics, Gaussian-filtered marching-tetrahedra surface extraction, and topology-checked export mesh clustering with compact OBJ serialization. Dense depth fusion and anatomical reconstruction are not yet active.
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages.
 
 ## Required reading order
@@ -27,7 +27,9 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - The v0.4.2 surface uses a mildly Gaussian-filtered occupancy field and marching tetrahedra. This removes exposed voxel quads and produces an interpolated closed triangle surface; it does not infer anatomy, hidden concavities, facial depth, hair strands, or separated limbs that are absent from silhouettes.
 - Camera matching uses foreground-masked FAST-9/BRIEF features, adaptive mutual descriptor checks, normalized eight-point RANSAC, Sampson error, and essential-matrix decomposition. Every unordered photo pair is checked, not only adjacent angles. Reliable relative poses are reconciled with robust rotation averaging and arbitrary-scale translation-direction graph optimization.
 - The pose graph is a diagnostic and consistency layer only; it does not yet provide metric camera scale, optimize 3D landmarks, create dense depth maps, or modify the visual-hull surface. Always retain the silhouette fallback when feature overlap or camera confidence is weak.
-- OBJ and GLB must represent the same in-memory geometry shown in the viewer.
+- OBJ and GLB must represent the same optimized in-memory geometry shown in the viewer.
+- Before display/export, attempt conservative spatial vertex clustering. Accept a candidate only when boundary edges, non-manifold edges, and degenerate triangles remain zero; otherwise keep the original mesh. Averaged cluster colors remain source sRGB.
+- OBJ serialization uses compact 3-decimal positions, 3-decimal sRGB colors, one-based indexed faces, and chunked Blob parts. Show the user the actual resulting file size after download; never promise a fixed byte size for arbitrary models.
 
 ## Repository map
 
@@ -37,14 +39,14 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - `src/core/camera-geometry.js` — FAST/BRIEF features, adaptive all-pairs matching, epipolar verification, relative camera poses, and pose-graph refinement.
 - `src/utils/image-processing.js` — edge-aware background segmentation, foreground bounds, mask cleanup, and prepared-view mirroring.
 - `src/utils/photo-collection.js` — pure photo/direction helpers and deterministic rules.
-- `src/utils/mesh-exporters.js` — OBJ/GLB geometry serialization and color-space boundary.
+- `src/utils/mesh-exporters.js` — topology-checked export-mesh reduction, compact/chunked OBJ serialization, GLB serialization, and color-space boundary.
 - `docs/reconstruction-pipeline.md` — technical algorithm and assumptions.
 - `tests/` — deterministic unit/integration tests and repository audit.
 - `uploads/` — ZIP dropzone.
 
 ## ZIP-only delivery protocol
 
-The maintainer uses GitHub Mobile/Web rather than a local code editor or terminal. Deliver one ZIP containing only changed/new files, with exact repo-relative paths and no enclosing folder. Use a URL-safe versioned filename such as `v0.4.2-smoothed-isosurface-mesh.zip`. The user uploads it directly to `/uploads/` on `main`; the active workflow extracts it into the repository root, regenerates `FILE_INDEX.md`, audits, commits, and deploys.
+The maintainer uses GitHub Mobile/Web rather than a local code editor or terminal. Deliver one ZIP containing only changed/new files, with exact repo-relative paths and no enclosing folder. Use a URL-safe versioned filename such as `v0.4.3-compact-mesh-export.zip`. The user uploads it directly to `/uploads/` on `main`; the active workflow extracts it into the repository root, regenerates `FILE_INDEX.md`, audits, commits, and deploys.
 
 Never ask the user to paste source code or manually edit files. Do not change the deployment workflow unless necessary. List obsolete files only when an obsolete path actually exists.
 

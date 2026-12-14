@@ -4,7 +4,7 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { reconstructFromImages } from '../core/reconstructor.js';
 import { analyzeMultiViewGeometry } from '../core/camera-geometry.js';
 import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js';
-import { createBufferGeometry, downloadGLB, downloadOBJ } from '../utils/mesh-exporters.js';
+import { createBufferGeometry, downloadGLB, downloadOBJ, optimizeMeshForExport } from '../utils/mesh-exporters.js';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -127,10 +127,11 @@ function showMesh(mesh) {
   const dimensions = mesh.dimensions;
   const sizeText = dimensions ? ` · W×H×D ${dimensions.width.toFixed(2)}×${dimensions.height.toFixed(2)}×${dimensions.depth.toFixed(2)}` : '';
   const surfaceText = mesh.surfaceMethod === 'gaussian-isosurface-marching-tetrahedra' ? ' · smooth iso' : '';
+  const optimizedText = mesh.exportOptimization?.applied ? ` · export optimized ${Math.round((1 - mesh.faceCount / mesh.exportOptimization.originalTriangleCount) * 100)}%` : '';
   const topologyText = mesh.surfaceDiagnostics
     ? mesh.surfaceDiagnostics.watertight ? ' · closed' : ' · topology check'
     : '';
-  elements.meshStats.textContent = `${mesh.vertexCount.toLocaleString()} verts · ${mesh.faceCount.toLocaleString()} tris · ${mesh.resolution}³${sizeText}${mirrorText}${surfaceText}${topologyText}`;
+  elements.meshStats.textContent = `${mesh.vertexCount.toLocaleString()} verts · ${mesh.faceCount.toLocaleString()} tris · ${mesh.resolution}³${sizeText}${mirrorText}${surfaceText}${topologyText}${optimizedText}`;
   elements.exportOBJ.disabled = false;
   elements.exportGLB.disabled = false;
   fitCamera();
@@ -489,7 +490,7 @@ async function runReconstruction() {
     const mirroredSide = getMissingSideMirror(selectedPhotos);
     const mirroredViews = mirroredSide ? [mirroredSide] : [];
     const { resolution } = getQualitySettings();
-    const mesh = await reconstructFromImages(decoded, {
+    const reconstructedMesh = await reconstructFromImages(decoded, {
       resolution,
       backgroundThreshold,
       viewAngles,
@@ -501,6 +502,8 @@ async function runReconstruction() {
         updateStageState(stage, overall);
       }
     });
+    setStatus('Preparing a compact, topology-checked mesh for preview and export…');
+    const mesh = optimizeMeshForExport(reconstructedMesh);
     showMesh(mesh);
     setProgress(100);
     updateStageState('complete', 100);
@@ -513,11 +516,14 @@ async function runReconstruction() {
       : ' Camera geometry was unavailable; the visual-hull fallback was used.';
     const graphError = Number.isFinite(graph?.meanRotationErrorDegrees)
       ? ` Mean pose-graph rotation residual ${graph.meanRotationErrorDegrees.toFixed(1)}°.` : '';
+    const optimizationMessage = mesh.exportOptimization?.applied
+      ? ` Mesh optimization reduced triangles from ${mesh.exportOptimization.originalTriangleCount.toLocaleString()} to ${mesh.faceCount.toLocaleString()} while retaining a closed surface.`
+      : ' Mesh optimization kept the original topology because no safe reduction was found.';
     const surfaceDiagnostics = mesh.surfaceDiagnostics;
     const surfaceMessage = surfaceDiagnostics
       ? ` Surface topology: ${surfaceDiagnostics.watertight ? 'closed' : 'review needed'} (${surfaceDiagnostics.boundaryEdgeCount} boundary edges, ${surfaceDiagnostics.nonManifoldEdgeCount} non-manifold edges); photo color coverage ${Math.round(surfaceDiagnostics.colorCoverage * 100)}%.`
       : '';
-    setStatus(`Model ready from ${mesh.effectiveViewCount} directional silhouettes. Drag to inspect and export.${mirrorMessage}${geometryMessage}${graphError}${surfaceMessage} Camera poses are diagnostic only; depth is not yet fused into the surface.`);
+    setStatus(`Model ready from ${mesh.effectiveViewCount} directional silhouettes. Drag to inspect and export.${mirrorMessage}${geometryMessage}${graphError}${surfaceMessage}${optimizationMessage} Camera poses are diagnostic only; depth is not yet fused into the surface.`);
   } catch (error) {
     elements.modelState.textContent = 'RECONSTRUCTION FAILED';
     elements.meshStats.textContent = 'No mesh';
@@ -611,15 +617,21 @@ elements.maskCanvas.addEventListener('pointerup', stopMaskPaint);
 elements.maskCanvas.addEventListener('pointercancel', stopMaskPaint);
 elements.reconstruct.addEventListener('click', runReconstruction);
 elements.exportOBJ.addEventListener('click', () => {
-  if (currentMesh) downloadOBJ(currentMesh);
+  if (!currentMesh) return;
+  try {
+    const result = downloadOBJ(currentMesh);
+    setStatus(`Compact OBJ exported: ${(result.bytes / (1024 * 1024)).toFixed(2)} MiB · ${result.vertexCount.toLocaleString()} vertices · ${result.triangleCount.toLocaleString()} triangles.`);
+  } catch (error) {
+    setStatus(`OBJ export failed: ${error.message}`);
+  }
 });
 elements.exportGLB.addEventListener('click', async () => {
   if (!currentMesh) return;
   elements.exportGLB.disabled = true;
   setStatus('Preparing binary GLB export…');
   try {
-    await downloadGLB(currentMesh, THREE, GLTFExporter);
-    setStatus('GLB export created.');
+    const result = await downloadGLB(currentMesh, THREE, GLTFExporter);
+    setStatus(`Optimized GLB exported: ${(result.bytes / (1024 * 1024)).toFixed(2)} MiB · ${result.vertexCount.toLocaleString()} vertices · ${result.triangleCount.toLocaleString()} triangles.`);
   } catch (error) {
     setStatus(`GLB export failed: ${error.message}`);
   } finally {
