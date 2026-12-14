@@ -129,10 +129,11 @@ export async function runSilhouetteCleanupTests() {
     const progressMessages = [];
     const mesh = await reconstructFromImages(
       [{ width: 100, height: 100 }, { width: 100, height: 100 }],
-      { resolution: 20, backgroundThreshold: 40, onProgress: ({ message }) => progressMessages.push(message) }
+      { resolution: 20, backgroundThreshold: 40, viewAngles: [15, 205], onProgress: ({ message }) => progressMessages.push(message) }
     );
     assert.ok(mesh.voxelCount > 12, 'two views should reach visual-hull carving and create occupied voxels');
     assert.equal(mesh.silhouetteCleanup.length, 2, 'cleanup diagnostics should be returned for every input view');
+    assert.deepEqual(mesh.viewAngles, [15, 205], 'custom view angles should be retained in the reconstructed mesh metadata');
     assert.ok(progressMessages.some((message) => message.includes('Segmenting photo 1 of 2')),
       'reconstruction should report the first individually segmented image');
   } finally {

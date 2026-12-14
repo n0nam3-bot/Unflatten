@@ -1,4 +1,5 @@
 import { createSilhouetteMask } from '../utils/image-processing.js';
+import { normalizeViewAngles } from '../utils/photo-collection.js';
 
 const STAGES = Object.freeze([
   { id: 'segment', label: 'Segment photos' },
@@ -44,8 +45,7 @@ function estimateVoxelColor(views, x, y, z, resolution) {
 
   for (let viewIndex = 0; viewIndex < views.length; viewIndex += 1) {
     const view = views[viewIndex];
-    const angle = (viewIndex / views.length) * Math.PI * 2;
-    const pixel = viewPixel(view, nx, ny, nz, angle);
+    const pixel = viewPixel(view, nx, ny, nz, view.angle);
     if (pixel < 0) continue;
     const offset = pixel * 4;
     red += view.pixels[offset];
@@ -132,7 +132,7 @@ async function createSurfaceMesh(occupancy, views, resolution, onProgress) {
 /**
  * Deterministic visual-hull reconstruction for turntable-style photographs.
  * Camera calibration and feature-based pose estimation are intentionally
- * deferred to later versions; this bootstrap assumes evenly spaced views.
+ * deferred; each photo supplies an approximate horizontal azimuth angle.
  */
 export async function reconstructFromImages(images, options = {}) {
   if (!Array.isArray(images) || images.length < 2 || images.length > 8) {
@@ -140,6 +140,7 @@ export async function reconstructFromImages(images, options = {}) {
   }
   const resolution = clampResolution(options.resolution ?? 40);
   const maskSize = Math.min(256, Math.max(128, resolution * 5));
+  const viewAngles = normalizeViewAngles(images.length, options.viewAngles);
   report(options.onProgress, 'segment', 0, 0, 'Preparing photo silhouettes…');
   const views = [];
 
@@ -147,6 +148,8 @@ export async function reconstructFromImages(images, options = {}) {
     for (let index = 0; index < images.length; index += 1) {
       const view = {
         index,
+        angle: (viewAngles[index] * Math.PI) / 180,
+        angleDegrees: viewAngles[index],
         ...createSilhouetteMask(images[index], {
           size: maskSize,
           threshold: options.backgroundThreshold ?? 40
@@ -183,8 +186,7 @@ export async function reconstructFromImages(images, options = {}) {
           const nx = ((x + 0.5) / resolution) * 2 - 1;
           let insideEveryView = true;
           for (let viewIndex = 0; viewIndex < views.length; viewIndex += 1) {
-            const angle = (viewIndex / views.length) * Math.PI * 2;
-            if (viewPixel(views[viewIndex], nx, ny, nz, angle) < 0) {
+            if (viewPixel(views[viewIndex], nx, ny, nz, views[viewIndex].angle) < 0) {
               insideEveryView = false;
               break;
             }
@@ -211,10 +213,11 @@ export async function reconstructFromImages(images, options = {}) {
     return {
       ...mesh,
       viewCount: images.length,
+      viewAngles: [...viewAngles],
       reconstructionMethod: 'turntable-visual-hull',
       silhouetteCleanup: views.map((view, index) => ({ view: index + 1, ...view.cleanup })),
       limitations: [
-        'Assumes evenly spaced camera angles and a stationary object.',
+        'Uses the supplied approximate azimuth angle for each photo; camera pose, elevation and perspective are not estimated.',
         'Foreground extraction is based on perimeter color contrast with conservative small-component and small-hole cleanup.',
         'The visual hull cannot recover concave details hidden from every silhouette.'
       ]

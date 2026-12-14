@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.1.0 · **Current capability:** browser-side turntable visual-hull prototype
+> **Application baseline:** v0.2.0 · **Current capability:** browser-side turntable visual-hull prototype with incremental photo selection and per-view azimuth inputs
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages
 > **Purpose of this file:** required AI/agent entry point, navigation map, and non-negotiable project guardrails.
 
@@ -34,9 +34,9 @@ Do not copy the entire roadmap or raw URL list into this file. Link to the dedic
 
 ## Current project state
 
-Unflatten currently accepts 2–8 photos and performs perimeter-color segmentation plus deterministic voxel visual-hull carving. It renders the resulting mesh in Three.js and can export OBJ or binary GLB. The algorithm assumes ordered, approximately evenly spaced turntable views, similar camera elevation, and a reasonably contrasting background. It does not estimate camera poses, infer unseen concavities, create UV textures, or provide a general single-image-to-3D model.
+Unflatten currently accepts 2–8 photos, supports adding photos across multiple picker selections, and allows approximate azimuth angles to be edited per photo. It performs perimeter-color segmentation plus deterministic voxel visual-hull carving. It renders the resulting mesh in Three.js and can export OBJ or binary GLB. The algorithm assumes ordered, approximately evenly spaced turntable views, similar camera elevation, and a reasonably contrasting background. It does not estimate camera poses, infer unseen concavities, create UV textures, or provide a general single-image-to-3D model.
 
-Treat these as hard capability boundaries. Never describe planned photogrammetry stages as already implemented. The status of individual roadmap tasks is maintained only in `ROADMAP.md`.
+Approximate horizontal azimuths are user inputs, not estimated camera poses. Treat these as hard capability boundaries. Never describe planned photogrammetry stages as already implemented. The status of individual roadmap tasks is maintained only in `ROADMAP.md`.
 
 ## Architecture invariants
 
@@ -55,9 +55,9 @@ Treat these as hard capability boundaries. Never describe planned photogrammetry
 - `index.html`, `styles.css` — static application entry and responsive styling.
 - `src/core/` — core reconstruction algorithm and stages.
 - `src/ui/` — photo input, status/progress, viewer, user controls.
-- `src/utils/` — image processing and mesh encoders/exporters.
+- `src/utils/` — image processing, photo collection/angle helpers, and mesh encoders/exporters.
 - `docs/` — mathematical and architectural specifications.
-- `tests/` — Node-based syntax, path, module, export, and repository-index audits.
+- `tests/` — Node-based syntax, path, module, export, silhouette cleanup, photo collection/angle, and repository-index audits.
 - `.github/workflows/` — upload, audit, commit, and deployment automation.
 - `uploads/` — dropzone for ZIP archives placed directly in this folder.
 

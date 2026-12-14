@@ -16,8 +16,10 @@ This file is generated automatically by `tests/audit.js`. It lists each project 
 - `src/ui/app.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/ui/app.js
 - `src/utils/image-processing.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/utils/image-processing.js
 - `src/utils/mesh-exporters.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/utils/mesh-exporters.js
+- `src/utils/photo-collection.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/utils/photo-collection.js
 - `styles.css` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/styles.css
 - `tests/audit.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/audit.js
+- `tests/photo-collection.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/photo-collection.test.js
 - `tests/silhouette-cleanup.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/silhouette-cleanup.test.js
 - `uploads/.gitkeep` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/uploads/.gitkeep
 <!-- RAW_FILE_URL_INDEX:END -->

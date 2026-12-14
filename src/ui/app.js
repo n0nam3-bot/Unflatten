@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { reconstructFromImages } from '../core/reconstructor.js';
 import { createBufferGeometry, downloadGLB, downloadOBJ } from '../utils/mesh-exporters.js';
+import { createNextViewAngle, mergePhotoFiles, normalizeViewAngles, removePhotoAt } from '../utils/photo-collection.js';
 
 const elements = {
   picker: document.querySelector('#photo-picker'),
@@ -25,6 +26,8 @@ const elements = {
 };
 
 let selectedFiles = [];
+let viewAngles = [];
+let isProcessing = false;
 let currentMesh = null;
 let modelObject = null;
 let renderer = null;
@@ -154,6 +157,19 @@ function initializeViewer() {
   }
 }
 
+function invalidateModelForPhotoChange() {
+  currentMesh = null;
+  clearModel();
+  elements.placeholder.hidden = false;
+  elements.modelState.textContent = 'PHOTOS UPDATED';
+  elements.modelState.classList.remove('ready');
+  elements.meshStats.textContent = 'No mesh';
+  elements.exportOBJ.disabled = true;
+  elements.exportGLB.disabled = true;
+  setProgress(0);
+  updateStageState('segment', 0);
+}
+
 function renderFileList() {
   elements.fileList.replaceChildren();
   if (!selectedFiles.length) {
@@ -165,19 +181,70 @@ function renderFileList() {
     selectedFiles.forEach((file, index) => {
       const row = document.createElement('div');
       row.className = 'file-chip';
+
       const name = document.createElement('span');
-      name.textContent = file.name;
-      const number = document.createElement('small');
-      number.textContent = `VIEW ${String(index + 1).padStart(2, '0')}`;
-      row.append(name, number);
+      name.className = 'file-name';
+      name.textContent = `${String(index + 1).padStart(2, '0')} · ${file.name}`;
+      name.title = file.name;
+
+      const angleLabel = document.createElement('label');
+      angleLabel.className = 'file-angle';
+      angleLabel.title = 'Approximate horizontal camera azimuth';
+      angleLabel.append(document.createTextNode('°'));
+      const angleInput = document.createElement('input');
+      angleInput.type = 'number';
+      angleInput.min = '0';
+      angleInput.max = '359';
+      angleInput.step = '1';
+      angleInput.inputMode = 'numeric';
+      angleInput.value = String(Math.round(viewAngles[index] ?? createNextViewAngle(viewAngles.slice(0, index))));
+      angleInput.setAttribute('aria-label', `Azimuth angle for photo ${index + 1}`);
+      angleInput.disabled = isProcessing || selectedFiles.length < 2;
+      angleInput.addEventListener('change', () => {
+        const candidate = [...viewAngles];
+        candidate[index] = Number(angleInput.value);
+        try {
+          viewAngles = normalizeViewAngles(selectedFiles.length, candidate);
+          invalidateModelForPhotoChange();
+          setStatus(`Photo ${index + 1} angle set to ${viewAngles[index]}°. Reconstruct to apply the change.`);
+        } catch (error) {
+          angleInput.value = String(Math.round(viewAngles[index]));
+          setStatus(error.message);
+        }
+      });
+      angleLabel.append(angleInput);
+
+      const removeButton = document.createElement('button');
+      removeButton.type = 'button';
+      removeButton.className = 'file-remove';
+      removeButton.textContent = '×';
+      removeButton.disabled = isProcessing;
+      removeButton.setAttribute('aria-label', `Remove ${file.name}`);
+      removeButton.addEventListener('click', () => {
+        selectedFiles = removePhotoAt(selectedFiles, index);
+        viewAngles = viewAngles.filter((_, angleIndex) => angleIndex !== index);
+        invalidateModelForPhotoChange();
+        renderFileList();
+        setStatus(`${file.name} removed. Add more photos or reconstruct with the remaining views.`);
+      });
+
+      row.append(name, angleLabel, removeButton);
       elements.fileList.append(row);
     });
   }
+
   const validCount = selectedFiles.length >= 2 && selectedFiles.length <= 8;
-  elements.reconstruct.disabled = !validCount || !renderer;
-  elements.inputHint.textContent = validCount
-    ? `${selectedFiles.length} photos ready. Arrange them in approximate turntable order.`
-    : 'Select between 2 and 8 photos to begin.';
+  elements.reconstruct.disabled = !validCount || !renderer || isProcessing;
+  elements.picker.disabled = isProcessing;
+  if (!renderer) {
+    elements.inputHint.textContent = 'The 3D viewer could not initialize. Enable WebGL or try another browser.';
+  } else if (selectedFiles.length === 0) {
+    elements.inputHint.textContent = 'Select 2–8 photos. You can add them in separate selections.';
+  } else if (selectedFiles.length === 1) {
+    elements.inputHint.textContent = '1 photo added. Select Add photos again to add another angle.';
+  } else {
+    elements.inputHint.textContent = `${selectedFiles.length} photos ready. Set each approximate azimuth angle before reconstructing.`;
+  }
 }
 
 function decodeImage(file) {
@@ -199,6 +266,8 @@ function decodeImage(file) {
 
 async function runReconstruction() {
   if (selectedFiles.length < 2 || selectedFiles.length > 8 || !renderer) return;
+  isProcessing = true;
+  elements.picker.disabled = true;
   elements.reconstruct.disabled = true;
   elements.exportOBJ.disabled = true;
   elements.exportGLB.disabled = true;
@@ -218,6 +287,7 @@ async function runReconstruction() {
     const mesh = await reconstructFromImages(decoded, {
       resolution: window.innerWidth < 700 ? 34 : 42,
       backgroundThreshold: Number(elements.sensitivity.value),
+      viewAngles,
       onProgress: ({ stage, overall, message }) => {
         setProgress(overall);
         setStatus(message);
@@ -239,36 +309,35 @@ async function runReconstruction() {
     decoded.forEach((image) => {
       if (typeof image.close === 'function') image.close();
     });
+    isProcessing = false;
+    elements.picker.disabled = false;
     renderFileList();
   }
 }
 
 elements.picker.addEventListener('change', () => {
-  const files = [...(elements.picker.files || [])];
-  if (files.length > 8) {
-    elements.inputHint.textContent = 'Please choose no more than 8 photos.';
-    elements.picker.value = '';
-    return;
+  const incomingFiles = [...(elements.picker.files || [])];
+  // Clear the native input after reading it so the same file can be selected
+  // again later and each picker interaction behaves as an additive action.
+  elements.picker.value = '';
+  if (!incomingFiles.length) return;
+
+  const result = mergePhotoFiles(selectedFiles, incomingFiles, 8);
+  const addedFiles = result.files.slice(selectedFiles.length);
+  selectedFiles = result.files;
+  for (const file of addedFiles) viewAngles.push(createNextViewAngle(viewAngles));
+
+  if (result.addedCount) {
+    invalidateModelForPhotoChange();
+    renderFileList();
   }
-  const invalid = files.find((file) => !file.type.startsWith('image/'));
-  if (invalid) {
-    elements.inputHint.textContent = 'One or more selected files are not images.';
-    elements.picker.value = '';
-    return;
-  }
-  selectedFiles = files;
-  currentMesh = null;
-  clearModel();
-  elements.placeholder.hidden = false;
-  elements.modelState.textContent = 'WAITING FOR PHOTOS';
-  elements.modelState.classList.remove('ready');
-  elements.meshStats.textContent = 'No mesh';
-  elements.exportOBJ.disabled = true;
-  elements.exportGLB.disabled = true;
-  setProgress(0);
-  renderFileList();
-  if (files.length < 2) setStatus('Add at least two angles of the same object.');
-  else setStatus('Photos selected. Ready to build a visual hull.');
+
+  const messages = [];
+  if (result.addedCount) messages.push(`${result.addedCount} photo${result.addedCount === 1 ? '' : 's'} added`);
+  if (result.duplicateCount) messages.push(`${result.duplicateCount} duplicate${result.duplicateCount === 1 ? '' : 's'} skipped`);
+  if (result.invalidCount) messages.push(`${result.invalidCount} non-image file${result.invalidCount === 1 ? '' : 's'} skipped`);
+  if (result.limitCount) messages.push(`8-photo limit reached; ${result.limitCount} file${result.limitCount === 1 ? '' : 's'} not added`);
+  setStatus(messages.join('. ') || 'No new photos were added.');
 });
 
 elements.sensitivity.addEventListener('input', () => {

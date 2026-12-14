@@ -160,6 +160,7 @@ async function validateModuleExports() {
   const expected = [
     ['src/core/reconstructor.js', ['reconstructFromImages', 'getReconstructionStages']],
     ['src/utils/image-processing.js', ['createSilhouetteMask', 'prepareViewSilhouettes', 'cleanSilhouetteMask']],
+    ['src/utils/photo-collection.js', ['mergePhotoFiles', 'removePhotoAt', 'createNextViewAngle', 'normalizeViewAngles']],
     ['src/utils/mesh-exporters.js', ['meshToOBJ', 'createBufferGeometry', 'downloadOBJ', 'downloadGLB']]
   ];
   for (const [relative, exportsNeeded] of expected) {
@@ -176,7 +177,14 @@ async function runTests() {
   try {
     const { runSilhouetteCleanupTests } = await import('./silhouette-cleanup.test.js');
     const result = await runSilhouetteCleanupTests();
-    console.log(`✓ Silhouette cleanup unit tests passed (${result.componentCount} components, ${result.removedPixelCount} noise pixels removed, ${result.filledHolePixels} pinhole pixels filled).`);
+    console.log(`✓ Silhouette cleanup and reconstruction integration tests passed (${result.componentCount} components, ${result.removedPixelCount} noise pixels removed, ${result.filledHolePixels} pinhole pixels filled).`);
+  } catch (error) {
+    fail(`Silhouette cleanup tests failed: ${error.stack || error.message}`);
+  }
+  try {
+    const { runPhotoCollectionTests } = await import('./photo-collection.test.js');
+    const result = runPhotoCollectionTests();
+    console.log(`✓ Incremental photo collection and view-angle tests passed (${result.defaultThreeViewAngles.join('°, ')}° defaults).`);
   } catch (error) {
     fail(`Silhouette cleanup unit tests failed: ${error.stack || error.message}`);
   }
@@ -188,8 +196,8 @@ async function main() {
   const required = [
     '.github/workflows/deploy-and-audit.yml', 'uploads/.gitkeep', 'HANDOFF.md', 'README.md', 'ROADMAP.md',
     'FILE_INDEX.md', 'index.html', 'styles.css', 'src/ui/app.js', 'src/core/reconstructor.js',
-    'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'tests/audit.js',
-    'tests/silhouette-cleanup.test.js', 'package.json'
+    'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'src/utils/photo-collection.js', 'tests/audit.js',
+    'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'package.json'
   ];
   for (const file of required) if (!fs.existsSync(path.join(ROOT, file))) fail(`Required project file is missing: ${file}`);
 

@@ -2,11 +2,14 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It takes a small set of photographs of one object and builds a downloadable 3D mesh locally in the browser. The project is designed for GitHub Pages: static files, no backend, no paid services, and no reconstruction API keys.
 
-> **Current capability:** the v0.1.x baseline uses a deterministic, turntable-style visual-hull method. Silhouette cleanup now removes small disconnected foreground noise and fills only tiny enclosed holes. This is an early reconstruction prototype, not yet a general-purpose photogrammetry package. Read [the reconstruction pipeline](docs/reconstruction-pipeline.md) before choosing photos or interpreting results.
+> **Current capability:** the v0.2.0 baseline uses a deterministic visual-hull method with configurable per-photo azimuths and conservative silhouette cleanup. Silhouette cleanup now removes small disconnected foreground noise and fills only tiny enclosed holes. This is an early reconstruction prototype, not yet a general-purpose photogrammetry package. Read [the reconstruction pipeline](docs/reconstruction-pipeline.md) before choosing photos or interpreting results.
 
 ## What it currently does
 
-- Accepts 2–8 photographs of the same stationary object.
+**Application version:** `v0.2.0`.
+
+- Accepts 2–8 photographs of the same stationary object; additional files can be added in separate picker selections.
+- Shows each selected photo with an editable approximate azimuth angle and a remove control.
 - Segments an object from its background using a perimeter-color estimate and adjustable tolerance.
 - Removes small disconnected foreground components while always preserving the largest component.
 - Fills only small enclosed segmentation holes; larger openings and edge-connected background remain unchanged.
@@ -17,7 +20,7 @@
 
 ## Current limitations
 
-The current algorithm does **not** estimate camera poses, focal length, or camera motion. It assumes approximately evenly spaced azimuth views, similar camera elevation, and a reasonably plain background that contrasts with the object. It cannot recover concavities that are not visible in the silhouettes. Silhouette cleanup uses conservative pixel-count thresholds, not object understanding; it may remove very small detached parts or fill a tiny opening. Color is an approximation based on sampled photo colors; full UV texture reconstruction is not implemented. Results are coarse and should be treated as a preview mesh rather than production-ready geometry.
+The current algorithm does **not** estimate camera poses, focal length, or camera motion. It uses the supplied approximate azimuth angle for each view (new views are initially distributed around the turntable), while still assuming a similar camera elevation and a reasonably plain background that contrasts with the object. It cannot recover concavities that are not visible in the silhouettes. Silhouette cleanup uses conservative pixel-count thresholds, not object understanding; it may remove very small detached parts or fill a tiny opening. Color is an approximation based on sampled photo colors; full UV texture reconstruction is not implemented. Results are coarse and should be treated as a preview mesh rather than production-ready geometry.
 
 See [ROADMAP.md](ROADMAP.md) for planned improvements and [docs/reconstruction-pipeline.md](docs/reconstruction-pipeline.md) for algorithm assumptions, cleanup thresholds, and coordinate math.
 
@@ -73,6 +76,7 @@ The workflow does not search for or extract ZIP files from other directories. It
 | `docs/` | Algorithm and architecture notes |
 | `tests/audit.js` | Syntax, local-path, import, export, and file-index checks, plus unit-test runner |
 | `tests/silhouette-cleanup.test.js` | Deterministic foreground component and hole-cleanup fixtures |
+| `tests/photo-collection.test.js` | Incremental file selection, duplicate handling, limits, and camera-angle tests |
 | `.github/workflows/` | ZIP processing, audit, commit, and Pages deployment |
 | `uploads/` | Direct-child ZIP dropzone |
 | `HANDOFF.md` | AI/agent onboarding and project guardrails |
@@ -92,7 +96,7 @@ The workflow does not search for or extract ZIP files from other directories. It
 
 The repository audit uses Node.js built-in modules only:
 
-- `node tests/audit.js` — validate required files, HTML/CSS references, JavaScript syntax, relative imports, core exports, silhouette cleanup tests, and that `FILE_INDEX.md` matches the current repository tree.
+- `node tests/audit.js` — validate required files, HTML/CSS references, JavaScript syntax, relative imports, core exports, silhouette cleanup/reconstruction tests, photo collection/angle tests, and that `FILE_INDEX.md` matches the current repository tree.
 - `node tests/audit.js --update-file-index` — regenerate the raw URL entries in `FILE_INDEX.md`, then run the audit.
 
 The legacy `--update-handoff-index` flag remains an alias for compatibility with an older workflow run.
