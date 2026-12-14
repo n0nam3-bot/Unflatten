@@ -2,7 +2,7 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable directional visual-hull mesh from reference photos locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current capability:** v0.3.5 supports up to eight evenly spaced turntable photographs (45° increments), including diagonal views that tighten the silhouette envelope between front, side and back. It retains automatic edge-aware background removal, sRGB-correct viewer/GLB colors, and bounded 96³ mobile / 128³ desktop sampling. Geometry remains a visual hull, not semantic person recognition or full photogrammetry.
+> **Current capability:** v0.4.0 supports eight evenly spaced turntable photographs and adds local FAST/BRIEF feature matching, robust epipolar verification, and relative two-view camera-pose estimates. These estimates prepare the next reconstruction stages; the current rendered mesh is still a visual hull, not semantic person recognition or full photogrammetry.
 
 ## What it currently does
 
@@ -14,8 +14,9 @@
 - Provides an optional per-photo mask preview and touch-up brush for exceptional edge cases. Normal reconstruction does not require changing a tolerance slider or painting a mask.
 - Removes small detached foreground noise and fills only tiny enclosed mask holes.
 - Registers each silhouette to its detected foreground bounds and estimates independent front width, height, and side depth.
-- Builds a higher-detail occupied visual hull using a 96³ mobile or 128³ desktop grid, subject to browser memory limits. Additional 45° diagonal silhouettes are important: four cardinal views alone leave broad gaps in the shape constraints.
+- Accepts up to eight real views at 45° increments and builds a higher-detail occupied visual hull using a 96³ mobile or 128³ desktop grid, subject to browser memory limits. Additional 45° diagonal silhouettes are important: four cardinal views alone leave broad gaps in the shape constraints.
 - Converts sampled sRGB image colors to linear-light values at the Three.js / GLB boundary, preserves sRGB values for OBJ vertex colors, and avoids the old green-tinted high-exposure viewer lighting.
+- Detects foreground-only FAST-9 features, creates oriented BRIEF descriptors, matches adjacent angular views, estimates fundamental matrices with normalized eight-point RANSAC, and estimates relative camera rotation / translation direction using an initialized pinhole-camera prior and positive-depth selection.
 - Uses an interactive Three.js viewport and exports the same solid in-memory mesh as `.obj` or binary `.glb`.
 - Processes photos in the browser; reference images are never uploaded.
 
@@ -29,11 +30,12 @@ Keep the subject at a similar scale, centered in the frame, upright, and at a si
 
 ## Current limitations
 
-- The app does not estimate arbitrary camera pose, elevation, focal length, lens distortion, or perspective. It uses explicit direction slots and assumes approximately orthographic, consistently framed views.
+- The app does not estimate an arbitrary globally consistent camera rig, camera elevation, lens distortion, or reliable perspective from every photo set. It estimates relative two-view poses using foreground feature matches and a focal-length prior; global bundle adjustment remains unfinished.
 - Automatic segmentation is edge-aware color processing, not semantic recognition or fine hair matting. A subject that touches the image edge or blends continuously into the backdrop may still be ambiguous.
-- Even eight silhouettes constrain only an outer envelope. They cannot infer anatomical joints, fingers, muscle contours, clothing folds, or hidden concavities that are not visible in the supplied images.
+- Even eight silhouettes constrain only an outer envelope. They cannot infer anatomical joints, fingers, muscle contours, clothing folds, or hidden concavities that are not visible in the supplied images. Sparse camera matches are not yet fused into the mesh or dense depth.
 - A mirrored side view imposes bilateral symmetry. It cannot reproduce genuine left/right asymmetry that is not photographed.
 - Surface smoothing reduces voxel stair-stepping but does not invent observed geometry. Higher resolution improves sampling; it does not replace additional views or depth information.
+- Sparse feature matches and relative poses are currently diagnostics only; they do not yet change the visual-hull mesh or provide dense depth. Intrinsics are initialized from a focal-length prior, and the camera rig is not globally bundle-adjusted.
 - Vertex colors are not UV textures. Color detail is limited by the geometry and source-photo resolution. UV unwrap, texture atlases, and full texture projection are not implemented.
 - Output scale is normalized, not metric. Mesh manifoldness and production-ready topology are not guaranteed.
 
@@ -55,7 +57,7 @@ Serve the repository root using any static HTTP server. Do not open `index.html`
 ## Mobile ZIP upload workflow
 
 1. Create a ZIP with repository-relative paths inside it (no wrapper folder).
-2. Use a URL-safe name without spaces, such as `v0.3.5-eight-angle-visual-hull.zip`.
+2. Use a URL-safe name without spaces, such as `v0.4.0-camera-geometry-foundation.zip`.
 3. Upload the ZIP directly to `/uploads/` on `main` and commit it.
 4. The workflow validates and extracts direct-child `uploads/*.zip` archives into the repository root, removes processed ZIPs, regenerates `FILE_INDEX.md`, audits, commits, and deploys.
 5. Review the Actions run before assuming the update is live.

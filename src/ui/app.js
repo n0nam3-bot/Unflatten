@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { reconstructFromImages } from '../core/reconstructor.js';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js';
 import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js';
 import { createBufferGeometry, downloadGLB, downloadOBJ } from '../utils/mesh-exporters.js';
 import {
@@ -459,6 +460,25 @@ async function runReconstruction() {
       await ensurePhotoMask(photo, false, decoded[index]);
     }
     const preparedViews = selectedPhotos.map((photo) => photo.maskData);
+    let cameraGeometry = null;
+    try {
+      setStatus('Matching foreground features and estimating relative camera geometry…');
+      cameraGeometry = await analyzeMultiViewGeometry(
+        preparedViews.map((view, index) => ({
+          ...view,
+          angleDegrees: viewAngles[index],
+          direction: directions[index]
+        })),
+        {
+          maxFeatures: window.innerWidth < 700 ? 160 : 240,
+          ransacIterations: window.innerWidth < 700 ? 60 : 90,
+          onProgress: ({ message }) => setStatus(message)
+        }
+      );
+    } catch (geometryError) {
+      // Keep the visual-hull fallback available on low-memory and low-texture devices.
+      setStatus(`Camera geometry check skipped: ${geometryError.message || 'insufficient image data'}. Building the silhouette fallback…`);
+    }
     const mirroredSide = getMissingSideMirror(selectedPhotos);
     const mirroredViews = mirroredSide ? [mirroredSide] : [];
     const { resolution } = getQualitySettings();
@@ -480,7 +500,10 @@ async function runReconstruction() {
     const mirrorMessage = mirroredSide
       ? ` The ${mirroredSide.direction} view was mirrored from your ${directions[mirroredSide.sourceIndex]} photo.`
       : '';
-    setStatus(`Model ready from ${mesh.effectiveViewCount} directional silhouettes. Drag to inspect and export.${mirrorMessage}`);
+    const geometryMessage = cameraGeometry
+      ? ` Camera matching: ${cameraGeometry.reliablePairCount}/${cameraGeometry.pairCount} adjacent pairs produced a reliable relative-pose estimate; ${cameraGeometry.totalMatches} candidate matches.`
+      : ' Camera geometry was unavailable; the visual-hull fallback was used.';
+    setStatus(`Model ready from ${mesh.effectiveViewCount} directional silhouettes. Drag to inspect and export.${mirrorMessage}${geometryMessage} Sparse camera geometry is not yet fused into the surface.`);
   } catch (error) {
     elements.modelState.textContent = 'RECONSTRUCTION FAILED';
     elements.meshStats.textContent = 'No mesh';

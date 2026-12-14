@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { runCameraGeometryTests } from './camera-geometry.test.js';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -94,7 +95,10 @@ export function runPhotoCollectionTests() {
   assert.throws(() => normalizeViewAngles(3, [0, 120]), /one valid azimuth/);
   assert.throws(() => normalizeViewAngles(9, null), /between 2 and 8/);
 
+  const cameraGeometry = runCameraGeometryTests();
+
   return {
+    cameraGeometry,
     appendedPhotos: secondPick.addedCount,
     directions: VIEW_DIRECTIONS.map((view) => view.id),
     supportedViews: VIEW_DIRECTIONS.length,
