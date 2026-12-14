@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { createCompressedOBJBlob, meshToOBJ, optimizeMeshForExport } from '../src/utils/mesh-exporters.js';
+import {
+  createCompressedGLBBlob,
+  createCompressedOBJBlob,
+  meshToOBJ,
+  optimizeMeshForExport
+} from '../src/utils/mesh-exporters.js';
 
 function createSubdividedCube(subdivisions = 100) {
   const positions = [];
@@ -48,6 +53,74 @@ function createSubdividedCube(subdivisions = 100) {
   };
 }
 
+
+function createTestGLBBlob(vertexCount = 4096) {
+  const triangleIndexCount = Math.floor(vertexCount / 3) * 3;
+  const positionBytes = vertexCount * 3 * Float32Array.BYTES_PER_ELEMENT;
+  const normalBytes = positionBytes;
+  const colorBytes = positionBytes;
+  const indexBytes = triangleIndexCount * Uint32Array.BYTES_PER_ELEMENT;
+  const binaryLength = positionBytes + normalBytes + colorBytes + indexBytes;
+  const binary = new Uint8Array(binaryLength);
+  const positions = new Float32Array(binary.buffer, 0, vertexCount * 3);
+  const normals = new Float32Array(binary.buffer, positionBytes, vertexCount * 3);
+  const colors = new Float32Array(binary.buffer, positionBytes + normalBytes, vertexCount * 3);
+  const indices = new Uint32Array(binary.buffer, positionBytes + normalBytes + colorBytes, triangleIndexCount);
+
+  for (let vertex = 0; vertex < vertexCount; vertex += 1) {
+    const offset = vertex * 3;
+    const angle = vertex * 0.017;
+    positions[offset] = Math.sin(angle);
+    positions[offset + 1] = Math.cos(angle * 0.73);
+    positions[offset + 2] = ((vertex % 127) / 126) * 2 - 1;
+    normals[offset] = Math.sin(angle * 0.5);
+    normals[offset + 1] = Math.cos(angle * 0.5);
+    normals[offset + 2] = 0.25;
+    colors[offset] = (vertex % 251) / 250;
+    colors[offset + 1] = (vertex % 97) / 96;
+    colors[offset + 2] = (vertex % 53) / 52;
+  }
+  for (let index = 0; index < triangleIndexCount; index += 1) indices[index] = index % vertexCount;
+
+  const json = {
+    asset: { version: '2.0', generator: 'Unflatten export test' },
+    buffers: [{ byteLength: binaryLength }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: positionBytes, target: 34962 },
+      { buffer: 0, byteOffset: positionBytes, byteLength: normalBytes, target: 34962 },
+      { buffer: 0, byteOffset: positionBytes + normalBytes, byteLength: colorBytes, target: 34962 },
+      { buffer: 0, byteOffset: positionBytes + normalBytes + colorBytes, byteLength: indexBytes, target: 34963 }
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: vertexCount, type: 'VEC3' },
+      { bufferView: 1, componentType: 5126, count: vertexCount, type: 'VEC3' },
+      { bufferView: 2, componentType: 5126, count: vertexCount, type: 'VEC3' },
+      { bufferView: 3, componentType: 5125, count: triangleIndexCount, type: 'SCALAR' }
+    ],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1, COLOR_0: 2 }, indices: 3 }] }],
+    nodes: [{ mesh: 0 }],
+    scenes: [{ nodes: [0] }],
+    scene: 0
+  };
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(json));
+  const paddedJsonLength = Math.ceil(jsonBytes.length / 4) * 4;
+  const totalLength = 12 + 8 + paddedJsonLength + 8 + binaryLength;
+  const glb = new Uint8Array(totalLength);
+  const view = new DataView(glb.buffer);
+  glb.set([0x67, 0x6c, 0x54, 0x46], 0); // glTF magic
+  view.setUint32(4, 2, true);
+  view.setUint32(8, totalLength, true);
+  view.setUint32(12, paddedJsonLength, true);
+  view.setUint32(16, 0x4e4f534a, true); // JSON chunk
+  glb.fill(0x20, 20, 20 + paddedJsonLength);
+  glb.set(jsonBytes, 20);
+  const binaryHeader = 20 + paddedJsonLength;
+  view.setUint32(binaryHeader, binaryLength, true);
+  view.setUint32(binaryHeader + 4, 0x004e4942, true); // BIN chunk
+  glb.set(binary, binaryHeader + 8);
+  return new Blob([glb], { type: 'model/gltf-binary' });
+}
+
 export async function runExportOptimizationTests() {
   const smallMesh = {
     positions: new Float32Array([-0.125, 0, 0.5, 0.25, 0.75, -0.5, 1, -1, 0]),
@@ -77,11 +150,21 @@ export async function runExportOptimizationTests() {
   const fullResolutionOBJ = meshToOBJ(original);
   const fullResolutionOBJBytes = new TextEncoder().encode(fullResolutionOBJ).length;
   const compressed = await createCompressedOBJBlob(original);
-  assert.ok(compressed.bytes < fullResolutionOBJBytes, 'gzip export must be smaller than the full-resolution source OBJ');
+  assert.ok(compressed.bytes < fullResolutionOBJBytes, 'gzip OBJ export must be smaller than the full-resolution source OBJ');
   assert.ok(compressed.bytes < 25 * 1024 * 1024, 'a representative full-resolution gzip OBJ archive should fit GitHub web uploads');
-  assert.equal(compressed.originalBytes, fullResolutionOBJBytes, 'streamed byte accounting must match raw UTF-8 OBJ size');
+  assert.equal(compressed.originalBytes, fullResolutionOBJBytes, 'streamed OBJ byte accounting must match raw UTF-8 size');
   const restoredOBJ = await new Response(compressed.blob.stream().pipeThrough(new DecompressionStream('gzip'))).text();
-  assert.equal(restoredOBJ, fullResolutionOBJ, 'gzip export must decompress to byte-for-byte equivalent full-resolution OBJ text');
+  assert.equal(restoredOBJ, fullResolutionOBJ, 'gzip OBJ export must decompress to byte-for-byte equivalent full-resolution text');
+
+  const sourceGLB = createTestGLBBlob();
+  const compressedGLB = await createCompressedGLBBlob(sourceGLB);
+  assert.ok(compressedGLB.bytes < sourceGLB.size, 'gzip GLB archive must be smaller than the source binary GLB');
+  assert.equal(compressedGLB.originalBytes, sourceGLB.size, 'GLB archive must report the exact original byte count');
+  const restoredGLB = new Uint8Array(await new Response(
+    compressedGLB.blob.stream().pipeThrough(new DecompressionStream('gzip'))
+  ).arrayBuffer());
+  const originalGLBBytes = new Uint8Array(await sourceGLB.arrayBuffer());
+  assert.deepEqual(restoredGLB, originalGLBBytes, 'GLB gzip round-trip must preserve every source byte exactly');
 
   const tiny = optimizeMeshForExport(smallMesh);
   assert.equal(tiny.exportOptimization.applied, false, 'small meshes should not be needlessly simplified');
@@ -96,6 +179,10 @@ export async function runExportOptimizationTests() {
     optimizedOBJBytes,
     fullResolutionOBJBytes,
     compressedOBJBytes: compressed.bytes,
-    compressionReduction: 1 - compressed.bytes / fullResolutionOBJBytes
+    compressionReduction: 1 - compressed.bytes / fullResolutionOBJBytes,
+    sourceGLBBytes: sourceGLB.size,
+    compressedGLBBytes: compressedGLB.bytes,
+    glbCompressionReduction: 1 - compressedGLB.bytes / sourceGLB.size,
+    glbRoundTripExact: true
   };
 }

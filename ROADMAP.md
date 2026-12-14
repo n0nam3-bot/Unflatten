@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified.
 
-**Current application baseline:** `v0.4.5` — eight-angle turntable silhouettes, all-pairs camera pose diagnostics, Gaussian-filtered isosurface extraction, topology-checked export mesh clustering, compact OBJ output, and native streamed gzip OBJ archives. Landmark bundle adjustment and depth fusion remain unfinished.
+**Current application baseline:** `v0.4.6` — eight-angle turntable silhouettes, all-pairs camera pose diagnostics, Gaussian-filtered isosurface extraction, topology-checked export mesh clustering, compact OBJ output, and native streamed gzip OBJ/GLB archives. Landmark bundle adjustment and depth fusion remain unfinished.
 
 ## Completed — v0.1.x foundation
 
@@ -82,6 +82,14 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Put the full-resolution `.obj.gz` action first in the export panel, clearly labeled for GitHub, and detect browser gzip support before enabling it.
 - [x] Version the app entry module, its source-module imports, and CSS URL so a deployed update cannot silently reuse cached v0.4.4 JavaScript and leave the new gzip button disabled.
 
+## Completed — v0.4.6 lossless GLB archive export
+
+- [x] Add a native `.glb.gz` export alongside the normal direct-import `.glb` file.
+- [x] Stream the generated GLB Blob through browser-native gzip without changing the GLB payload.
+- [x] Report the original and compressed archive sizes and the compression percentage.
+- [x] Add deterministic gzip decompression round-trip coverage that compares every restored GLB byte with the source.
+- [x] Keep raw GLB and OBJ downloads available; document that gzip archives must be decompressed before importing into tools that do not accept gzip-wrapped models.
+
 ## Upcoming — v0.5.0: dense depth fusion and more recognizable shape
 
 - [ ] Multi-view depth estimation from calibrated view pairs, confidence handling, occlusion checks, and filtering.
@@ -102,7 +110,7 @@ This document records implementation status. Move an item to **Completed** only 
 - A visual hull is not a photogrammetry or semantic body-reconstruction solution and cannot infer unseen concavities.
 - v0.4 camera geometry now checks graph consistency and refines relative poses, but translation scale remains arbitrary and shared 3D landmarks are not bundle-adjusted. It does not yet reconstruct facial features, hair strands, or separate arm surfaces.
 - v0.4.2 extracts a smoother closed isosurface from the visual hull. v0.4.3 can reduce its triangle count while preserving closed-manifold edge counts, but it does not add depth observations. Depth fusion is still required to recover visible surface relief and separated anatomy.
-- v0.4.3 uses spatial vertex clustering rather than full quadric-error edge-collapse simplification. It may retain more geometry when stronger clustering would damage topology. v0.4.4 adds a compressed `.obj.gz` archive to avoid forcing geometry loss just to fit source-hosting upload limits. v0.4.5 also fixes a marching-tetrahedra face-culling issue that could leave boundary edges at narrow gaps and versions static assets to prevent stale page code.
+- v0.4.3 uses spatial vertex clustering rather than full quadric-error edge-collapse simplification. It may retain more geometry when stronger clustering would damage topology. v0.4.4 adds a compressed `.obj.gz` archive to avoid forcing geometry loss just to fit source-hosting upload limits. v0.4.5 also fixes a marching-tetrahedra face-culling issue that could leave boundary edges at narrow gaps and versions static assets to prevent stale page code. v0.4.6 adds only a lossless archive wrapper for GLB; it does not reduce the decompressed geometry payload.
 - A mirrored view assumes bilateral symmetry; it cannot reveal asymmetrical unseen geometry.
 - Background removal is edge-aware color processing, not semantic segmentation; difficult or touching boundaries may still need optional correction.
 - Gaussian filtering and marching tetrahedra remove block-like voxel faces but do not add real observed detail or anatomical structure.

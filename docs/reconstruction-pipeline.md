@@ -1,4 +1,4 @@
-# Unflatten reconstruction pipeline — v0.4.5
+# Unflatten reconstruction pipeline — v0.4.6
 
 ## Eight-angle directional silhouette visual hull
 
@@ -15,6 +15,10 @@ Unflatten builds a solid visual-hull approximation from explicit turntable direc
 9. **Extract the surface.** Run marching tetrahedra over the filtered field at the 0.5 isovalue. Edge intersections are linearly interpolated and shared through an edge cache, producing a continuous triangle mesh instead of exposed axis-aligned voxel quads. Triangle winding is oriented from inside toward outside.
 10. **Check topology and color.** Count boundary edges, non-manifold edges, and degenerate triangles. Estimate vertex normals from the oriented triangles, then choose the best-facing real photo and project its color. A closed topology report is a structural check, not proof of production-ready mesh quality.
 11. **Export.** Keep source colors in sRGB for OBJ vertex-color extensions and convert to linear-light RGB at the Three.js / GLB boundary.
+
+## Lossless compressed GLB archive export (v0.4.6)
+
+The normal `.glb` download remains a standard binary glTF file for direct import. A second action creates the same GLB in memory, then pipes its Blob stream through the browser-native `CompressionStream('gzip')` API and downloads a `.glb.gz` archive. Gzip does not change positions, indices, normals, vertex colors, or GLB metadata: decompression restores the exact original GLB bytes. The UI reports both original and compressed byte counts and the reduction percentage. Decompress `.glb.gz` before opening it in Blender or another tool that expects a standard `.glb` file. This archive option adds no compression library, service, API, or server. For repository storage, keep the `.glb.gz` archive rather than also committing the larger raw `.glb` copy.
 
 ## OBJ archive export (v0.4.4–v0.4.5)
 
@@ -61,5 +65,6 @@ Background removal is edge-connected color segmentation, not semantic segmentati
 - Eight silhouettes constrain only an outer visual hull; they cannot infer joints, fingers, facial depth, muscle contours, hidden concavities, or semantic human anatomy. Sparse camera matches are not yet fused into dense depth or the mesh.
 - The v0.4.2 Gaussian isosurface improves surface continuity and topology reporting but does not solve missing depth, merged arms, facial relief, or individual hair geometry.
 - v0.4.3–v0.4.5 export reduction preserves topology when accepted, but its spatial clustering is not a substitute for advanced edge-collapse decimation or depth reconstruction. v0.4.5 retains very small nonzero isosurface triangles because removing them can create boundary-edge cracks at narrow silhouette gaps.
+- v0.4.6 adds only a lossless transport/archive format for GLB. It does not reduce the decompressed GLB's geometry payload; the `.glb.gz` archive must be decompressed before use in applications that do not accept gzip-wrapped GLB files.
 - Stylized illustrations from different angles may not be geometrically consistent. Additional views help only when they show the same object at matching scale and alignment.
 - Output scale is normalized, not metric. Mesh manifoldness and production-ready topology are not guaranteed.

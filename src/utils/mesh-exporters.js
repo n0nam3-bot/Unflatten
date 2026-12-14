@@ -338,7 +338,8 @@ export async function downloadCompressedOBJ(mesh, filename = 'unflatten-model.ob
   };
 }
 
-export async function downloadGLB(mesh, THREE, GLTFExporter, filename = 'unflatten-model.glb') {
+/** Build a native binary glTF Blob without triggering a download. */
+export async function createGLBBlob(mesh, THREE, GLTFExporter) {
   const geometry = createBufferGeometry(mesh, THREE);
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.02 });
   const scene = new THREE.Scene();
@@ -348,11 +349,49 @@ export async function downloadGLB(mesh, THREE, GLTFExporter, filename = 'unflatt
     const result = await new Promise((resolve, reject) => {
       exporter.parse(scene, resolve, reject, { binary: true, onlyVisible: true });
     });
-    const blob = new Blob([result], { type: 'model/gltf-binary' });
-    triggerDownload(blob, filename);
-    return { bytes: blob.size, vertexCount: mesh.positions.length / 3, triangleCount: mesh.indices.length / 3 };
+    return new Blob([result], { type: 'model/gltf-binary' });
   } finally {
     geometry.dispose();
     material.dispose();
   }
+}
+
+/**
+ * Gzip an already-created GLB Blob using the browser's native stream API.
+ * This is lossless: decompressing the archive restores the exact GLB bytes.
+ */
+export async function createCompressedGLBBlob(glbBlob) {
+  if (!(glbBlob instanceof Blob)) throw new TypeError('GLB compression requires a Blob.');
+  if (typeof CompressionStream !== 'function' || typeof ReadableStream !== 'function' || typeof Response !== 'function'
+    || typeof glbBlob.stream !== 'function') {
+    throw new Error('This browser does not support built-in gzip export. Use Download .GLB or .OBJ.GZ instead.');
+  }
+  const compressedStream = glbBlob.stream().pipeThrough(new CompressionStream('gzip'));
+  const blob = await new Response(compressedStream).blob();
+  return {
+    blob,
+    bytes: blob.size,
+    originalBytes: glbBlob.size,
+    compressionRatio: glbBlob.size ? blob.size / glbBlob.size : 1
+  };
+}
+
+export async function downloadGLB(mesh, THREE, GLTFExporter, filename = 'unflatten-model.glb') {
+  const blob = await createGLBBlob(mesh, THREE, GLTFExporter);
+  triggerDownload(blob, filename);
+  return { bytes: blob.size, vertexCount: mesh.positions.length / 3, triangleCount: mesh.indices.length / 3 };
+}
+
+export async function downloadCompressedGLB(mesh, THREE, GLTFExporter, filename = 'unflatten-model.glb.gz') {
+  const glbBlob = await createGLBBlob(mesh, THREE, GLTFExporter);
+  const compressed = await createCompressedGLBBlob(glbBlob);
+  const safeFilename = filename.endsWith('.gz') ? filename : filename.endsWith('.glb') ? `${filename}.gz` : `${filename}.glb.gz`;
+  triggerDownload(compressed.blob, safeFilename);
+  return {
+    bytes: compressed.bytes,
+    originalBytes: compressed.originalBytes,
+    compressionRatio: compressed.compressionRatio,
+    vertexCount: mesh.positions.length / 3,
+    triangleCount: mesh.indices.length / 3
+  };
 }

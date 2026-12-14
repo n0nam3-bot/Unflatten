@@ -87,8 +87,8 @@ function validateHtml(html, htmlPath) {
   const ids = [...html.matchAll(/\bid\s*=\s*["']([^"']+)["']/gi)].map((match) => match[1]);
   if (new Set(ids).size !== ids.length) fail('index.html contains duplicate element IDs.');
   if (!/<html\b/i.test(html) || !/<\/html>/i.test(html)) fail('index.html is missing its document boundary.');
-  if (!/src="src\/ui\/app\.js\?v=0\.4\.5"/.test(html)) fail('index.html must version the app module URL to prevent stale GitHub Pages module caching.');
-  if (!/href="styles\.css\?v=0\.4\.5"/.test(html)) fail('index.html must version the stylesheet URL for release cache invalidation.');
+  if (!/src="src\/ui\/app\.js\?v=0\.4\.6"/.test(html)) fail('index.html must version the app module URL to prevent stale GitHub Pages module caching.');
+  if (!/href="styles\.css\?v=0\.4\.6"/.test(html)) fail('index.html must version the stylesheet URL for release cache invalidation.');
   const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
   const tagStack = [];
   for (const match of html.matchAll(/<!--[\s\S]*?-->|<\/?([a-z][a-z0-9-]*)\b[^>]*>/gi)) {
@@ -110,7 +110,7 @@ async function validateModuleExports() {
     ['src/core/camera-geometry.js', ['detectBriefFeatures', 'matchBriefFeatures', 'estimateFundamentalMatrixRansac', 'estimateRelativeCameraPose', 'analyzeMultiViewGeometry', 'optimizeCameraPoseGraph']],
     ['src/utils/image-processing.js', ['createSilhouetteMask', 'prepareViewSilhouettes', 'cleanSilhouetteMask', 'getMaskBounds', 'mirrorSilhouetteView', 'createBorderBackgroundMask']],
     ['src/utils/photo-collection.js', ['mergePhotoFiles', 'removePhotoAt', 'createNextViewAngle', 'normalizeViewAngles', 'inferViewDirectionFromFilename']],
-    ['src/utils/mesh-exporters.js', ['meshToOBJ', 'createBufferGeometry', 'downloadOBJ', 'downloadCompressedOBJ', 'createCompressedOBJBlob', 'downloadGLB', 'srgbToLinearChannel', 'srgbColorsToLinear', 'optimizeMeshForExport']]
+    ['src/utils/mesh-exporters.js', ['meshToOBJ', 'createBufferGeometry', 'downloadOBJ', 'downloadCompressedOBJ', 'createCompressedOBJBlob', 'createGLBBlob', 'downloadGLB', 'downloadCompressedGLB', 'srgbToLinearChannel', 'srgbColorsToLinear', 'optimizeMeshForExport']]
   ];
   for (const [relative, exportsNeeded] of expected) {
     try {
@@ -149,7 +149,7 @@ async function runTests() {
   try {
     const { runExportOptimizationTests } = await import('./export-optimization.test.js');
     const result = await runExportOptimizationTests();
-    console.log(`✓ Export optimization and gzip round-trip tests passed (${result.originalTriangles} → ${result.optimizedTriangles} triangles; full OBJ ${(result.fullResolutionOBJBytes / (1024 * 1024)).toFixed(2)} MiB → ${(result.compressedOBJBytes / (1024 * 1024)).toFixed(2)} MiB gzip; watertight=${result.watertight}).`);
+    console.log(`✓ Export optimization and compression round-trip tests passed (${result.originalTriangles} → ${result.optimizedTriangles} triangles; OBJ ${(result.fullResolutionOBJBytes / (1024 * 1024)).toFixed(2)} MiB → ${(result.compressedOBJBytes / (1024 * 1024)).toFixed(2)} MiB gzip; GLB ${(result.sourceGLBBytes / (1024 * 1024)).toFixed(2)} MiB → ${(result.compressedGLBBytes / (1024 * 1024)).toFixed(2)} MiB gzip; watertight=${result.watertight}).`);
   } catch (error) { fail(`Export optimization tests failed: ${error.stack || error.message}`); }
 }
 async function main() {

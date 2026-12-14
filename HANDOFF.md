@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.4.5 · **Current capability:** eight-angle visual-hull reconstruction, all-pairs camera-pose diagnostics, Gaussian-filtered marching-tetrahedra surface extraction, topology-checked export mesh clustering, compact OBJ serialization, native streamed gzip OBJ archives, robust retention of narrow isosurface sliver triangles, and versioned static-module URLs for release cache invalidation. Dense depth fusion and anatomical reconstruction are not yet active.
+> **Application baseline:** v0.4.6 · **Current capability:** eight-angle visual-hull reconstruction, all-pairs camera-pose diagnostics, Gaussian-filtered marching-tetrahedra surface extraction, topology-checked export mesh clustering, compact OBJ serialization, native streamed gzip OBJ and GLB archives, robust retention of narrow isosurface sliver triangles, and versioned static-module URLs for release cache invalidation. Dense depth fusion and anatomical reconstruction are not yet active.
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages.
 
 ## Required reading order
@@ -29,7 +29,7 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - The pose graph is a diagnostic and consistency layer only; it does not yet provide metric camera scale, optimize 3D landmarks, create dense depth maps, or modify the visual-hull surface. Always retain the silhouette fallback when feature overlap or camera confidence is weak.
 - OBJ and GLB must represent the same optimized in-memory geometry shown in the viewer.
 - Before display/export, attempt conservative spatial vertex clustering. Accept a candidate only when boundary edges, non-manifold edges, and degenerate triangles remain zero; otherwise keep the original mesh. Averaged cluster colors remain source sRGB.
-- OBJ serialization uses compact 3-decimal positions, 3-decimal sRGB colors, one-based indexed faces, and chunked Blob parts. Prioritize the `.obj.gz` GitHub download button; it must be enabled only when Compression Streams APIs exist. Version static CSS and app/module URLs with the release number (`?v=x.y.z`) to prevent stale GitHub Pages code from leaving new controls disabled. The `.obj.gz` action streams the same full-resolution OBJ chunks through `CompressionStream("gzip")`, reports original and compressed sizes, and preserves exact decompressed OBJ text. Keep raw OBJ available for compatibility. Never promise a fixed byte size for arbitrary models.
+- OBJ serialization uses compact 3-decimal positions, 3-decimal sRGB colors, one-based indexed faces, and chunked Blob parts. Prioritize the `.obj.gz` and `.glb.gz` GitHub archive actions; each must be enabled only when Compression Streams APIs exist. Version static CSS and app/module URLs with the release number (`?v=x.y.z`) to prevent stale GitHub Pages code from leaving new controls disabled. Both archive actions use native `CompressionStream("gzip")` and preserve the exact decompressed source data. The `.glb.gz` is a transport/archive format, not directly importable as ordinary GLB until decompressed. Keep raw OBJ and GLB available for compatibility. Never promise a fixed byte size for arbitrary models.
 
 ## Repository map
 
@@ -39,14 +39,14 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - `src/core/camera-geometry.js` — FAST/BRIEF features, adaptive all-pairs matching, epipolar verification, relative camera poses, and pose-graph refinement.
 - `src/utils/image-processing.js` — edge-aware background segmentation, foreground bounds, mask cleanup, and prepared-view mirroring.
 - `src/utils/photo-collection.js` — pure photo/direction helpers and deterministic rules.
-- `src/utils/mesh-exporters.js` — topology-checked export-mesh reduction, compact/chunked plain OBJ serialization, streamed gzip OBJ archives, GLB serialization, and color-space boundary.
+- `src/utils/mesh-exporters.js` — topology-checked export-mesh reduction, compact/chunked plain OBJ serialization, streamed gzip OBJ/GLB archives, GLB serialization, and color-space boundary.
 - `docs/reconstruction-pipeline.md` — technical algorithm and assumptions.
 - `tests/` — deterministic unit/integration tests and repository audit.
 - `uploads/` — ZIP dropzone.
 
 ## ZIP-only delivery protocol
 
-The maintainer uses GitHub Mobile/Web rather than a local code editor or terminal. Deliver one ZIP containing only changed/new files, with exact repo-relative paths and no enclosing folder. Use a URL-safe versioned filename such as `v0.4.5-isosurface-topology-fix.zip`. The user uploads it directly to `/uploads/` on `main`; the active workflow extracts it into the repository root, regenerates `FILE_INDEX.md`, audits, commits, and deploys.
+The maintainer uses GitHub Mobile/Web rather than a local code editor or terminal. Deliver one ZIP containing only changed/new files, with exact repo-relative paths and no enclosing folder. Use a URL-safe versioned filename such as `v0.4.6-compressed-glb-export.zip`. The user uploads it directly to `/uploads/` on `main`; the active workflow extracts it into the repository root, regenerates `FILE_INDEX.md`, audits, commits, and deploys.
 
 Never ask the user to paste source code or manually edit files. Do not change the deployment workflow unless necessary. List obsolete files only when an obsolete path actually exists.
 

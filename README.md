@@ -2,7 +2,7 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable directional visual-hull mesh from reference photos locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current capability:** v0.4.5 supports eight turntable directions, all-pairs FAST/BRIEF matching and pose-graph diagnostics, Gaussian-filtered marching-tetrahedra surface extraction with sliver-triangle retention to prevent open seams, topology-checked mesh reduction shared by the viewport and exports, and versioned asset URLs to prevent stale release code. OBJ is available as readable text or a streamed gzip archive (`.obj.gz`) for smaller GitHub uploads. The result remains a visual hull, not semantic person recognition or full photogrammetry.
+> **Current capability:** v0.4.6 supports eight turntable directions, all-pairs FAST/BRIEF matching and pose-graph diagnostics, Gaussian-filtered marching-tetrahedra surface extraction with sliver-triangle retention to prevent open seams, topology-checked mesh reduction shared by the viewport and exports, and versioned asset URLs to prevent stale release code. OBJ and GLB are available as direct-import files or lossless streamed gzip archives (`.obj.gz` and `.glb.gz`) for smaller GitHub uploads. The result remains a visual hull, not semantic person recognition or full photogrammetry.
 
 ## What it currently does
 
@@ -19,7 +19,7 @@
 - Detects foreground-only FAST-9 features, creates oriented BRIEF descriptors, matches all unordered image pairs with an adaptive relaxed pass for sparse views, estimates fundamental matrices with normalized eight-point RANSAC, and estimates relative camera rotation / translation direction using a pinhole-camera prior and positive-depth selection. Reliable pair poses are reconciled through robust global rotation averaging and arbitrary-scale translation-direction graph refinement.
 - Converts the occupied visual hull into a lightly Gaussian-filtered scalar field, then extracts an interpolated triangle surface with marching tetrahedra instead of flat exposed voxel quads. Reports boundary-edge, non-manifold-edge, and degenerate-triangle diagnostics and samples source-photo color using the resulting surface normals.
 - Attempts conservative spatial vertex clustering before preview/export when the simplified indexed surface remains closed and manifold; positions and sRGB vertex colors are averaged per cluster. If no topology-safe reduction is found, the original mesh is retained.
-- Exports the exact mesh shown in the viewport as `.obj`, full-resolution gzip-compressed `.obj.gz`, or binary `.glb`. Plain OBJ uses compact numeric formatting and chunked Blob parts. The gzip action streams the text through the browser-native Compression Streams API, preserves all vertices/faces/colors, and reports both source and compressed sizes. Decompress `.obj.gz` before importing it into a 3D editor.
+- Exports the exact mesh shown in the viewport as `.obj`, `.obj.gz`, `.glb`, or `.glb.gz`. OBJ gzip streams text chunks; GLB gzip streams the binary GLB Blob. Both archive formats use the browser-native Compression Streams API and preserve all original model data. Decompress either `.gz` archive before importing it into a 3D editor that expects a normal OBJ or GLB file.
 - Processes photos in the browser; reference images are never uploaded.
 
 ## Photo setup
@@ -39,7 +39,8 @@ Keep the subject at a similar scale, centered in the frame, upright, and at a si
 - Isosurface interpolation and mild Gaussian filtering reduce voxel stair-stepping but do not invent observed geometry. Higher resolution improves sampling; it does not replace additional views or depth information.
 - Sparse feature matches and pose-graph results are currently diagnostics only; they do not yet change the visual-hull mesh or provide dense depth. Intrinsics use a focal-length prior, translation scale is arbitrary, and landmark-based bundle adjustment remains unfinished.
 - Vertex colors are not UV textures. Color detail is limited by the geometry and source-photo resolution. UV unwrap, texture atlases, and full texture projection are not implemented.
-- Export simplification is conservative and topology-checked, but is not a full quadric-error decimator; some models may receive little or no reduction when clustering would open or damage the surface. The app also offers a full-resolution `.obj.gz` archive to avoid forcing geometry loss.
+- Export simplification is conservative and topology-checked, but is not a full quadric-error decimator; some models may receive little or no reduction when clustering would open or damage the surface. Gzip archives reduce storage size without reducing geometry detail.
+- `.glb.gz` is an archive, not a normal GLB file. Decompress it before importing into applications that do not support gzip-wrapped assets.
 - Output scale is normalized, not metric. Mesh manifoldness and production-ready topology are not guaranteed.
 
 ## Run the app
@@ -60,7 +61,7 @@ Serve the repository root using any static HTTP server. Do not open `index.html`
 ## Mobile ZIP upload workflow
 
 1. Create a ZIP with repository-relative paths inside it (no wrapper folder).
-2. Use a URL-safe name without spaces, such as `v0.4.5-isosurface-topology-fix.zip`.
+2. Use a URL-safe name without spaces, such as `v0.4.6-compressed-glb-export.zip`.
 3. Upload the ZIP directly to `/uploads/` on `main` and commit it.
 4. The workflow validates and extracts direct-child `uploads/*.zip` archives into the repository root, removes processed ZIPs, regenerates `FILE_INDEX.md`, audits, commits, and deploys.
 5. Review the Actions run before assuming the update is live.

@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.4.5';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.4.5';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.4.5';
-import { createBufferGeometry, downloadCompressedOBJ, downloadGLB, downloadOBJ, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.4.5';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.4.6';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.4.6';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.4.6';
+import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.4.6';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -16,13 +16,14 @@ import {
   hasRequiredDirections,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.4.5';
+} from '../utils/photo-collection.js?v=0.4.6';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
 const SUPPORTS_COMPRESSED_OBJ = typeof CompressionStream === 'function'
   && typeof ReadableStream === 'function'
   && typeof Response === 'function';
+const SUPPORTS_COMPRESSED_GLB = SUPPORTS_COMPRESSED_OBJ;
 
 const elements = {
   picker: document.querySelector('#photo-picker'),
@@ -51,6 +52,7 @@ const elements = {
   exportOBJ: document.querySelector('#export-obj'),
   exportOBJGzip: document.querySelector('#export-obj-gzip'),
   exportGLB: document.querySelector('#export-glb'),
+  exportGLBGzip: document.querySelector('#export-glb-gzip'),
   stages: [...document.querySelectorAll('[data-stage]')]
 };
 
@@ -142,6 +144,10 @@ function showMesh(mesh) {
     ? 'Download a full-resolution gzip-compressed OBJ archive for GitHub.'
     : 'This browser does not support built-in gzip compression. Use a current version of Chrome, Edge, Firefox, or Safari.';
   elements.exportGLB.disabled = false;
+  elements.exportGLBGzip.disabled = !SUPPORTS_COMPRESSED_GLB;
+  elements.exportGLBGzip.title = SUPPORTS_COMPRESSED_GLB
+    ? 'Download a lossless gzip archive of the binary GLB for GitHub. Decompress it before importing.'
+    : 'This browser does not support built-in gzip compression. Use a current version of Chrome, Edge, Firefox, or Safari.';
   fitCamera();
 }
 
@@ -209,6 +215,7 @@ function invalidateModelForPhotoChange() {
   elements.exportOBJ.disabled = true;
   elements.exportOBJGzip.disabled = true;
   elements.exportGLB.disabled = true;
+  elements.exportGLBGzip.disabled = true;
   setProgress(0);
   updateStageState('segment', 0);
 }
@@ -453,6 +460,7 @@ async function runReconstruction() {
   elements.exportOBJ.disabled = true;
   elements.exportOBJGzip.disabled = true;
   elements.exportGLB.disabled = true;
+  elements.exportGLBGzip.disabled = true;
   elements.modelState.textContent = 'PROCESSING';
   elements.modelState.classList.remove('ready');
   elements.meshStats.textContent = 'Working…';
@@ -651,9 +659,28 @@ elements.exportOBJGzip.addEventListener('click', async () => {
     elements.exportOBJGzip.disabled = !SUPPORTS_COMPRESSED_OBJ;
   }
 });
+elements.exportGLBGzip.addEventListener('click', async () => {
+  if (!currentMesh || !SUPPORTS_COMPRESSED_GLB) return;
+  elements.exportGLBGzip.disabled = true;
+  elements.exportGLB.disabled = true;
+  setStatus('Building binary GLB and streaming it through native gzip…');
+  try {
+    const result = await downloadCompressedGLB(currentMesh, THREE, GLTFExporter);
+    const originalMiB = result.originalBytes / (1024 * 1024);
+    const compressedMiB = result.bytes / (1024 * 1024);
+    const reduction = Math.max(0, (1 - result.compressionRatio) * 100);
+    setStatus(`Lossless GLB archive exported: ${compressedMiB.toFixed(2)} MiB from ${originalMiB.toFixed(2)} MiB (${reduction.toFixed(1)}% smaller). Upload the .glb.gz archive to GitHub; decompress it before importing as GLB.`);
+  } catch (error) {
+    setStatus(`Compressed GLB export failed: ${error.message}`);
+  } finally {
+    elements.exportGLBGzip.disabled = !SUPPORTS_COMPRESSED_GLB || !currentMesh;
+    elements.exportGLB.disabled = !currentMesh;
+  }
+});
 elements.exportGLB.addEventListener('click', async () => {
   if (!currentMesh) return;
   elements.exportGLB.disabled = true;
+  elements.exportGLBGzip.disabled = true;
   setStatus('Preparing binary GLB export…');
   try {
     const result = await downloadGLB(currentMesh, THREE, GLTFExporter);
@@ -661,7 +688,8 @@ elements.exportGLB.addEventListener('click', async () => {
   } catch (error) {
     setStatus(`GLB export failed: ${error.message}`);
   } finally {
-    elements.exportGLB.disabled = false;
+    elements.exportGLB.disabled = !currentMesh;
+    elements.exportGLBGzip.disabled = !SUPPORTS_COMPRESSED_GLB || !currentMesh;
   }
 });
 
