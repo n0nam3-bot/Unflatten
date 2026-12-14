@@ -1,18 +1,47 @@
 /**
- * Photo collection and explicit four-direction turntable view helpers.
- * Kept browser-independent so GitHub Actions can regression-test the rules.
+ * Photo collection and eight-direction turntable helpers.
+ * Kept browser-independent so the repository audit can test view assignment.
  */
 
 export const VIEW_DIRECTIONS = Object.freeze([
-  Object.freeze({ id: 'front', label: 'Front', angle: 0 }),
-  Object.freeze({ id: 'right', label: 'Right side', angle: 90 }),
-  Object.freeze({ id: 'back', label: 'Back', angle: 180 }),
-  Object.freeze({ id: 'left', label: 'Left side', angle: 270 })
+  Object.freeze({ id: 'front', label: 'Front · 0°', angle: 0 }),
+  Object.freeze({ id: 'front-right', label: 'Front-right · 45°', angle: 45 }),
+  Object.freeze({ id: 'right', label: 'Right · 90°', angle: 90 }),
+  Object.freeze({ id: 'back-right', label: 'Back-right · 135°', angle: 135 }),
+  Object.freeze({ id: 'back', label: 'Back · 180°', angle: 180 }),
+  Object.freeze({ id: 'back-left', label: 'Back-left · 225°', angle: 225 }),
+  Object.freeze({ id: 'left', label: 'Left · 270°', angle: 270 }),
+  Object.freeze({ id: 'front-left', label: 'Front-left · 315°', angle: 315 })
 ]);
 
-/** Infer canonical slots from explicit direction words in a filename. */
+const VIEW_BY_ID = new Map(VIEW_DIRECTIONS.map((view) => [view.id, view]));
+
+function wrapDegrees(value) {
+  const wrapped = Number(value) % 360;
+  return (wrapped + 360) % 360;
+}
+
+function circularDistance(left, right) {
+  const difference = Math.abs(wrapDegrees(left) - wrapDegrees(right));
+  return Math.min(difference, 360 - difference);
+}
+
+function directionAtAngle(angle) {
+  return VIEW_DIRECTIONS.find((view) => circularDistance(view.angle, angle) < 0.5) || null;
+}
+
+/** Infer eight canonical slots from explicit direction words in a filename. */
 export function inferViewDirectionFromFilename(filename) {
-  const name = String(filename || '').toLowerCase().replace(/[._-]+/g, ' ');
+  const name = String(filename || '').toLowerCase().replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const diagonalPatterns = [
+    [/\bfront\s+(?:right|rightward)\b|\bright\s+(?:front|forward)\b/, 'front-right'],
+    [/\bback\s+right\b|\bright\s+back\b/, 'back-right'],
+    [/\bback\s+left\b|\bleft\s+back\b/, 'back-left'],
+    [/\bfront\s+left\b|\bleft\s+(?:front|forward)\b/, 'front-left']
+  ];
+  for (const [pattern, direction] of diagonalPatterns) {
+    if (pattern.test(name)) return direction;
+  }
   if (/\b(front|frontal)\b/.test(name)) return 'front';
   if (/\b(back|rear|behind)\b/.test(name)) return 'back';
   if (/\bleft\b/.test(name)) return 'left';
@@ -21,13 +50,13 @@ export function inferViewDirectionFromFilename(filename) {
 }
 
 export function getDirectionAngle(direction) {
-  const match = VIEW_DIRECTIONS.find((view) => view.id === direction);
+  const match = VIEW_BY_ID.get(direction);
   if (!match) throw new RangeError(`Unknown photo direction: ${direction}`);
   return match.angle;
 }
 
 export function getDirectionLabel(direction) {
-  return VIEW_DIRECTIONS.find((view) => view.id === direction)?.label || 'Unassigned';
+  return VIEW_BY_ID.get(direction)?.label || 'Unassigned';
 }
 
 /** Reassign one photo; when its target slot is occupied, swap the two slots. */
@@ -44,36 +73,66 @@ export function assignPhotoDirection(photos = [], index, direction) {
   return next;
 }
 
-/** Return the first unoccupied canonical direction, preserving stable slot order. */
+/** Return the first unoccupied canonical angle, preserving a stable ordering. */
 export function getNextViewDirection(photos = []) {
   const used = new Set(photos.map((photo) => photo?.direction).filter(Boolean));
   return VIEW_DIRECTIONS.find((view) => !used.has(view.id))?.id || null;
 }
 
-/** A front and back plus at least one side produce a usable four-direction set. */
+/** Front and back plus at least one additional non-opposed view are required. */
 export function hasRequiredDirections(photos = []) {
   const used = new Set(photos.map((photo) => photo?.direction).filter(Boolean));
-  return used.has('front') && used.has('back') && (used.has('right') || used.has('left'));
+  return used.has('front') && used.has('back')
+    && [...used].some((direction) => {
+      const angle = VIEW_BY_ID.get(direction)?.angle;
+      return Number.isFinite(angle) && angle !== 0 && angle !== 180;
+    });
 }
 
 /**
- * If exactly one side profile exists, use its horizontally mirrored silhouette
- * as the opposite side constraint. The source photo itself is never modified.
+ * Mirror the best available view from one side of the turntable into the
+ * opposite side only when that entire half has no real photograph. Diagonal
+ * photos count as real constraints and prevent an unnecessary mirrored view.
  */
 export function getMissingSideMirror(photos = []) {
-  const rightIndex = photos.findIndex((photo) => photo?.direction === 'right');
-  const leftIndex = photos.findIndex((photo) => photo?.direction === 'left');
-  if (rightIndex >= 0 && leftIndex < 0) {
-    return { sourceIndex: rightIndex, direction: 'left', angle: 270, flipX: true };
+  const rightViews = photos
+    .map((photo, sourceIndex) => ({ photo, sourceIndex, view: VIEW_BY_ID.get(photo?.direction) }))
+    .filter((item) => item.view && item.view.angle > 0 && item.view.angle < 180);
+  const leftViews = photos
+    .map((photo, sourceIndex) => ({ photo, sourceIndex, view: VIEW_BY_ID.get(photo?.direction) }))
+    .filter((item) => item.view && item.view.angle > 180 && item.view.angle < 360);
+
+  if (rightViews.length && !leftViews.length) {
+    const source = rightViews.reduce((best, item) =>
+      Math.abs(item.view.angle - 90) < Math.abs(best.view.angle - 90) ? item : best
+    );
+    const oppositeAngle = wrapDegrees(source.view.angle + 180);
+    const opposite = directionAtAngle(oppositeAngle);
+    return {
+      sourceIndex: source.sourceIndex,
+      direction: opposite?.id || 'opposite side',
+      angle: oppositeAngle,
+      flipX: true
+    };
   }
-  if (leftIndex >= 0 && rightIndex < 0) {
-    return { sourceIndex: leftIndex, direction: 'right', angle: 90, flipX: true };
+  if (leftViews.length && !rightViews.length) {
+    const source = leftViews.reduce((best, item) =>
+      Math.abs(item.view.angle - 270) < Math.abs(best.view.angle - 270) ? item : best
+    );
+    const oppositeAngle = wrapDegrees(source.view.angle + 180);
+    const opposite = directionAtAngle(oppositeAngle);
+    return {
+      sourceIndex: source.sourceIndex,
+      direction: opposite?.id || 'opposite side',
+      angle: oppositeAngle,
+      flipX: true
+    };
   }
   return null;
 }
 
 function clampPhotoLimit(value) {
-  const limit = Math.floor(Number(value) || 4);
+  const limit = Math.floor(Number(value) || 8);
   return Math.min(8, Math.max(2, limit));
 }
 
@@ -88,7 +147,7 @@ function photoIdentity(file) {
 }
 
 /** Merge newly selected files into the existing photo collection. */
-export function mergePhotoFiles(existingFiles = [], incomingFiles = [], limit = 4) {
+export function mergePhotoFiles(existingFiles = [], incomingFiles = [], limit = 8) {
   const maximum = clampPhotoLimit(limit);
   const files = Array.isArray(existingFiles) ? [...existingFiles] : [];
   const seen = new Set(files.map(photoIdentity));
@@ -115,7 +174,6 @@ export function mergePhotoFiles(existingFiles = [], incomingFiles = [], limit = 
     files.push(file);
     addedCount += 1;
   }
-
   return { files, addedCount, duplicateCount, invalidCount, limitCount, limit: maximum };
 }
 
@@ -126,22 +184,11 @@ export function removePhotoAt(files, index) {
   return files.filter((_, itemIndex) => itemIndex !== index);
 }
 
-function wrapDegrees(value) {
-  const wrapped = Number(value) % 360;
-  return (wrapped + 360) % 360;
-}
-
-function circularDistance(left, right) {
-  const difference = Math.abs(wrapDegrees(left) - wrapDegrees(right));
-  return Math.min(difference, 360 - difference);
-}
-
-/** Generate a useful default by bisecting the largest currently empty arc. */
+/** Generate the next optional view by bisecting the largest empty angular arc. */
 export function createNextViewAngle(existingAngles = []) {
   const angles = existingAngles.map(wrapDegrees).sort((a, b) => a - b);
   if (!angles.length) return 0;
   if (angles.length >= 8) throw new RangeError('A maximum of 8 view angles is supported.');
-
   let largestGap = -1;
   let midpoint = 0;
   for (let index = 0; index < angles.length; index += 1) {

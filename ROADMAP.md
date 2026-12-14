@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified.
 
-**Current application baseline:** `v0.3.4` — edge-aware automatic background extraction, refined sRGB/linear color handling, real-view fallback for vertical surface colors, and bounded 96³ mobile / 128³ desktop visual-hull sampling. Camera calibration, semantic shape recognition, and UV textures are not implemented.
+**Current application baseline:** `v0.3.5` — eight-angle 45° turntable photo slots, edge-aware automatic background extraction, sRGB-correct viewer/export colors, and bounded 96³ mobile / 128³ desktop visual-hull sampling. Camera calibration, semantic shape recognition, depth fusion, and UV textures are not implemented.
 
 ## Completed — v0.1.x foundation
 
@@ -44,6 +44,15 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Reduce viewer exposure, remove the green-tinted fill light, and disable filmic color compression.
 - [x] Increase the reconstruction sampling grid to 96³ on mobile and 128³ on desktop, with the mask bounded at 480 / 512 pixels.
 - [x] Add regression tests for edge-aware matte behavior, enclosed highlights, linear color conversion, and vertical-face color selection.
+
+## Completed — v0.3.5 eight-angle silhouette coverage
+
+- [x] Support up to eight reference photos per object.
+- [x] Add Front-right, Back-right, Back-left, and Front-left slots at 45° increments.
+- [x] Infer diagonal directions from filenames and allow manual reassignment.
+- [x] Mirror a missing turntable half only when no real photograph constrains that half.
+- [x] Keep the four-view minimum workflow while recommending diagonal views for a tighter silhouette envelope.
+- [x] Add deterministic tests for eight slots, filename inference, view mirroring, and eight-angle normalization.
 
 ## Upcoming — v0.4.0: feature matching and camera geometry
 

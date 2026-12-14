@@ -18,6 +18,7 @@ import {
 } from '../utils/photo-collection.js';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
+const MAX_PHOTOS = 8;
 
 const elements = {
   picker: document.querySelector('#photo-picker'),
@@ -121,7 +122,7 @@ function showMesh(mesh) {
   elements.placeholder.hidden = true;
   elements.modelState.textContent = 'MODEL READY';
   elements.modelState.classList.add('ready');
-  const mirrorText = mesh.mirroredViews.length ? ` · ${mesh.mirroredViews.length} mirrored side` : '';
+  const mirrorText = mesh.mirroredViews.length ? ` · ${mesh.mirroredViews.length} mirrored view(s)` : '';
   const dimensions = mesh.dimensions;
   const sizeText = dimensions ? ` · W×H×D ${dimensions.width.toFixed(2)}×${dimensions.height.toFixed(2)}×${dimensions.depth.toFixed(2)}` : '';
   elements.meshStats.textContent = `${mesh.vertexCount.toLocaleString()} verts · ${mesh.faceCount.toLocaleString()} faces · ${mesh.resolution}³${sizeText}${mirrorText}`;
@@ -139,9 +140,6 @@ function initializeViewer() {
     renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    // Vertex colors are converted from sRGB to linear at geometry creation.
-    // Disable filmic compression so dark cloth and saturated details retain
-    // the source-photo appearance instead of washing toward grey.
     renderer.toneMapping = THREE.NoToneMapping;
     renderer.toneMappingExposure = 1;
     elements.viewer.prepend(renderer.domElement);
@@ -323,21 +321,21 @@ function paintMaskTo(clientX, clientY) {
 function updateInputGuidance() {
   const hasFront = selectedPhotos.some((photo) => photo.direction === 'front');
   const hasBack = selectedPhotos.some((photo) => photo.direction === 'back');
-  const hasSide = selectedPhotos.some((photo) => photo.direction === 'left' || photo.direction === 'right');
+  const hasSide = selectedPhotos.some((photo) => !['front', 'back'].includes(photo.direction));
   if (!renderer) {
     elements.inputHint.textContent = 'The 3D viewer could not initialize. Enable WebGL or try another browser.';
   } else if (!selectedPhotos.length) {
-    elements.inputHint.textContent = 'Add Front, Back, and at least one side photo. You can add them separately.';
+    elements.inputHint.textContent = 'Add Front, Back, and at least one side or diagonal view.';
   } else if (!hasFront || !hasBack || !hasSide) {
     const missing = [];
     if (!hasFront) missing.push('Front');
     if (!hasBack) missing.push('Back');
-    if (!hasSide) missing.push('one side (Left or Right)');
-    elements.inputHint.textContent = `Still needed: ${missing.join(', ')}. The opposite side is mirrored automatically.`;
-  } else if (hasFront && hasBack && hasSide && selectedPhotos.length === 3) {
-    elements.inputHint.textContent = 'Ready: the missing side will be mirrored from the supplied side photo.';
+    if (!hasSide) missing.push('a side view');
+    elements.inputHint.textContent = `Still needed: ${missing.join(' and ')}. The opposite half-view can be mirrored automatically.`;
+  } else if (selectedPhotos.length < 8) {
+    elements.inputHint.textContent = 'Ready. Add diagonal views at 45°, 135°, 225° and 315° for a tighter 3D envelope.';
   } else {
-    elements.inputHint.textContent = 'Four directions assigned. Matching photo scale and camera height improves shape alignment.';
+    elements.inputHint.textContent = 'Eight angles assigned. Keep the character scale, height and framing consistent across views.';
   }
 }
 
@@ -410,7 +408,7 @@ function renderFileList() {
     });
   }
   elements.reconstruct.disabled = !hasRequiredDirections(selectedPhotos) || !renderer || isProcessing;
-  elements.picker.disabled = isProcessing || selectedPhotos.length >= 4;
+  elements.picker.disabled = isProcessing || selectedPhotos.length >= MAX_PHOTOS;
   updateInputGuidance();
 }
 
@@ -479,7 +477,9 @@ async function runReconstruction() {
     showMesh(mesh);
     setProgress(100);
     updateStageState('complete', 100);
-    const mirrorMessage = mirroredSide ? ` The ${mirroredSide.direction} silhouette was mirrored from your ${directions[mirroredSide.sourceIndex]} photo.` : '';
+    const mirrorMessage = mirroredSide
+      ? ` The ${mirroredSide.direction} view was mirrored from your ${directions[mirroredSide.sourceIndex]} photo.`
+      : '';
     setStatus(`Model ready from ${mesh.effectiveViewCount} directional silhouettes. Drag to inspect and export.${mirrorMessage}`);
   } catch (error) {
     elements.modelState.textContent = 'RECONSTRUCTION FAILED';
@@ -503,7 +503,7 @@ elements.picker.addEventListener('change', () => {
   if (!incomingFiles.length) return;
 
   const existingFiles = selectedPhotos.map((photo) => photo.file);
-  const result = mergePhotoFiles(existingFiles, incomingFiles, 4);
+  const result = mergePhotoFiles(existingFiles, incomingFiles, MAX_PHOTOS);
   const addedFiles = result.files.slice(existingFiles.length);
   for (const file of addedFiles) {
     const inferredDirection = inferViewDirectionFromFilename(file.name);
@@ -519,15 +519,15 @@ elements.picker.addEventListener('change', () => {
     renderFileList();
   }
   const messages = [];
-  if (result.addedCount) messages.push(`${result.addedCount} photo${result.addedCount === 1 ? '' : 's'} added. Direction words in filenames were used where possible; verify each slot before reconstructing`);
+  if (result.addedCount) messages.push(`${result.addedCount} photo${result.addedCount === 1 ? '' : 's'} added. Direction words were detected where possible; verify each angle before reconstructing.`);
   if (result.duplicateCount) messages.push(`${result.duplicateCount} duplicate${result.duplicateCount === 1 ? '' : 's'} skipped`);
   if (result.invalidCount) messages.push(`${result.invalidCount} non-image file${result.invalidCount === 1 ? '' : 's'} skipped`);
-  if (result.limitCount) messages.push(`4-direction limit reached; ${result.limitCount} file${result.limitCount === 1 ? '' : 's'} not added`);
+  if (result.limitCount) messages.push(`8-view limit reached; ${result.limitCount} additional file${result.limitCount === 1 ? '' : 's'} not added`);
   setStatus(messages.join('. ') || 'No new photos were added.');
 });
 
 // Background tolerance is automatic in this release. Retain the hidden field
-// only so the mask data contract remains stable for the optional Refine UI.
+// only so the optional Refine UI keeps its established mask-data contract.
 elements.sensitivity.value = String(AUTO_BACKGROUND_THRESHOLD);
 if (elements.sensitivityValue) elements.sensitivityValue.value = 'Auto';
 elements.sensitivity.addEventListener('input', () => {

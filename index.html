@@ -4,9 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b0d12">
-  <meta name="description" content="Build a directional 3D visual hull from front, side and back photos, entirely in your browser.">
+  <meta name="description" content="Build a multi-angle 3D visual hull from up to eight photos, entirely in your browser.">
   <title>Unflatten — Photo to 3D</title>
   <link rel="stylesheet" href="styles.css">
+  <style>
+    .file-chip { grid-template-columns: minmax(0, 1fr) 56px 112px 25px; }
+    .file-direction { width: 112px; }
+    @media (max-width: 420px) {
+      .file-chip { grid-template-columns: minmax(0, 1fr) 52px 102px 24px; gap: 3px; padding-left: 5px; }
+      .file-direction { width: 102px; font-size: 8px; }
+    }
+  </style>
   <script type="importmap">
     {
       "imports": {
@@ -25,7 +33,7 @@
         <span>unflatten</span>
       </a>
       <div class="topbar-meta">
-        <span class="version-tag">BROWSER PREVIEW · v0.3.4</span>
+        <span class="version-tag">BROWSER PREVIEW · v0.3.5</span>
         <a class="source-link" href="https://github.com/n0nam3-bot/Unflatten" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
       </div>
     </header>
@@ -43,7 +51,7 @@
         <label class="upload-zone" for="photo-picker">
           <span class="upload-icon" aria-hidden="true">＋</span>
           <strong>Add photos</strong>
-          <span>JPG, PNG or WebP · 4 directions maximum</span>
+          <span>JPG, PNG or WebP · up to 8 angles</span>
         </label>
         <input id="photo-picker" class="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp,image/*" multiple>
         <div id="file-list" class="file-list" aria-live="polite">
@@ -61,7 +69,7 @@
 
         <div class="tip-card">
           <span class="tip-icon" aria-hidden="true">i</span>
-          <p>Background removal and color correction run automatically. Refine is optional for an unusual edge case. Front, Back and one side are required.</p>
+          <p>Background removal and color correction run automatically. Front, Back and one side are required; 45° diagonal views improve the 3D shape.</p>
         </div>
         <button id="reconstruct-button" class="primary-button" type="button" disabled>
           <span>Reconstruct model</span><span aria-hidden="true">↗</span>

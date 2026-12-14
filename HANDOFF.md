@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.3.4 · **Current capability:** four-view directional visual hull with edge-aware automatic background extraction, optional per-photo touch-up, sRGB-correct display/export color handling, front/back fallback color projection on vertical-facing camera gaps, and bounded 96³ mobile / 128³ desktop volume sampling.
+> **Application baseline:** v0.3.5 · **Current capability:** up to eight evenly spaced 45° turntable views, edge-aware automatic background extraction, optional per-photo touch-up, sRGB-correct display/export color handling, and bounded 96³ mobile / 128³ desktop visual-hull sampling.
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages.
 
 ## Required reading order
@@ -14,8 +14,8 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - Three.js handles the viewport and geometry export, not the reconstruction algorithm. It is loaded as a pinned ESM dependency from jsDelivr.
 - Photos remain in memory in the browser and are never transmitted or persisted by the reconstruction pipeline.
 - Preserve responsive mobile controls, accessible progress/errors, and device-aware CPU/memory use. The maintainer-owned `/temp/` evidence folder is excluded from the source index and app audit; do not ship its screenshots as app assets.
-- The four-view roles map to fixed azimuths: Front 0°, Right side 90°, Back 180°, Left side 270°. Infer direction from filename tokens, then let users verify or change the slot.
-- A usable directional set requires Front, Back, and at least one side. If one side is missing, mirror both its edited mask and RGBA color buffer. This assumes bilateral symmetry.
+- Eight view roles map to fixed azimuths: Front 0°, Front-right 45°, Right 90°, Back-right 135°, Back 180°, Back-left 225°, Left 270°, Front-left 315°. Infer direction from filename tokens, then let users verify or change the slot.
+- A usable directional set requires Front, Back, and at least one additional side or diagonal view. If an entire side of the turntable has no real photo, mirror the closest available view and its edited mask/color buffer. This assumes bilateral symmetry.
 - Background extraction must remain edge-connected. Sample the actual source-photo rectangle, not transparent square-canvas margins. Every flood step must satisfy both edge-palette proximity and local color continuity; never globally erase every pixel whose color resembles the backdrop. Preserve enclosed pale hair, skin, highlights, and clothing when they are not edge-connected.
 - The optional per-photo transparent mask preview and Remove background / Keep subject brush are refinements, not required steps. Automatic removal is the normal workflow. Keep the hidden threshold field at its fixed automatic default (26) unless the segmentation design changes.
 - Once a user edits a mask, pass those edits into reconstruction without silently regenerating or discarding them, including when the viewport changes quality presets.
@@ -24,7 +24,7 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - Keep mesh color values in source sRGB within reconstruction data. Convert to linear-light RGB only when creating Three.js / GLB vertex attributes; OBJ vertex-color extension values remain sRGB.
 - If no camera direction points vertically at a top/bottom face, use the nearest real front/back photograph rather than a generic grey fill.
 - The 96³ mobile / 128³ desktop volume and 480 / 512 processing-mask presets are bounded performance settings. Do not increase mobile memory use without testing.
-- A visual hull is only an outer envelope. Do not claim it infers person anatomy, joints, hidden concavities, or detailed texture from four silhouettes.
+- A visual hull is only an outer envelope. Do not claim it infers person anatomy, joints, hidden concavities, or detailed texture from silhouettes.
 - OBJ and GLB must represent the same in-memory geometry shown in the viewer.
 
 ## Repository map
@@ -41,7 +41,7 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 
 ## ZIP-only delivery protocol
 
-The maintainer uses GitHub Mobile/Web rather than a local code editor or terminal. Deliver one ZIP containing only changed/new files, with exact repo-relative paths and no enclosing folder. Use a URL-safe versioned filename such as `v0.3.4-auto-mask-color-fidelity.zip`. The user uploads it directly to `/uploads/` on `main`; the active workflow extracts it into the repository root, regenerates `FILE_INDEX.md`, audits, commits, and deploys.
+The maintainer uses GitHub Mobile/Web rather than a local code editor or terminal. Deliver one ZIP containing only changed/new files, with exact repo-relative paths and no enclosing folder. Use a URL-safe versioned filename such as `v0.3.5-eight-angle-visual-hull.zip`. The user uploads it directly to `/uploads/` on `main`; the active workflow extracts it into the repository root, regenerates `FILE_INDEX.md`, audits, commits, and deploys.
 
 Never ask the user to paste source code or manually edit files. Do not change the deployment workflow unless necessary. List obsolete files only when an obsolete path actually exists.
 
