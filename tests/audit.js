@@ -104,10 +104,10 @@ function validateHtml(html, htmlPath) {
 }
 async function validateModuleExports() {
   const expected = [
-    ['src/core/reconstructor.js', ['reconstructFromImages', 'getReconstructionStages', 'estimateModelDimensions']],
-    ['src/utils/image-processing.js', ['createSilhouetteMask', 'prepareViewSilhouettes', 'cleanSilhouetteMask', 'getMaskBounds', 'mirrorSilhouetteView']],
+    ['src/core/reconstructor.js', ['reconstructFromImages', 'getReconstructionStages', 'estimateModelDimensions', 'selectFacingView']],
+    ['src/utils/image-processing.js', ['createSilhouetteMask', 'prepareViewSilhouettes', 'cleanSilhouetteMask', 'getMaskBounds', 'mirrorSilhouetteView', 'createBorderBackgroundMask']],
     ['src/utils/photo-collection.js', ['mergePhotoFiles', 'removePhotoAt', 'createNextViewAngle', 'normalizeViewAngles', 'inferViewDirectionFromFilename']],
-    ['src/utils/mesh-exporters.js', ['meshToOBJ', 'createBufferGeometry', 'downloadOBJ', 'downloadGLB']]
+    ['src/utils/mesh-exporters.js', ['meshToOBJ', 'createBufferGeometry', 'downloadOBJ', 'downloadGLB', 'srgbToLinearChannel', 'srgbColorsToLinear']]
   ];
   for (const [relative, exportsNeeded] of expected) {
     try {
@@ -127,6 +127,11 @@ async function runTests() {
     const result = runPhotoCollectionTests();
     console.log(`✓ Photo collection and directional slot tests passed (${result.directions.join(', ')}).`);
   } catch (error) { fail(`Photo collection unit tests failed: ${error.stack || error.message}`); }
+  try {
+    const { runReconstructionQualityTests } = await import('./reconstruction-quality.test.js');
+    const result = runReconstructionQualityTests();
+    console.log(`✓ Reconstruction quality regressions passed (${Object.keys(result).join(', ')}).`);
+  } catch (error) { fail(`Reconstruction quality tests failed: ${error.stack || error.message}`); }
 }
 async function main() {
   const allFiles = walk(ROOT).sort((a, b) => a.localeCompare(b));
@@ -135,7 +140,7 @@ async function main() {
     '.github/workflows/deploy-and-audit.yml', 'uploads/.gitkeep', 'HANDOFF.md', 'README.md', 'ROADMAP.md',
     'FILE_INDEX.md', 'index.html', 'styles.css', 'src/ui/app.js', 'src/core/reconstructor.js',
     'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'src/utils/photo-collection.js', 'tests/audit.js',
-    'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'package.json'
+    'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'package.json'
   ];
   for (const file of required) if (!fs.existsSync(path.join(ROOT, file))) fail(`Required project file is missing: ${file}`);
   const htmlPath = path.join(ROOT, 'index.html');

@@ -17,6 +17,8 @@ import {
   removePhotoAt
 } from '../utils/photo-collection.js';
 
+const AUTO_BACKGROUND_THRESHOLD = 26;
+
 const elements = {
   picker: document.querySelector('#photo-picker'),
   fileList: document.querySelector('#file-list'),
@@ -107,8 +109,8 @@ function showMesh(mesh) {
   const geometry = createBufferGeometry(mesh, THREE);
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.78,
-    metalness: 0.0,
+    roughness: 0.82,
+    metalness: 0,
     flatShading: false
   });
   modelObject = new THREE.Mesh(geometry, material);
@@ -137,15 +139,18 @@ function initializeViewer() {
     renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    // Vertex colors are converted from sRGB to linear at geometry creation.
+    // Disable filmic compression so dark cloth and saturated details retain
+    // the source-photo appearance instead of washing toward grey.
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.toneMappingExposure = 1;
     elements.viewer.prepend(renderer.domElement);
 
-    scene.add(new THREE.HemisphereLight(0xe7efff, 0x303744, 2.05));
-    const keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
+    scene.add(new THREE.HemisphereLight(0xe7efff, 0x303744, 0.72));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.2);
     keyLight.position.set(3, 5, 4);
     scene.add(keyLight);
-    const fillLight = new THREE.DirectionalLight(0xc6f36b, 0.65);
+    const fillLight = new THREE.DirectionalLight(0xffffff, 0.22);
     fillLight.position.set(-4, 1, -2);
     scene.add(fillLight);
     const grid = new THREE.GridHelper(3, 24, 0x465267, 0x283141);
@@ -195,21 +200,25 @@ function invalidateModelForPhotoChange() {
   updateStageState('segment', 0);
 }
 
-function getMaskSize() {
-  const resolution = window.innerWidth < 700 ? 72 : 88;
-  return Math.min(512, Math.max(256, Math.round(resolution * 5)));
+function getQualitySettings() {
+  const mobile = window.innerWidth < 700;
+  return {
+    resolution: mobile ? 96 : 128,
+    maskSize: mobile ? 480 : 512
+  };
 }
 
 async function ensurePhotoMask(photo, force = false, sourceImage = null) {
-  const size = getMaskSize();
-  const threshold = Number(elements.sensitivity.value);
-  const needsRefresh = force || !photo.maskData || photo.maskData.width !== size
-    || (!photo.maskManuallyEdited && photo.maskThreshold !== threshold);
+  const { maskSize } = getQualitySettings();
+  const threshold = AUTO_BACKGROUND_THRESHOLD;
+  const needsRefresh = force || !photo.maskData
+    || (!photo.maskManuallyEdited
+      && (photo.maskData.width !== maskSize || photo.maskThreshold !== threshold));
   if (!needsRefresh) return photo.maskData;
   const image = sourceImage || await decodeImage(photo.file);
   try {
-    photo.maskData = createSilhouetteMask(image, { size, threshold });
-    photo.maskSize = size;
+    photo.maskData = createSilhouetteMask(image, { size: maskSize, threshold });
+    photo.maskSize = maskSize;
     photo.maskThreshold = threshold;
     photo.maskManuallyEdited = false;
   } finally {
@@ -328,7 +337,7 @@ function updateInputGuidance() {
   } else if (hasFront && hasBack && hasSide && selectedPhotos.length === 3) {
     elements.inputHint.textContent = 'Ready: the missing side will be mirrored from the supplied side photo.';
   } else {
-    elements.inputHint.textContent = 'Four directions assigned. Reconstruct for a fuller silhouette; camera framing should match.';
+    elements.inputHint.textContent = 'Four directions assigned. Matching photo scale and camera height improves shape alignment.';
   }
 }
 
@@ -376,7 +385,7 @@ function renderFileList() {
       maskButton.type = 'button';
       maskButton.className = 'file-mask';
       maskButton.textContent = photo.maskManuallyEdited ? 'Adjusted' : 'Refine';
-      maskButton.title = 'Optional manual correction; automatic background removal runs first.';
+      maskButton.title = 'Optional touch-up. Automatic background removal runs without it.';
       maskButton.setAttribute('aria-label', `Optional mask refinement for ${photo.file.name}`);
       maskButton.disabled = isProcessing;
       maskButton.addEventListener('click', () => openMaskEditor(index));
@@ -445,7 +454,7 @@ async function runReconstruction() {
     for (const photo of selectedPhotos) decoded.push(await decodeImage(photo.file));
     const directions = selectedPhotos.map((photo) => photo.direction);
     const viewAngles = directions.map(getDirectionAngle);
-    const backgroundThreshold = Number(elements.sensitivity.value);
+    const backgroundThreshold = AUTO_BACKGROUND_THRESHOLD;
     for (let index = 0; index < selectedPhotos.length; index += 1) {
       const photo = selectedPhotos[index];
       if (!photo.maskManuallyEdited && photo.maskThreshold !== backgroundThreshold) photo.maskData = null;
@@ -454,8 +463,9 @@ async function runReconstruction() {
     const preparedViews = selectedPhotos.map((photo) => photo.maskData);
     const mirroredSide = getMissingSideMirror(selectedPhotos);
     const mirroredViews = mirroredSide ? [mirroredSide] : [];
+    const { resolution } = getQualitySettings();
     const mesh = await reconstructFromImages(decoded, {
-      resolution: window.innerWidth < 700 ? 72 : 88,
+      resolution,
       backgroundThreshold,
       viewAngles,
       preparedViews,
@@ -477,7 +487,7 @@ async function runReconstruction() {
     elements.placeholder.hidden = false;
     setProgress(0);
     updateStageState('error', 0);
-    setStatus(error.message || 'Reconstruction failed. Try clearer views and a more contrasting background.');
+    setStatus(error.message || 'Automatic reconstruction failed. Try evenly lit photos with clear subject outlines.');
   } finally {
     decoded.forEach((image) => {
       if (typeof image.close === 'function') image.close();
@@ -516,16 +526,14 @@ elements.picker.addEventListener('change', () => {
   setStatus(messages.join('. ') || 'No new photos were added.');
 });
 
+// Background tolerance is automatic in this release. Retain the hidden field
+// only so the mask data contract remains stable for the optional Refine UI.
+elements.sensitivity.value = String(AUTO_BACKGROUND_THRESHOLD);
+if (elements.sensitivityValue) elements.sensitivityValue.value = 'Auto';
 elements.sensitivity.addEventListener('input', () => {
-  elements.sensitivityValue.value = elements.sensitivity.value;
-  selectedPhotos.forEach((photo) => {
-    if (!photo.maskManuallyEdited) photo.maskData = null;
-  });
-  invalidateModelForPhotoChange();
-  if (maskEditingIndex >= 0 && selectedPhotos[maskEditingIndex]) {
-    elements.maskPhotoName.textContent = 'Tolerance changed — reset auto to refresh';
-  }
+  elements.sensitivity.value = String(AUTO_BACKGROUND_THRESHOLD);
 });
+
 elements.maskErase.addEventListener('click', () => setMaskPaintMode('erase'));
 elements.maskKeep.addEventListener('click', () => setMaskPaintMode('keep'));
 elements.maskClose.addEventListener('click', closeMaskEditor);

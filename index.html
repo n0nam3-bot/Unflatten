@@ -25,7 +25,7 @@
         <span>unflatten</span>
       </a>
       <div class="topbar-meta">
-        <span class="version-tag">BROWSER PREVIEW · v0.3.3</span>
+        <span class="version-tag">BROWSER PREVIEW · v0.3.4</span>
         <a class="source-link" href="https://github.com/n0nam3-bot/Unflatten" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
       </div>
     </header>
@@ -50,18 +50,18 @@
           <p class="empty-files">No photos selected yet.</p>
         </div>
 
-        <div class="setting-row">
+        <div class="setting-row" hidden style="display:none">
           <div class="setting-copy">
-            <label for="sensitivity">Background tolerance</label>
-            <p>Optional fine-tuning for difficult backdrops; automatic edge detection runs first.</p>
+            <label for="sensitivity">Automatic background tolerance</label>
+            <p>Automatically calibrated from each photograph.</p>
           </div>
-          <output id="sensitivity-value" for="sensitivity">40</output>
+          <output id="sensitivity-value" for="sensitivity">Auto</output>
         </div>
-        <input id="sensitivity" class="range-control" type="range" min="20" max="95" value="40" step="1">
+        <input id="sensitivity" class="range-control" type="range" min="20" max="95" value="26" step="1" hidden style="display:none">
 
         <div class="tip-card">
           <span class="tip-icon" aria-hidden="true">i</span>
-          <p>Backgrounds are detected automatically. Refine a photo mask only when its cutout needs a correction. Front, Back and one side are required.</p>
+          <p>Background removal and color correction run automatically. Refine is optional for an unusual edge case. Front, Back and one side are required.</p>
         </div>
         <button id="reconstruct-button" class="primary-button" type="button" disabled>
           <span>Reconstruct model</span><span aria-hidden="true">↗</span>
@@ -84,7 +84,7 @@
           <label class="brush-control" for="mask-brush">Brush size <output id="mask-brush-value">24 px</output></label>
           <input id="mask-brush" class="range-control" type="range" min="6" max="84" value="24" step="2">
           <canvas id="mask-canvas" class="mask-canvas" aria-label="Photo preview. Drag to remove background or restore subject pixels."></canvas>
-          <p class="mask-help">Checkerboard areas are removed; visible pixels are kept. Paint leftover backdrop with Remove, or restore clipped parts with Keep. Edits stay on this photo.</p>
+          <p class="mask-help">Checkerboard areas are removed; visible pixels are kept. Paint only a missed backdrop with Remove, or restore a clipped part with Keep. Edits stay on this photo.</p>
         </section>
 
         <section class="progress-panel" aria-label="Reconstruction progress">

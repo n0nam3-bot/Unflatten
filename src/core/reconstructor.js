@@ -11,8 +11,9 @@ export function getReconstructionStages() {
   return STAGES.map((stage) => ({ ...stage }));
 }
 
+/** Keep the requested detail bounded for mobile memory and CPU budgets. */
 function clampResolution(value) {
-  return Math.min(96, Math.max(32, Math.floor(Number(value) || 80)));
+  return Math.min(128, Math.max(32, Math.floor(Number(value) || 80)));
 }
 
 function yieldToBrowser() {
@@ -25,9 +26,6 @@ function report(onProgress, stage, stageProgress, overall, message) {
 
 function viewPixel(view, nx, ny, nz, angle) {
   const projectedX = nx * Math.cos(angle) + nz * Math.sin(angle);
-  // Normalize against the detected subject bounds, not the square canvas.
-  // Cardinal views then map X or Z directly instead of shrinking all silhouettes
-  // into the middle 70% of the volume (the previous sqrt(8) divisor did that).
   const bounds = view.bounds || {
     centerX: (view.width - 1) * 0.5,
     centerY: (view.height - 1) * 0.5,
@@ -42,8 +40,7 @@ function viewPixel(view, nx, ny, nz, angle) {
 }
 
 function viewColorPixel(view, nx, ny, nz) {
-  const angle = view.angle;
-  const projectedX = nx * Math.cos(angle) + nz * Math.sin(angle);
+  const projectedX = nx * Math.cos(view.angle) + nz * Math.sin(view.angle);
   const bounds = view.bounds;
   const centerX = bounds?.centerX ?? (view.width - 1) * 0.5;
   const centerY = bounds?.centerY ?? (view.height - 1) * 0.5;
@@ -51,19 +48,25 @@ function viewColorPixel(view, nx, ny, nz) {
   const halfHeight = bounds?.halfHeight ?? (view.height - 1) * 0.5;
   const x = Math.round(centerX + projectedX * halfWidth);
   const y = Math.round(centerY - ny * halfHeight);
-  for (let radius = 0; radius <= 3; radius += 1) {
-    for (let oy = -radius; oy <= radius; oy += 1) {
-      for (let ox = -radius; ox <= radius; ox += 1) {
-        if (Math.max(Math.abs(ox), Math.abs(oy)) !== radius) continue;
-        const sx = x + ox;
-        const sy = y + oy;
-        if (sx < 0 || sx >= view.width || sy < 0 || sy >= view.height) continue;
-        const pixel = sy * view.width + sx;
-        if (view.mask[pixel]) return pixel;
-      }
+  // Find the nearest in-mask photo pixel instead of accepting the first
+  // corner of a square search ring. This avoids a consistent directional
+  // color shift at silhouette and voxel boundaries.
+  let bestPixel = -1;
+  let bestDistance = Infinity;
+  for (let oy = -5; oy <= 5; oy += 1) {
+    for (let ox = -5; ox <= 5; ox += 1) {
+      const distance = ox * ox + oy * oy;
+      if (distance > 25 || distance >= bestDistance) continue;
+      const sx = x + ox;
+      const sy = y + oy;
+      if (sx < 0 || sx >= view.width || sy < 0 || sy >= view.height) continue;
+      const pixel = sy * view.width + sx;
+      if (!view.mask[pixel]) continue;
+      bestPixel = pixel;
+      bestDistance = distance;
     }
   }
-  return -1;
+  return bestPixel;
 }
 
 function viewDirection(angle) {
@@ -92,14 +95,28 @@ function clonePreparedSilhouette(prepared) {
   };
 }
 
-function selectFacingView(views, normal) {
+/**
+ * Choose the photo most aligned with a surface normal. For top/bottom faces
+ * every horizontal camera has zero vertical alignment; use the front/back
+ * portrait rather than painting those surfaces with a generic grey fallback.
+ */
+export function selectFacingView(views, normal) {
   let bestView = null;
-  let bestFacing = 0.12;
+  let bestFacing = -Infinity;
+  let bestTieBreak = -Infinity;
+  const verticalFace = Math.abs(normal[1]) > 0.5;
+  const preferredAngle = normal[1] >= 0 ? 0 : 180;
   for (const view of views) {
     const direction = view.cameraDirection || viewDirection(view.angle);
     const facing = normal[0] * direction[0] + normal[1] * direction[1] + normal[2] * direction[2];
-    if (facing > bestFacing) {
+    const angle = ((Number(view.angleDegrees ?? (view.angle * 180 / Math.PI)) % 360) + 360) % 360;
+    const tieBreak = verticalFace
+      ? (Math.min(Math.abs(angle - preferredAngle), 360 - Math.abs(angle - preferredAngle)) < 0.5 ? 1 : 0)
+      : 0;
+    if (facing > bestFacing + 1e-6
+      || (Math.abs(facing - bestFacing) <= 1e-6 && tieBreak > bestTieBreak)) {
       bestFacing = facing;
+      bestTieBreak = tieBreak;
       bestView = view;
     }
   }
@@ -228,6 +245,8 @@ async function createSurfaceMesh(occupancy, views, resolution, dimensions, onPro
     if (pixel < 0) return;
     const sourceOffset = pixel * 4;
     const colorOffset = vertexIndex * 3;
+    // Keep source colors in sRGB here. The viewer/GLB path converts to linear;
+    // the OBJ extension remains sRGB for broad importer compatibility.
     colorSums[colorOffset] += view.pixels[sourceOffset] / 255;
     colorSums[colorOffset + 1] += view.pixels[sourceOffset + 1] / 255;
     colorSums[colorOffset + 2] += view.pixels[sourceOffset + 2] / 255;
@@ -251,8 +270,6 @@ async function createSurfaceMesh(occupancy, views, resolution, dimensions, onPro
             x + corner[0], y + corner[1], z + corner[2]
           ));
           indices.push(faceVertices[0], faceVertices[1], faceVertices[2], faceVertices[0], faceVertices[2], faceVertices[3]);
-          // Do not smear every photograph over every side. Color each exposed
-          // face only from the camera direction that could actually see it.
           const facingView = selectFacingView(views, face.neighbor);
           if (facingView) {
             for (let cornerIndex = 0; cornerIndex < 4; cornerIndex += 1) {
@@ -303,8 +320,8 @@ async function createSurfaceMesh(occupancy, views, resolution, dimensions, onPro
 
 /**
  * Browser-side visual-hull reconstruction for directional turntable photos.
- * The view angles are explicit inputs; camera pose and perspective are not
- * inferred. `mirroredViews` may add a horizontally flipped side silhouette.
+ * It improves geometric sampling, but remains a silhouette intersection and
+ * does not infer anatomy or unseen concave detail.
  */
 export async function reconstructFromImages(images, options = {}) {
   if (!Array.isArray(images) || images.length < 2 || images.length > 8) {
@@ -325,7 +342,7 @@ export async function reconstructFromImages(images, options = {}) {
         ? clonePreparedSilhouette(prepared)
         : createSilhouetteMask(images[index], {
           size: maskSize,
-          threshold: options.backgroundThreshold ?? 40
+          threshold: options.backgroundThreshold ?? 52
         });
       const view = {
         index,
@@ -337,7 +354,7 @@ export async function reconstructFromImages(images, options = {}) {
         ...silhouette
       };
       if (view.foregroundCount < 24) {
-        throw new Error(`Photo ${index + 1} has too little foreground after background removal. Lower Background tolerance or use a more contrasting backdrop.`);
+        throw new Error(`Photo ${index + 1} has too little foreground after automatic background removal. Check the framing and lighting around the subject.`);
       }
       views.push(view);
       const cleanup = view.cleanup;
@@ -377,8 +394,7 @@ export async function reconstructFromImages(images, options = {}) {
       await yieldToBrowser();
     }
 
-    const volumeSize = resolution ** 3;
-    const occupancy = new Uint8Array(volumeSize);
+    const occupancy = new Uint8Array(resolution ** 3);
     let occupiedCount = 0;
     report(options.onProgress, 'carve', 0, 18, `Carving ${views.length} directional silhouettes into the shared volume…`);
 
@@ -409,7 +425,7 @@ export async function reconstructFromImages(images, options = {}) {
     }
 
     if (occupiedCount < 12) {
-      throw new Error('The photos did not produce a usable shared silhouette. Check the direction assignments, lower Background tolerance, and keep the object framed consistently.');
+      throw new Error('The photos did not produce a usable shared silhouette. Check direction assignments and use consistent framing.');
     }
 
     const dimensions = estimateModelDimensions(views);
@@ -437,8 +453,8 @@ export async function reconstructFromImages(images, options = {}) {
       limitations: [
         'Photos are assigned to explicit Front, Right, Back and Left directions; camera pose, focal length, elevation and perspective are not estimated.',
         'When one side profile is missing, its silhouette is mirrored from the supplied opposite-side photo.',
-        'Foreground extraction uses a perimeter palette with border-connected color-continuity expansion. Optional mask refinement is available for ambiguous edges, but normal reconstruction does not require it.',
-        'The visual hull cannot recover concave details hidden from every silhouette. Surface smoothing softens voxel edges but does not add unseen geometry.'
+        'Automatic segmentation is edge-aware color processing, not semantic person recognition or hair matting.',
+        'The visual hull cannot recover concave details hidden from every silhouette or infer anatomy that is not observable in the supplied views.'
       ]
     };
   } catch (error) {

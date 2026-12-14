@@ -10,10 +10,29 @@ function triggerDownload(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
+/** Convert one normalized sRGB channel into linear-light RGB for Three.js/glTF. */
+export function srgbToLinearChannel(channel) {
+  const value = Math.min(1, Math.max(0, Number(channel) || 0));
+  return value <= 0.04045
+    ? value / 12.92
+    : ((value + 0.055) / 1.055) ** 2.4;
+}
+
+export function srgbColorsToLinear(colors) {
+  if (!colors || typeof colors.length !== 'number' || colors.length % 3 !== 0) {
+    throw new TypeError('Vertex colors must contain complete RGB triplets.');
+  }
+  const linear = new Float32Array(colors.length);
+  for (let index = 0; index < colors.length; index += 1) {
+    linear[index] = srgbToLinearChannel(colors[index]);
+  }
+  return linear;
+}
+
 export function meshToOBJ(mesh) {
   const lines = [
     '# Unflatten browser visual-hull reconstruction',
-    '# Vertex colors are stored as the common OBJ RGB extension',
+    '# Vertex colors are stored as the common OBJ RGB extension (sRGB)',
     'o UnflattenModel'
   ];
   for (let index = 0; index < mesh.positions.length; index += 3) {
@@ -26,10 +45,15 @@ export function meshToOBJ(mesh) {
   return `${lines.join('\n')}\n`;
 }
 
+/**
+ * Three.js vertex attributes and glTF expect linear-light RGB. The source
+ * photos and OBJ vertex-color extension remain sRGB, so convert only at this
+ * boundary to prevent dark clothes and saturated colors becoming washed out.
+ */
 export function createBufferGeometry(mesh, THREE) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));
-  geometry.setAttribute('color', new THREE.BufferAttribute(mesh.colors, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(srgbColorsToLinear(mesh.colors), 3));
   geometry.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
