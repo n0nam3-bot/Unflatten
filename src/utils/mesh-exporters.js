@@ -282,6 +282,62 @@ export function downloadOBJ(mesh, filename = 'unflatten-model.obj', options = {}
   return { bytes: blob.size, vertexCount: mesh.positions.length / 3, triangleCount: mesh.indices.length / 3 };
 }
 
+/**
+ * Stream the full-resolution OBJ text through the browser's native gzip
+ * compressor. This avoids keeping a second, uncompressed string copy in
+ * memory and produces a portable .obj.gz archive without an external library.
+ */
+export async function createCompressedOBJBlob(mesh, options = {}) {
+  if (typeof CompressionStream !== 'function' || typeof ReadableStream !== 'function' || typeof Response !== 'function') {
+    throw new Error('This browser does not support built-in gzip export. Use Download .OBJ or .GLB instead.');
+  }
+  const encoder = new TextEncoder();
+  const chunks = objTextChunks(mesh, options);
+  let originalBytes = 0;
+  const source = new ReadableStream({
+    pull(controller) {
+      try {
+        const next = chunks.next();
+        if (next.done) {
+          controller.close();
+          return;
+        }
+        const bytes = encoder.encode(next.value);
+        originalBytes += bytes.byteLength;
+        controller.enqueue(bytes);
+      } catch (error) {
+        controller.error(error);
+      }
+    },
+    cancel() {
+      if (typeof chunks.return === 'function') chunks.return();
+    }
+  });
+  const compressedStream = source.pipeThrough(new CompressionStream('gzip'));
+  const blob = await new Response(compressedStream).blob();
+  return {
+    blob,
+    bytes: blob.size,
+    originalBytes,
+    compressionRatio: originalBytes ? blob.size / originalBytes : 1,
+    vertexCount: mesh.positions.length / 3,
+    triangleCount: mesh.indices.length / 3
+  };
+}
+
+export async function downloadCompressedOBJ(mesh, filename = 'unflatten-model.obj.gz', options = {}) {
+  const result = await createCompressedOBJBlob(mesh, options);
+  const safeFilename = filename.endsWith('.gz') ? filename : `${filename}.gz`;
+  triggerDownload(result.blob, safeFilename);
+  return {
+    bytes: result.bytes,
+    originalBytes: result.originalBytes,
+    compressionRatio: result.compressionRatio,
+    vertexCount: result.vertexCount,
+    triangleCount: result.triangleCount
+  };
+}
+
 export async function downloadGLB(mesh, THREE, GLTFExporter, filename = 'unflatten-model.glb') {
   const geometry = createBufferGeometry(mesh, THREE);
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.02 });

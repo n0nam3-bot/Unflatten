@@ -1,4 +1,4 @@
-# Unflatten reconstruction pipeline — v0.4.3
+# Unflatten reconstruction pipeline — v0.4.4
 
 ## Eight-angle directional silhouette visual hull
 
@@ -15,6 +15,10 @@ Unflatten builds a solid visual-hull approximation from explicit turntable direc
 9. **Extract the surface.** Run marching tetrahedra over the filtered field at the 0.5 isovalue. Edge intersections are linearly interpolated and shared through an edge cache, producing a continuous triangle mesh instead of exposed axis-aligned voxel quads. Triangle winding is oriented from inside toward outside.
 10. **Check topology and color.** Count boundary edges, non-manifold edges, and degenerate triangles. Estimate vertex normals from the oriented triangles, then choose the best-facing real photo and project its color. A closed topology report is a structural check, not proof of production-ready mesh quality.
 11. **Export.** Keep source colors in sRGB for OBJ vertex-color extensions and convert to linear-light RGB at the Three.js / GLB boundary.
+
+## OBJ archive export (v0.4.4)
+
+The normal `.obj` download remains readable plain text and retains the per-vertex sRGB color extension. A second export streams the same OBJ text chunks through the browser-native `CompressionStream('gzip')` API and downloads a `.obj.gz` archive. This preserves every vertex, face, and color while greatly reducing the file size for GitHub storage. The app reports both the uncompressed and compressed byte counts. Decompress the archive before importing it into software that expects a plain `.obj` file. No photo data leaves the browser and no compression service or library is used.
 
 ## Camera geometry and pose-graph refinement (v0.4.0–v0.4.1)
 

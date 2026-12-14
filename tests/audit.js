@@ -108,7 +108,7 @@ async function validateModuleExports() {
     ['src/core/camera-geometry.js', ['detectBriefFeatures', 'matchBriefFeatures', 'estimateFundamentalMatrixRansac', 'estimateRelativeCameraPose', 'analyzeMultiViewGeometry', 'optimizeCameraPoseGraph']],
     ['src/utils/image-processing.js', ['createSilhouetteMask', 'prepareViewSilhouettes', 'cleanSilhouetteMask', 'getMaskBounds', 'mirrorSilhouetteView', 'createBorderBackgroundMask']],
     ['src/utils/photo-collection.js', ['mergePhotoFiles', 'removePhotoAt', 'createNextViewAngle', 'normalizeViewAngles', 'inferViewDirectionFromFilename']],
-    ['src/utils/mesh-exporters.js', ['meshToOBJ', 'createBufferGeometry', 'downloadOBJ', 'downloadGLB', 'srgbToLinearChannel', 'srgbColorsToLinear', 'optimizeMeshForExport']]
+    ['src/utils/mesh-exporters.js', ['meshToOBJ', 'createBufferGeometry', 'downloadOBJ', 'downloadCompressedOBJ', 'createCompressedOBJBlob', 'downloadGLB', 'srgbToLinearChannel', 'srgbColorsToLinear', 'optimizeMeshForExport']]
   ];
   for (const [relative, exportsNeeded] of expected) {
     try {
@@ -141,8 +141,8 @@ async function runTests() {
   } catch (error) { fail(`Camera geometry tests failed: ${error.stack || error.message}`); }
   try {
     const { runExportOptimizationTests } = await import('./export-optimization.test.js');
-    const result = runExportOptimizationTests();
-    console.log(`✓ Export optimization tests passed (${result.originalTriangles} → ${result.optimizedTriangles} triangles; OBJ ${(result.optimizedOBJBytes / (1024 * 1024)).toFixed(2)} MiB; watertight=${result.watertight}).`);
+    const result = await runExportOptimizationTests();
+    console.log(`✓ Export optimization and gzip round-trip tests passed (${result.originalTriangles} → ${result.optimizedTriangles} triangles; full OBJ ${(result.fullResolutionOBJBytes / (1024 * 1024)).toFixed(2)} MiB → ${(result.compressedOBJBytes / (1024 * 1024)).toFixed(2)} MiB gzip; watertight=${result.watertight}).`);
   } catch (error) { fail(`Export optimization tests failed: ${error.stack || error.message}`); }
 }
 async function main() {

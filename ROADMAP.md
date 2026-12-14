@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified.
 
-**Current application baseline:** `v0.4.3` — eight-angle turntable silhouettes, all-pairs camera pose diagnostics, Gaussian-filtered isosurface extraction, topology-checked export mesh clustering, and compact chunked OBJ output. Landmark bundle adjustment and depth fusion remain unfinished.
+**Current application baseline:** `v0.4.4` — eight-angle turntable silhouettes, all-pairs camera pose diagnostics, Gaussian-filtered isosurface extraction, topology-checked export mesh clustering, compact OBJ output, and native streamed gzip OBJ archives. Landmark bundle adjustment and depth fusion remain unfinished.
 
 ## Completed — v0.1.x foundation
 
@@ -67,6 +67,13 @@ This document records implementation status. Move an item to **Completed** only 
 - [ ] Landmark-based global bundle adjustment with shared 3D feature tracks and reprojection-error minimization.
 - [ ] Feed calibrated camera geometry into the reconstruction volume rather than diagnostics only.
 
+## Completed — v0.4.4 export size compatibility
+
+- [x] Add streaming gzip serialization for full-resolution OBJ using the browser-native Compression Streams API.
+- [x] Preserve exact OBJ vertex positions, face indices, and per-vertex sRGB colors after decompression.
+- [x] Report compressed and uncompressed byte counts and add a dedicated `.obj.gz` download for GitHub storage.
+- [x] Add compression round-trip regression tests without adding dependencies or uploading photos.
+
 ## Upcoming — v0.5.0: dense depth fusion and more recognizable shape
 
 - [ ] Multi-view depth estimation from calibrated view pairs, confidence handling, occlusion checks, and filtering.
@@ -87,7 +94,7 @@ This document records implementation status. Move an item to **Completed** only 
 - A visual hull is not a photogrammetry or semantic body-reconstruction solution and cannot infer unseen concavities.
 - v0.4 camera geometry now checks graph consistency and refines relative poses, but translation scale remains arbitrary and shared 3D landmarks are not bundle-adjusted. It does not yet reconstruct facial features, hair strands, or separate arm surfaces.
 - v0.4.2 extracts a smoother closed isosurface from the visual hull. v0.4.3 can reduce its triangle count while preserving closed-manifold edge counts, but it does not add depth observations. Depth fusion is still required to recover visible surface relief and separated anatomy.
-- v0.4.3 uses spatial vertex clustering rather than full quadric-error edge-collapse simplification. It may retain more geometry when stronger clustering would damage topology.
+- v0.4.3 uses spatial vertex clustering rather than full quadric-error edge-collapse simplification. It may retain more geometry when stronger clustering would damage topology. v0.4.4 adds a compressed `.obj.gz` archive to avoid forcing geometry loss just to fit source-hosting upload limits.
 - A mirrored view assumes bilateral symmetry; it cannot reveal asymmetrical unseen geometry.
 - Background removal is edge-aware color processing, not semantic segmentation; difficult or touching boundaries may still need optional correction.
 - Gaussian filtering and marching tetrahedra remove block-like voxel faces but do not add real observed detail or anatomical structure.

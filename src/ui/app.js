@@ -4,7 +4,7 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { reconstructFromImages } from '../core/reconstructor.js';
 import { analyzeMultiViewGeometry } from '../core/camera-geometry.js';
 import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js';
-import { createBufferGeometry, downloadGLB, downloadOBJ, optimizeMeshForExport } from '../utils/mesh-exporters.js';
+import { createBufferGeometry, downloadCompressedOBJ, downloadGLB, downloadOBJ, optimizeMeshForExport } from '../utils/mesh-exporters.js';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -46,6 +46,7 @@ const elements = {
   progressNumber: document.querySelector('#progress-number'),
   statusMessage: document.querySelector('#status-message'),
   exportOBJ: document.querySelector('#export-obj'),
+  exportOBJGzip: document.querySelector('#export-obj-gzip'),
   exportGLB: document.querySelector('#export-glb'),
   stages: [...document.querySelectorAll('[data-stage]')]
 };
@@ -133,6 +134,7 @@ function showMesh(mesh) {
     : '';
   elements.meshStats.textContent = `${mesh.vertexCount.toLocaleString()} verts · ${mesh.faceCount.toLocaleString()} tris · ${mesh.resolution}³${sizeText}${mirrorText}${surfaceText}${topologyText}${optimizedText}`;
   elements.exportOBJ.disabled = false;
+  elements.exportOBJGzip.disabled = false;
   elements.exportGLB.disabled = false;
   fitCamera();
 }
@@ -199,6 +201,7 @@ function invalidateModelForPhotoChange() {
   elements.modelState.classList.remove('ready');
   elements.meshStats.textContent = 'No mesh';
   elements.exportOBJ.disabled = true;
+  elements.exportOBJGzip.disabled = true;
   elements.exportGLB.disabled = true;
   setProgress(0);
   updateStageState('segment', 0);
@@ -442,6 +445,7 @@ async function runReconstruction() {
   elements.picker.disabled = true;
   elements.reconstruct.disabled = true;
   elements.exportOBJ.disabled = true;
+  elements.exportOBJGzip.disabled = true;
   elements.exportGLB.disabled = true;
   elements.modelState.textContent = 'PROCESSING';
   elements.modelState.classList.remove('ready');
@@ -620,9 +624,25 @@ elements.exportOBJ.addEventListener('click', () => {
   if (!currentMesh) return;
   try {
     const result = downloadOBJ(currentMesh);
-    setStatus(`Compact OBJ exported: ${(result.bytes / (1024 * 1024)).toFixed(2)} MiB · ${result.vertexCount.toLocaleString()} vertices · ${result.triangleCount.toLocaleString()} triangles.`);
+    setStatus(`Uncompressed OBJ exported: ${(result.bytes / (1024 * 1024)).toFixed(2)} MiB · ${result.vertexCount.toLocaleString()} vertices · ${result.triangleCount.toLocaleString()} triangles.`);
   } catch (error) {
     setStatus(`OBJ export failed: ${error.message}`);
+  }
+});
+elements.exportOBJGzip.addEventListener('click', async () => {
+  if (!currentMesh) return;
+  elements.exportOBJGzip.disabled = true;
+  setStatus('Compressing full-resolution OBJ with built-in gzip…');
+  try {
+    const result = await downloadCompressedOBJ(currentMesh);
+    const originalMiB = result.originalBytes / (1024 * 1024);
+    const compressedMiB = result.bytes / (1024 * 1024);
+    const reduction = Math.max(0, (1 - result.compressionRatio) * 100);
+    setStatus(`Full-resolution OBJ archive exported: ${compressedMiB.toFixed(2)} MiB from ${originalMiB.toFixed(2)} MiB (${reduction.toFixed(1)}% smaller). Upload the .obj.gz archive to GitHub; decompress it before importing as OBJ.`);
+  } catch (error) {
+    setStatus(`Compressed OBJ export failed: ${error.message}`);
+  } finally {
+    elements.exportOBJGzip.disabled = false;
   }
 });
 elements.exportGLB.addEventListener('click', async () => {

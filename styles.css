@@ -81,6 +81,7 @@ h2, p { margin-top: 0; }
 .stage-list li.active { color: var(--accent); }
 .stage-list li.active::before, .stage-list li.done::before { border-color: var(--accent); background: var(--accent); }
 .export-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.export-compressed { grid-column: 1 / -1; }
 .secondary-button { justify-content: center; min-height: 34px; padding: 0 8px; border: 1px solid #343d4d; background: #1a202c; color: var(--text); font-size: 10px; }
 .secondary-button:not(:disabled):hover { border-color: var(--accent); }
 .export-note { margin: 7px 0 0; color: var(--quiet); font-size: 8px; line-height: 1.35; }
