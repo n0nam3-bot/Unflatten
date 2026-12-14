@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b0d12">
-  <meta name="description" content="Reconstruct a rough 3D visual hull from multiple photos, entirely in your browser.">
+  <meta name="description" content="Build a directional 3D visual hull from front, side and back photos, entirely in your browser.">
   <title>Unflatten — Photo to 3D</title>
   <link rel="stylesheet" href="styles.css">
   <script type="importmap">
@@ -25,7 +25,7 @@
         <span>unflatten</span>
       </a>
       <div class="topbar-meta">
-        <span class="version-tag">BROWSER PREVIEW · v0.2.0</span>
+        <span class="version-tag">BROWSER PREVIEW · v0.3.0</span>
         <a class="source-link" href="https://github.com/n0nam3-bot/Unflatten" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
       </div>
     </header>
@@ -35,7 +35,7 @@
         <p class="eyebrow">LOCAL 2D → 3D WORKSPACE</p>
         <h1 id="page-title">Turn photos into 3D.</h1>
       </div>
-      <p class="intro-copy">Choose 2–8 views of one object. Build a coarse, colored mesh locally — no account or AI API.</p>
+      <p class="intro-copy">Assign Front, Right, Back and Left views. Reconstruct a smoother directional visual hull locally — no account or AI API.</p>
     </section>
 
     <section class="workspace" aria-label="3D reconstruction workspace">
@@ -51,7 +51,7 @@
         <label class="upload-zone" for="photo-picker">
           <span class="upload-icon" aria-hidden="true">＋</span>
           <strong>Add photos</strong>
-          <span>JPG, PNG or WebP · 2 to 8 images</span>
+          <span>JPG, PNG or WebP · 4 directions maximum</span>
         </label>
         <input id="photo-picker" class="visually-hidden" type="file" accept="image/jpeg,image/png,image/webp,image/*" multiple>
         <div id="file-list" class="file-list" aria-live="polite">
@@ -61,7 +61,7 @@
         <div class="setting-row">
           <div class="setting-copy">
             <label for="sensitivity">Background tolerance</label>
-            <p>Higher values remove more background color.</p>
+            <p>Adjust until the backdrop is removed without cutting into the subject.</p>
           </div>
           <output id="sensitivity-value" for="sensitivity">40</output>
         </div>
@@ -69,13 +69,12 @@
 
         <div class="tip-card">
           <span class="tip-icon" aria-hidden="true">i</span>
-          <p>Use a plain, contrasting background. Set each photo’s approximate angle; keep the subject and camera height consistent.</p>
+          <p>Assign photos to their true direction. Front and Back plus either side are required; the missing opposite side is mirrored automatically. Keep the subject scale and camera height consistent.</p>
         </div>
-
         <button id="reconstruct-button" class="primary-button" type="button" disabled>
           <span>Reconstruct model</span><span aria-hidden="true">↗</span>
         </button>
-        <p id="input-hint" class="input-hint">Select at least 2 photos to begin.</p>
+        <p id="input-hint" class="input-hint">Add Front, Back, and at least one side photo.</p>
 
         <section class="progress-panel" aria-label="Reconstruction progress">
           <div class="panel-heading compact-heading">
@@ -90,9 +89,9 @@
           </div>
           <p id="status-message" class="status-message" role="status" aria-live="polite">Ready when you are.</p>
           <ol class="stage-list" aria-label="Reconstruction stages">
-            <li data-stage="segment">Segment</li>
+            <li data-stage="segment">Remove background</li>
             <li data-stage="carve">Carve</li>
-            <li data-stage="mesh">Build mesh</li>
+            <li data-stage="mesh">Smooth mesh</li>
           </ol>
         </section>
 

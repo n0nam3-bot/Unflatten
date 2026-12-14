@@ -3,7 +3,17 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { reconstructFromImages } from '../core/reconstructor.js';
 import { createBufferGeometry, downloadGLB, downloadOBJ } from '../utils/mesh-exporters.js';
-import { createNextViewAngle, mergePhotoFiles, normalizeViewAngles, removePhotoAt } from '../utils/photo-collection.js';
+import {
+  VIEW_DIRECTIONS,
+  assignPhotoDirection,
+  getDirectionAngle,
+  getDirectionLabel,
+  getMissingSideMirror,
+  getNextViewDirection,
+  hasRequiredDirections,
+  mergePhotoFiles,
+  removePhotoAt
+} from '../utils/photo-collection.js';
 
 const elements = {
   picker: document.querySelector('#photo-picker'),
@@ -25,8 +35,7 @@ const elements = {
   stages: [...document.querySelectorAll('[data-stage]')]
 };
 
-let selectedFiles = [];
-let viewAngles = [];
+let selectedPhotos = [];
 let isProcessing = false;
 let currentMesh = null;
 let modelObject = null;
@@ -54,9 +63,7 @@ function updateStageState(stageId, progress) {
     item.classList.toggle('active', index === activeIndex && stageId !== 'complete');
     item.classList.toggle('done', stageId === 'complete' || (activeIndex >= 0 && index < activeIndex));
   });
-  if (progress === 0 && stageId === 'error') {
-    elements.stages.forEach((item) => item.classList.remove('active'));
-  }
+  if (progress === 0 && stageId === 'error') elements.stages.forEach((item) => item.classList.remove('active'));
 }
 
 function clearModel() {
@@ -71,7 +78,7 @@ function fitCamera() {
   if (!modelObject || !camera || !controls) return;
   const bounds = new THREE.Box3().setFromObject(modelObject);
   const sphere = bounds.getBoundingSphere(new THREE.Sphere());
-  const distance = Math.max(1.8, sphere.radius / Math.sin(THREE.MathUtils.degToRad(camera.fov * 0.5)) * 1.35);
+  const distance = Math.max(1.8, sphere.radius / Math.sin(THREE.MathUtils.degToRad(camera.fov * 0.5)) * 1.45);
   camera.position.set(distance * 0.9, distance * 0.65, distance * 1.1);
   camera.near = Math.max(0.001, distance / 100);
   camera.far = distance * 30;
@@ -85,9 +92,9 @@ function showMesh(mesh) {
   const geometry = createBufferGeometry(mesh, THREE);
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.86,
-    metalness: 0.01,
-    flatShading: true
+    roughness: 0.78,
+    metalness: 0.0,
+    flatShading: false
   });
   modelObject = new THREE.Mesh(geometry, material);
   modelObject.castShadow = true;
@@ -97,7 +104,8 @@ function showMesh(mesh) {
   elements.placeholder.hidden = true;
   elements.modelState.textContent = 'MODEL READY';
   elements.modelState.classList.add('ready');
-  elements.meshStats.textContent = `${mesh.voxelCount.toLocaleString()} voxels · ${mesh.faceCount.toLocaleString()} faces`;
+  const mirrorText = mesh.mirroredViews.length ? ` · ${mesh.mirroredViews.length} mirrored side` : '';
+  elements.meshStats.textContent = `${mesh.vertexCount.toLocaleString()} verts · ${mesh.faceCount.toLocaleString()} faces · ${mesh.resolution}³${mirrorText}`;
   elements.exportOBJ.disabled = false;
   elements.exportGLB.disabled = false;
   fitCamera();
@@ -170,81 +178,87 @@ function invalidateModelForPhotoChange() {
   updateStageState('segment', 0);
 }
 
+function updateInputGuidance() {
+  const hasFront = selectedPhotos.some((photo) => photo.direction === 'front');
+  const hasBack = selectedPhotos.some((photo) => photo.direction === 'back');
+  const hasSide = selectedPhotos.some((photo) => photo.direction === 'left' || photo.direction === 'right');
+  if (!renderer) {
+    elements.inputHint.textContent = 'The 3D viewer could not initialize. Enable WebGL or try another browser.';
+  } else if (!selectedPhotos.length) {
+    elements.inputHint.textContent = 'Add Front, Back, and at least one side photo. You can add them separately.';
+  } else if (!hasFront || !hasBack || !hasSide) {
+    const missing = [];
+    if (!hasFront) missing.push('Front');
+    if (!hasBack) missing.push('Back');
+    if (!hasSide) missing.push('one side (Left or Right)');
+    elements.inputHint.textContent = `Still needed: ${missing.join(', ')}. The opposite side is mirrored automatically.`;
+  } else if (hasFront && hasBack && hasSide && selectedPhotos.length === 3) {
+    elements.inputHint.textContent = 'Ready: the missing side will be mirrored from the supplied side photo.';
+  } else {
+    elements.inputHint.textContent = 'Four directions assigned. Reconstruct for a fuller silhouette; camera framing should match.';
+  }
+}
+
 function renderFileList() {
   elements.fileList.replaceChildren();
-  if (!selectedFiles.length) {
+  if (!selectedPhotos.length) {
     const empty = document.createElement('p');
     empty.className = 'empty-files';
     empty.textContent = 'No photos selected yet.';
     elements.fileList.append(empty);
   } else {
-    selectedFiles.forEach((file, index) => {
+    selectedPhotos.forEach((photo, index) => {
       const row = document.createElement('div');
       row.className = 'file-chip';
 
       const name = document.createElement('span');
       name.className = 'file-name';
-      name.textContent = `${String(index + 1).padStart(2, '0')} · ${file.name}`;
-      name.title = file.name;
+      name.textContent = `${String(index + 1).padStart(2, '0')} · ${photo.file.name}`;
+      name.title = photo.file.name;
 
-      const angleLabel = document.createElement('label');
-      angleLabel.className = 'file-angle';
-      angleLabel.title = 'Approximate horizontal camera azimuth';
-      angleLabel.append(document.createTextNode('°'));
-      const angleInput = document.createElement('input');
-      angleInput.type = 'number';
-      angleInput.min = '0';
-      angleInput.max = '359';
-      angleInput.step = '1';
-      angleInput.inputMode = 'numeric';
-      angleInput.value = String(Math.round(viewAngles[index] ?? createNextViewAngle(viewAngles.slice(0, index))));
-      angleInput.setAttribute('aria-label', `Azimuth angle for photo ${index + 1}`);
-      angleInput.disabled = isProcessing || selectedFiles.length < 2;
-      angleInput.addEventListener('change', () => {
-        const candidate = [...viewAngles];
-        candidate[index] = Number(angleInput.value);
-        try {
-          viewAngles = normalizeViewAngles(selectedFiles.length, candidate);
-          invalidateModelForPhotoChange();
-          setStatus(`Photo ${index + 1} angle set to ${viewAngles[index]}°. Reconstruct to apply the change.`);
-        } catch (error) {
-          angleInput.value = String(Math.round(viewAngles[index]));
-          setStatus(error.message);
-        }
+      const directionSelect = document.createElement('select');
+      directionSelect.className = 'file-direction';
+      directionSelect.setAttribute('aria-label', `View direction for ${photo.file.name}`);
+      for (const direction of VIEW_DIRECTIONS) {
+        const option = document.createElement('option');
+        option.value = direction.id;
+        option.textContent = direction.label;
+        option.selected = photo.direction === direction.id;
+        directionSelect.append(option);
+      }
+      directionSelect.disabled = isProcessing;
+      directionSelect.addEventListener('change', () => {
+        const nextDirection = directionSelect.value;
+        const conflictingPhoto = selectedPhotos.find((other, otherIndex) => otherIndex !== index && other.direction === nextDirection);
+        const previousDirection = photo.direction;
+        selectedPhotos = assignPhotoDirection(selectedPhotos, index, nextDirection);
+        invalidateModelForPhotoChange();
+        renderFileList();
+        setStatus(conflictingPhoto
+          ? `Direction swapped: ${photo.file.name} is ${getDirectionLabel(nextDirection)}; ${conflictingPhoto.file.name} is ${getDirectionLabel(previousDirection)}.`
+          : `${photo.file.name} assigned to ${getDirectionLabel(nextDirection)}.`);
       });
-      angleLabel.append(angleInput);
 
       const removeButton = document.createElement('button');
       removeButton.type = 'button';
       removeButton.className = 'file-remove';
       removeButton.textContent = '×';
       removeButton.disabled = isProcessing;
-      removeButton.setAttribute('aria-label', `Remove ${file.name}`);
+      removeButton.setAttribute('aria-label', `Remove ${photo.file.name}`);
       removeButton.addEventListener('click', () => {
-        selectedFiles = removePhotoAt(selectedFiles, index);
-        viewAngles = viewAngles.filter((_, angleIndex) => angleIndex !== index);
+        selectedPhotos = removePhotoAt(selectedPhotos, index);
         invalidateModelForPhotoChange();
         renderFileList();
-        setStatus(`${file.name} removed. Add more photos or reconstruct with the remaining views.`);
+        setStatus(`${photo.file.name} removed. Other selected photos were kept.`);
       });
 
-      row.append(name, angleLabel, removeButton);
+      row.append(name, directionSelect, removeButton);
       elements.fileList.append(row);
     });
   }
-
-  const validCount = selectedFiles.length >= 2 && selectedFiles.length <= 8;
-  elements.reconstruct.disabled = !validCount || !renderer || isProcessing;
-  elements.picker.disabled = isProcessing;
-  if (!renderer) {
-    elements.inputHint.textContent = 'The 3D viewer could not initialize. Enable WebGL or try another browser.';
-  } else if (selectedFiles.length === 0) {
-    elements.inputHint.textContent = 'Select 2–8 photos. You can add them in separate selections.';
-  } else if (selectedFiles.length === 1) {
-    elements.inputHint.textContent = '1 photo added. Select Add photos again to add another angle.';
-  } else {
-    elements.inputHint.textContent = `${selectedFiles.length} photos ready. Set each approximate azimuth angle before reconstructing.`;
-  }
+  elements.reconstruct.disabled = !hasRequiredDirections(selectedPhotos) || !renderer || isProcessing;
+  elements.picker.disabled = isProcessing || selectedPhotos.length >= 4;
+  updateInputGuidance();
 }
 
 function decodeImage(file) {
@@ -265,7 +279,7 @@ function decodeImage(file) {
 }
 
 async function runReconstruction() {
-  if (selectedFiles.length < 2 || selectedFiles.length > 8 || !renderer) return;
+  if (!hasRequiredDirections(selectedPhotos) || !renderer) return;
   isProcessing = true;
   elements.picker.disabled = true;
   elements.reconstruct.disabled = true;
@@ -283,11 +297,16 @@ async function runReconstruction() {
 
   const decoded = [];
   try {
-    for (const file of selectedFiles) decoded.push(await decodeImage(file));
+    for (const photo of selectedPhotos) decoded.push(await decodeImage(photo.file));
+    const directions = selectedPhotos.map((photo) => photo.direction);
+    const viewAngles = directions.map(getDirectionAngle);
+    const mirroredSide = getMissingSideMirror(selectedPhotos);
+    const mirroredViews = mirroredSide ? [mirroredSide] : [];
     const mesh = await reconstructFromImages(decoded, {
-      resolution: window.innerWidth < 700 ? 34 : 42,
+      resolution: window.innerWidth < 700 ? 56 : 72,
       backgroundThreshold: Number(elements.sensitivity.value),
       viewAngles,
+      mirroredViews,
       onProgress: ({ stage, overall, message }) => {
         setProgress(overall);
         setStatus(message);
@@ -297,46 +316,46 @@ async function runReconstruction() {
     showMesh(mesh);
     setProgress(100);
     updateStageState('complete', 100);
-    setStatus('Model ready. Drag in the viewport to inspect it, then export OBJ or GLB.');
+    const mirrorMessage = mirroredSide ? ` The ${mirroredSide.direction} silhouette was mirrored from your ${directions[mirroredSide.sourceIndex]} photo.` : '';
+    setStatus(`Model ready from ${mesh.effectiveViewCount} directional silhouettes. Drag to inspect and export.${mirrorMessage}`);
   } catch (error) {
     elements.modelState.textContent = 'RECONSTRUCTION FAILED';
     elements.meshStats.textContent = 'No mesh';
     elements.placeholder.hidden = false;
     setProgress(0);
     updateStageState('error', 0);
-    setStatus(error.message || 'Reconstruction failed. Try another set of photos.');
+    setStatus(error.message || 'Reconstruction failed. Try clearer views and a more contrasting background.');
   } finally {
     decoded.forEach((image) => {
       if (typeof image.close === 'function') image.close();
     });
     isProcessing = false;
-    elements.picker.disabled = false;
     renderFileList();
   }
 }
 
 elements.picker.addEventListener('change', () => {
   const incomingFiles = [...(elements.picker.files || [])];
-  // Clear the native input after reading it so the same file can be selected
-  // again later and each picker interaction behaves as an additive action.
   elements.picker.value = '';
   if (!incomingFiles.length) return;
 
-  const result = mergePhotoFiles(selectedFiles, incomingFiles, 8);
-  const addedFiles = result.files.slice(selectedFiles.length);
-  selectedFiles = result.files;
-  for (const file of addedFiles) viewAngles.push(createNextViewAngle(viewAngles));
+  const existingFiles = selectedPhotos.map((photo) => photo.file);
+  const result = mergePhotoFiles(existingFiles, incomingFiles, 4);
+  const addedFiles = result.files.slice(existingFiles.length);
+  for (const file of addedFiles) {
+    const direction = getNextViewDirection(selectedPhotos);
+    if (direction) selectedPhotos.push({ file, direction });
+  }
 
   if (result.addedCount) {
     invalidateModelForPhotoChange();
     renderFileList();
   }
-
   const messages = [];
-  if (result.addedCount) messages.push(`${result.addedCount} photo${result.addedCount === 1 ? '' : 's'} added`);
+  if (result.addedCount) messages.push(`${result.addedCount} photo${result.addedCount === 1 ? '' : 's'} added and assigned to the next open direction`);
   if (result.duplicateCount) messages.push(`${result.duplicateCount} duplicate${result.duplicateCount === 1 ? '' : 's'} skipped`);
   if (result.invalidCount) messages.push(`${result.invalidCount} non-image file${result.invalidCount === 1 ? '' : 's'} skipped`);
-  if (result.limitCount) messages.push(`8-photo limit reached; ${result.limitCount} file${result.limitCount === 1 ? '' : 's'} not added`);
+  if (result.limitCount) messages.push(`4-direction limit reached; ${result.limitCount} file${result.limitCount === 1 ? '' : 's'} not added`);
   setStatus(messages.join('. ') || 'No new photos were added.');
 });
 

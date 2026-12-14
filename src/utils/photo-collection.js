@@ -1,10 +1,69 @@
 /**
- * Pure helpers for incremental photo selection and turntable view angles.
+ * Photo collection and explicit four-direction turntable view helpers.
  * Kept browser-independent so GitHub Actions can regression-test the rules.
  */
 
+export const VIEW_DIRECTIONS = Object.freeze([
+  Object.freeze({ id: 'front', label: 'Front', angle: 0 }),
+  Object.freeze({ id: 'right', label: 'Right side', angle: 90 }),
+  Object.freeze({ id: 'back', label: 'Back', angle: 180 }),
+  Object.freeze({ id: 'left', label: 'Left side', angle: 270 })
+]);
+
+export function getDirectionAngle(direction) {
+  const match = VIEW_DIRECTIONS.find((view) => view.id === direction);
+  if (!match) throw new RangeError(`Unknown photo direction: ${direction}`);
+  return match.angle;
+}
+
+export function getDirectionLabel(direction) {
+  return VIEW_DIRECTIONS.find((view) => view.id === direction)?.label || 'Unassigned';
+}
+
+/** Reassign one photo; when its target slot is occupied, swap the two slots. */
+export function assignPhotoDirection(photos = [], index, direction) {
+  if (!Array.isArray(photos) || !Number.isInteger(index) || index < 0 || index >= photos.length) {
+    throw new RangeError('Choose an existing photo to reassign.');
+  }
+  getDirectionAngle(direction);
+  const next = photos.map((photo) => ({ ...photo }));
+  const previousDirection = next[index].direction;
+  const occupiedIndex = next.findIndex((photo, photoIndex) => photoIndex !== index && photo.direction === direction);
+  next[index].direction = direction;
+  if (occupiedIndex >= 0) next[occupiedIndex].direction = previousDirection;
+  return next;
+}
+
+/** Return the first unoccupied canonical direction, preserving stable slot order. */
+export function getNextViewDirection(photos = []) {
+  const used = new Set(photos.map((photo) => photo?.direction).filter(Boolean));
+  return VIEW_DIRECTIONS.find((view) => !used.has(view.id))?.id || null;
+}
+
+/** A front and back plus at least one side produce a usable four-direction set. */
+export function hasRequiredDirections(photos = []) {
+  const used = new Set(photos.map((photo) => photo?.direction).filter(Boolean));
+  return used.has('front') && used.has('back') && (used.has('right') || used.has('left'));
+}
+
+/**
+ * If exactly one side profile exists, use its horizontally mirrored silhouette
+ * as the opposite side constraint. The source photo itself is never modified.
+ */
+export function getMissingSideMirror(photos = []) {
+  const rightIndex = photos.findIndex((photo) => photo?.direction === 'right');
+  const leftIndex = photos.findIndex((photo) => photo?.direction === 'left');
+  if (rightIndex >= 0 && leftIndex < 0) {
+    return { sourceIndex: rightIndex, direction: 'left', angle: 270, flipX: true };
+  }
+  if (leftIndex >= 0 && rightIndex < 0) {
+    return { sourceIndex: leftIndex, direction: 'right', angle: 90, flipX: true };
+  }
+  return null;
+}
+
 function clampPhotoLimit(value) {
-  const limit = Math.floor(Number(value) || 8);
+  const limit = Math.floor(Number(value) || 4);
   return Math.min(8, Math.max(2, limit));
 }
 
@@ -19,7 +78,7 @@ function photoIdentity(file) {
 }
 
 /** Merge newly selected files into the existing photo collection. */
-export function mergePhotoFiles(existingFiles = [], incomingFiles = [], limit = 8) {
+export function mergePhotoFiles(existingFiles = [], incomingFiles = [], limit = 4) {
   const maximum = clampPhotoLimit(limit);
   const files = Array.isArray(existingFiles) ? [...existingFiles] : [];
   const seen = new Set(files.map(photoIdentity));

@@ -1,49 +1,42 @@
-# Unflatten reconstruction pipeline — v0.2.0 development
+# Unflatten reconstruction pipeline — v0.3.0
 
-## Current algorithm: turntable visual hull
+## Directional turntable visual hull
 
-The current implementation uses deterministic, client-side silhouette carving. It is a useful browser-only baseline, not yet a general-purpose photogrammetry solver.
+The browser reconstructs a silhouette visual hull from explicit subject directions. This is not general photogrammetry and does not estimate camera pose.
 
-1. **Normalize** — each input image is fitted into a square canvas without stretching.
-2. **Segment** — estimate the background color from the image perimeter, then classify pixels by RGB distance from that reference. A tolerance control allows adjustment.
-3. **Clean the mask** — label foreground components with eight-connectivity and remove small detached components while always preserving the largest component. Fill only small enclosed background holes; preserve larger holes and all background regions connected to the image edge.
-4. **Carve** — assign each photo an approximate azimuth around a vertical turntable axis. New photos receive an initial angle by bisecting the largest empty angular arc; users can edit each angle in the input list. Each voxel is projected into every cleaned silhouette using that view’s supplied angle; voxels outside any silhouette are removed.
-5. **Mesh** — emit only exposed voxel faces with shared grid-corner vertices. The resulting boundary is geometrically closed for a non-empty occupancy volume and uses sampled photo colors as vertex colors.
-6. **Export** — serialize the same geometry as OBJ (with per-vertex RGB extension values) or binary glTF/GLB.
-
-## Silhouette cleanup details
-
-Foreground components use eight-neighbor connectivity, so diagonal foreground pixels remain connected. By default, a component is retained when it contains at least `max(4, ceil(maskPixelCount × 0.00015))` pixels. The largest component is always retained even when it is below that threshold; this avoids deleting an otherwise valid small subject. Other smaller components are removed as likely background noise.
-
-Background cleanup uses four-neighbor connectivity. A flood fill from the image border first marks exterior background, which ensures open notches and edge-connected regions are never mistaken for holes. Only enclosed background components no larger than `max(8, floor(maskPixelCount × 0.00035))` pixels are filled by default. Larger enclosed regions are preserved to avoid blindly sealing meaningful openings such as a handle or ring opening. Both thresholds can be supplied as options to the pure `cleanSilhouetteMask` helper for deterministic tests and future controls.
-
-Each processed view reports component count, retained/removed component counts, removed foreground pixels, and filled-hole pixels. Newly filled pixels receive an RGB value averaged from the nearest original foreground-color ring, preventing the background color underneath a pinhole from leaking into vertex-color sampling. These diagnostics are returned with the reconstruction result and summarized in progress text when cleanup changes a mask.
-
-## Photo collection and angle handling
-
-Photo selections are additive: a new picker result is appended to the existing collection, duplicate file identities are skipped, and the collection is capped at eight images. Each view can be removed independently. The UI proposes new azimuths by bisecting the largest unoccupied arc so users can add views in separate selection batches without the original photos being replaced. Angles must be unique (at least 0.5° apart).
+1. **Assign directions.** Photos occupy Front (0°), Right side (90°), Back (180°), and Left side (270°). The user can change a photo's assignment at any time. Front, Back, and at least one side are required.
+2. **Mirror a missing side.** When exactly one side profile is supplied, the app horizontally flips that image's silhouette and adds it at the opposite side azimuth. This provides a fourth silhouette constraint but assumes bilateral symmetry.
+3. **Normalize.** Each photo is fitted without stretching into a square canvas. Image scale, centering and vertical framing should be consistent between views.
+4. **Segment.** Sample a palette from multiple locations along all four image edges. Each pixel is compared to the nearest edge-palette color using weighted RGB distance. Pixels closer than the selected threshold are classified as background. Transparent pixels are always background. This handles more background color variation than a single perimeter average, but remains color-based rather than semantic.
+5. **Clean.** Label foreground components with eight-connectivity, discard small detached noise while preserving the largest component, and fill only small enclosed holes. Edge-connected background and larger openings remain unchanged.
+6. **Carve.** Project each voxel center into every real and synthesized directional silhouette. Remove a voxel if any silhouette excludes its projection. The result is the intersection of silhouette extrusions.
+7. **Mesh and soften.** Emit exposed voxel faces with shared grid-corner vertices. Two gentle Laplacian smoothing passes reduce hard voxel stair-stepping; vertex normals are recomputed in Three.js.
+8. **Export.** OBJ and binary GLB serialize the same positions, vertex colors, and triangle indices as the viewport.
 
 ## Coordinate convention
 
-The voxel domain is a unit cube centered at the origin. Y is vertical. Image vertical maps to Y, while image horizontal is the orthographic projection of X/Z around the Y axis. Each view stores a user-configurable azimuth `theta(i)` in radians (the UI accepts degrees and converts them before carving). When untouched, the initial angles are distributed around the full turntable; subsequent additions bisect the largest remaining angular gap. The algorithm still assumes the photos share a stationary object, camera elevation, approximate distance, and orthographic projection.
-
-For normalized voxel coordinates `(x, y, z)` in `[-1, 1]`, the projected image coordinates are:
+The volume is centered at the origin. Y is vertical. A view azimuth `theta` rotates the orthographic horizontal projection around the vertical axis. For normalized voxel coordinates `(x, y, z)` in `[-1, 1]`:
 
 - `u = 0.5 + (x cos(theta) + z sin(theta)) / (2 sqrt(2))`
 - `v = 0.5 - y / 2`
 
-A voxel survives only if its projected sample lies inside the foreground mask in every view. This is a conservative visual hull; it cannot infer concavities absent from the silhouettes.
+The fixed slots use Front 0°, Right 90°, Back 180°, and Left 270°. The implementation still assumes similar camera elevation, orthographic-like framing, and a stationary subject. Per-view focal length, camera pose, and perspective are not calibrated.
 
-## Known limitations
+## Resolution and smoothing
 
-- Camera pose, camera elevation, focal length, and perspective are not estimated. User-supplied azimuths can describe uneven horizontal spacing, but do not calibrate cameras.
-- The current projection is orthographic and assumes the camera remains at a similar elevation.
-- Foreground extraction is perimeter-color based; busy backgrounds, shadows touching the object, and low contrast can cause errors.
-- Cleanup removes small disconnected foreground components and fills only small enclosed pinholes. It cannot know whether every detached component or enclosed opening is unwanted; the thresholds are conservative defaults, not semantic object understanding.
-- Scale and orientation are normalized; there is no metric calibration.
-- Texture projection is approximated by vertex colors. There are no UV maps in this release.
-- Increasing voxel resolution increases CPU and memory use. Mobile defaults are deliberately conservative.
+The UI uses a 72³ volume on desktop and 56³ on narrow/mobile screens. Silhouettes are prepared at a size derived from the volume resolution and capped at 384 pixels. Surface vertices are shared at voxel-grid corners, then two Laplacian passes with a conservative factor smooth the staircase. Smoothing changes the sampled surface but does not add new information; it may soften small protrusions.
 
-## Planned algorithm expansion
+## Background palette behavior
 
-The next major stages are per-image mask preview/editing, ORB-like feature detection and descriptor matching, robust correspondence filtering, camera-pose estimation and bundle adjustment, calibrated multi-view depth fusion, marching-cubes surface extraction, and camera-aware texture atlas projection. Each stage must remain optional, local, deterministic where practical, and measurable on mobile hardware.
+The palette contains distinct RGB samples from all four canvas edges. Every opaque pixel is assigned to the nearest palette color; distance at or below the tolerance means background. This helps with common uneven or multi-tone backdrops, but cannot reliably separate a subject whose colors are similar to colors around the frame, nor can it understand shadows, hair, fur, transparent materials, or complex scenes. Lower the threshold if the object is being erased; increase it if the backdrop remains.
+
+## Limitations and known risks
+
+- No camera pose, elevation, focal length, lens distortion, or perspective estimation.
+- The opposite-side mirror assumes symmetry and duplicates genuine asymmetry.
+- Visual hulls cannot recover concavities hidden from every silhouette; only four directional views are supported in this version.
+- Background removal is color-based. Manual per-pixel mask correction is not yet implemented.
+- Object scale and position are normalized; metric calibration is not available.
+- Vertex colors are approximate. There are no UV maps or texture atlases.
+- Surface smoothing softens voxel artifacts, but the result is not a true dense surface reconstruction and is not guaranteed manifold.
+- Higher volume resolution increases memory and CPU cost; mobile defaults remain conservative.
