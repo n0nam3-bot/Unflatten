@@ -2,7 +2,7 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable visual-hull mesh from directional photographs locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current capability:** v0.3.0 uses explicit Front / Right / Back / Left view slots, a multi-color perimeter background palette, automatic mirroring of a missing side silhouette, a higher-resolution voxel volume, and a smoothed surface mesh. It remains a visual-hull prototype, not general photogrammetry.
+> **Current capability:** v0.3.1 adds editable per-photo foreground masks, subject-bound view registration, independent character width/height/depth, face-aware color sampling, and a higher-resolution smoothed visual-hull mesh. It remains an approximation, not general photogrammetry.
 
 ## What it currently does
 
@@ -10,27 +10,31 @@
 - Assigns photos to explicit **Front**, **Right side**, **Back**, and **Left side** directions. Assignments can be changed from each photo row.
 - Allows each photo to be removed individually without clearing the remaining photos.
 - Requires Front, Back, and at least one side view. When only one side photo is supplied, its silhouette is horizontally mirrored and used as the missing opposite-side constraint.
-- Removes backgrounds by comparing pixels to a palette sampled around all four image edges, rather than one averaged perimeter color. A tolerance control adjusts the color distance.
+- Removes backgrounds using a multi-color perimeter palette plus border-connected color-continuity growth, which can follow smooth background gradients better than one global RGB threshold.
+- Provides a per-photo mask preview. Paint with **Remove background** to erase leftovers or **Keep subject** to restore clipped details; edits are retained and used directly during reconstruction.
 - Removes small detached foreground noise and fills only tiny enclosed mask holes.
-- Carves a directional visual hull and creates a higher-resolution surface (56³ on narrow/mobile screens; 72³ on desktop), then applies two gentle smoothing passes to soften voxel stair-stepping.
-- Previews the result in an interactive Three.js viewport and exports the same in-memory mesh as `.obj` or binary `.glb`.
+- Registers each silhouette to its detected foreground bounds instead of sampling against the padded square canvas. This fixes the previous projection shrink and keeps the four directions aligned around the subject.
+- Builds a true occupied 3D visual-hull volume with independently estimated front width, height, and side depth; the model is no longer forced into a unit cube.
+- Uses a 72³ volume on narrow/mobile screens and 88³ on desktop, applies volume-preserving Taubin surface smoothing, and samples photo color only from a view that faces each surface.
+- Previews the result in an interactive Three.js viewport and exports the same solid in-memory mesh as `.obj` or binary `.glb`.
 - Processes photos in the browser; reference images are never uploaded.
 
 ## Photo setup
 
 Choose four consistent views when possible. The direction names refer to the subject: Front is the character's front, Back is its back, and Left / Right are its corresponding side profiles. If you add several images at once, the app assigns them to the next open slots in this order: Front, Right, Back, Left. Change a row's direction selector whenever your selection order differs.
 
-Use Front + Back + either Left or Right at minimum. The missing opposite side is mirrored automatically. That is a symmetry assumption, not a recovered photograph; asymmetrical details on the missing side will be mirrored too. Supplying both side photos is strongly preferred.
+Use Front + Back + either Left or Right at minimum. The missing opposite side is mirrored automatically. That is a symmetry assumption, not a recovered photograph; asymmetrical details on the missing side will be mirrored too. Supplying both side photos is strongly preferred. Select **Edit mask** beside each photo and use the two brush modes to correct the cutout before reconstructing.
 
 Keep the subject at a similar scale, centered in the frame, upright, and at a similar camera height. A plain background with a strong color contrast gives the most reliable silhouette. Use the Background tolerance slider to tune removal; increasing it treats a wider range of colors near the sampled edge palette as background.
 
 ## Current limitations
 
 - The app does not estimate camera pose, elevation, focal length, or perspective. It uses the explicit direction slot and assumes approximately orthographic, consistently framed views.
-- The perimeter palette handles common plain, gradient, and multi-tone backdrops better than a single average color, but it is not semantic object recognition. Busy scenes, shadows touching the subject, hair/fur against a similar background, and object colors repeated around the image edge can still produce poor masks.
+- Automatic background removal remains color-based, not semantic object recognition. The manual mask brush is the correction path for busy scenes, shadows touching the subject, hair/fur against similar backgrounds, and colors repeated around the image edge.
 - A mirrored side view imposes bilateral symmetry. It cannot reproduce genuine left/right asymmetry that is not photographed.
 - A visual hull cannot recover concavities hidden from every silhouette, and four views cannot restore details not visible in those views.
-- Surface smoothing softens voxel edges but does not create new geometric detail or texture. Vertex colors are approximate; UV maps and texture atlases are not implemented.
+- The dimensions come from the foreground bounding-box ratios of the front/back and side silhouettes. They are an envelope estimate, not camera-calibrated physical measurements.
+- The visual hull cannot create concavities, limbs, or other features missing from all supplied silhouettes. Surface smoothing softens voxel edges but does not invent observed detail; UV maps and texture atlases are not implemented.
 - Output scale is normalized, not metric. This remains a coarse preview mesh and is not guaranteed manifold or production-ready.
 
 ## Run the app
@@ -51,7 +55,7 @@ Serve the repository root using any static HTTP server. Do not open `index.html`
 ## Mobile ZIP upload workflow
 
 1. Create a ZIP with repository-relative paths inside it (no wrapper folder).
-2. Use a URL-safe name without spaces, such as `v0.3.0-directional-views-and-better-masks.zip`.
+2. Use a URL-safe name without spaces, such as `v0.3.1-mask-editor-and-dimensional-mesh.zip`.
 3. Upload the ZIP directly to `/uploads/` on `main` and commit it.
 4. The workflow validates and extracts direct-child `uploads/*.zip` archives into the repository root, removes processed ZIPs, regenerates `FILE_INDEX.md`, audits, commits, and deploys.
 5. Review the Actions run before assuming the update is live.

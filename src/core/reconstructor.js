@@ -1,4 +1,4 @@
-import { createSilhouetteMask } from '../utils/image-processing.js';
+import { createSilhouetteMask, getMaskBounds, mirrorSilhouetteView } from '../utils/image-processing.js';
 import { normalizeViewAngles } from '../utils/photo-collection.js';
 
 const STAGES = Object.freeze([
@@ -12,7 +12,7 @@ export function getReconstructionStages() {
 }
 
 function clampResolution(value) {
-  return Math.min(88, Math.max(24, Math.floor(Number(value) || 64)));
+  return Math.min(96, Math.max(32, Math.floor(Number(value) || 80)));
 }
 
 function yieldToBrowser() {
@@ -25,33 +25,105 @@ function report(onProgress, stage, stageProgress, overall, message) {
 
 function viewPixel(view, nx, ny, nz, angle) {
   const projectedX = nx * Math.cos(angle) + nz * Math.sin(angle);
-  const u = Math.round((0.5 + projectedX / 2.82842712475) * (view.width - 1));
-  const v = Math.round((0.5 - ny * 0.5) * (view.height - 1));
+  // Normalize against the detected subject bounds, not the square canvas.
+  // Cardinal views then map X or Z directly instead of shrinking all silhouettes
+  // into the middle 70% of the volume (the previous sqrt(8) divisor did that).
+  const bounds = view.bounds || {
+    centerX: (view.width - 1) * 0.5,
+    centerY: (view.height - 1) * 0.5,
+    halfWidth: (view.width - 1) * 0.5,
+    halfHeight: (view.height - 1) * 0.5
+  };
+  const u = Math.round(bounds.centerX + projectedX * bounds.halfWidth);
+  const v = Math.round(bounds.centerY - ny * bounds.halfHeight);
   if (u < 0 || u >= view.width || v < 0 || v >= view.height) return -1;
   const index = v * view.width + u;
   return view.mask[index] ? index : -1;
 }
 
-function estimateVoxelColor(views, x, y, z, resolution) {
-  const nx = (x / resolution) * 2 - 1;
-  const ny = (y / resolution) * 2 - 1;
-  const nz = (z / resolution) * 2 - 1;
-  let red = 0;
-  let green = 0;
-  let blue = 0;
-  let samples = 0;
-
-  for (const view of views) {
-    const pixel = viewPixel(view, nx, ny, nz, view.angle);
-    if (pixel < 0) continue;
-    const offset = pixel * 4;
-    red += view.pixels[offset];
-    green += view.pixels[offset + 1];
-    blue += view.pixels[offset + 2];
-    samples += 1;
+function viewColorPixel(view, nx, ny, nz) {
+  const angle = view.angle;
+  const projectedX = nx * Math.cos(angle) + nz * Math.sin(angle);
+  const bounds = view.bounds;
+  const centerX = bounds?.centerX ?? (view.width - 1) * 0.5;
+  const centerY = bounds?.centerY ?? (view.height - 1) * 0.5;
+  const halfWidth = bounds?.halfWidth ?? (view.width - 1) * 0.5;
+  const halfHeight = bounds?.halfHeight ?? (view.height - 1) * 0.5;
+  const x = Math.round(centerX + projectedX * halfWidth);
+  const y = Math.round(centerY - ny * halfHeight);
+  for (let radius = 0; radius <= 3; radius += 1) {
+    for (let oy = -radius; oy <= radius; oy += 1) {
+      for (let ox = -radius; ox <= radius; ox += 1) {
+        if (Math.max(Math.abs(ox), Math.abs(oy)) !== radius) continue;
+        const sx = x + ox;
+        const sy = y + oy;
+        if (sx < 0 || sx >= view.width || sy < 0 || sy >= view.height) continue;
+        const pixel = sy * view.width + sx;
+        if (view.mask[pixel]) return pixel;
+      }
+    }
   }
-  if (!samples) return [0.62, 0.66, 0.72];
-  return [red / samples / 255, green / samples / 255, blue / samples / 255];
+  return -1;
+}
+
+function viewDirection(angle) {
+  return [Math.sin(angle), 0, Math.cos(angle)];
+}
+
+function clonePreparedSilhouette(prepared) {
+  if (!prepared || !(prepared.mask instanceof Uint8Array) || !prepared.pixels
+    || !Number.isInteger(prepared.width) || !Number.isInteger(prepared.height)
+    || prepared.mask.length !== prepared.width * prepared.height
+    || prepared.pixels.length !== prepared.width * prepared.height * 4) {
+    throw new TypeError('A prepared photo mask is incomplete or has invalid dimensions.');
+  }
+  const mask = new Uint8Array(prepared.mask);
+  const foregroundCount = mask.reduce((sum, value) => sum + value, 0);
+  const bounds = getMaskBounds(mask, prepared.width, prepared.height);
+  if (!bounds || foregroundCount < 24) {
+    throw new Error('The edited mask contains too little foreground. Use Keep subject to restore the character silhouette.');
+  }
+  return {
+    ...prepared,
+    mask,
+    pixels: new Uint8ClampedArray(prepared.pixels),
+    foregroundCount,
+    bounds
+  };
+}
+
+function selectFacingView(views, normal) {
+  let bestView = null;
+  let bestFacing = 0.12;
+  for (const view of views) {
+    const direction = view.cameraDirection || viewDirection(view.angle);
+    const facing = normal[0] * direction[0] + normal[1] * direction[1] + normal[2] * direction[2];
+    if (facing > bestFacing) {
+      bestFacing = facing;
+      bestView = view;
+    }
+  }
+  return bestView;
+}
+
+/** Estimate a non-cubic character envelope from the four directional silhouettes. */
+export function estimateModelDimensions(views, targetHeight = 1.8) {
+  const front = views.filter((view) => Math.min(Math.abs(view.angleDegrees), Math.abs(view.angleDegrees - 360), Math.abs(view.angleDegrees - 180)) < 0.5);
+  const sides = views.filter((view) => Math.min(Math.abs(view.angleDegrees - 90), Math.abs(view.angleDegrees - 270)) < 0.5);
+  const aspect = (items, fallback) => {
+    const values = items.filter((view) => view.bounds?.height > 0).map((view) => view.bounds.width / view.bounds.height).filter(Number.isFinite);
+    if (!values.length) return fallback;
+    return values.reduce((sum, value) => sum + value, 0) / values.length;
+  };
+  const widthRatio = Math.min(1.8, Math.max(0.16, aspect(front, 0.42)));
+  const depthRatio = Math.min(1.4, Math.max(0.12, aspect(sides, 0.28)));
+  return {
+    width: targetHeight * widthRatio,
+    height: targetHeight,
+    depth: targetHeight * depthRatio,
+    widthToHeight: widthRatio,
+    depthToHeight: depthRatio
+  };
 }
 
 const FACE_DEFINITIONS = [
@@ -67,8 +139,8 @@ function gridIndex(x, y, z, resolution) {
   return x + resolution * (y + resolution * z);
 }
 
-/** A few gentle Laplacian passes reduce the visibly blocky voxel staircase. */
-function smoothSurfacePositions(positions, indices, iterations = 2, strength = 0.28) {
+/** Taubin smoothing softens voxel stair-steps while counteracting Laplacian shrinkage. */
+function smoothSurfacePositions(positions, indices, iterations = 3, lambda = 0.34, mu = -0.36) {
   const vertexCount = positions.length / 3;
   if (vertexCount < 4 || !indices.length) return;
   const neighbors = Array.from({ length: vertexCount }, () => new Set());
@@ -89,7 +161,7 @@ function smoothSurfacePositions(positions, indices, iterations = 2, strength = 0
 
   let current = new Float32Array(positions);
   let next = new Float32Array(positions.length);
-  for (let pass = 0; pass < iterations; pass += 1) {
+  const relax = (factor) => {
     for (let vertex = 0; vertex < vertexCount; vertex += 1) {
       const linked = neighbors[vertex];
       const offset = vertex * 3;
@@ -109,18 +181,23 @@ function smoothSurfacePositions(positions, indices, iterations = 2, strength = 0
         z += current[neighborOffset + 2];
       }
       const inverseCount = 1 / linked.size;
-      next[offset] = current[offset] + (x * inverseCount - current[offset]) * strength;
-      next[offset + 1] = current[offset + 1] + (y * inverseCount - current[offset + 1]) * strength;
-      next[offset + 2] = current[offset + 2] + (z * inverseCount - current[offset + 2]) * strength;
+      next[offset] = current[offset] + (x * inverseCount - current[offset]) * factor;
+      next[offset + 1] = current[offset + 1] + (y * inverseCount - current[offset + 1]) * factor;
+      next[offset + 2] = current[offset + 2] + (z * inverseCount - current[offset + 2]) * factor;
     }
     [current, next] = [next, current];
+  };
+  for (let pass = 0; pass < iterations; pass += 1) {
+    relax(lambda);
+    relax(mu);
   }
   positions.set(current);
 }
 
-async function createSurfaceMesh(occupancy, views, resolution, onProgress) {
+async function createSurfaceMesh(occupancy, views, resolution, dimensions, onProgress) {
   const positions = [];
-  const colors = [];
+  const colorSums = [];
+  const colorWeights = [];
   const indices = [];
   let exposedFaces = 0;
   const vertexLookup = new Map();
@@ -132,10 +209,29 @@ async function createSurfaceMesh(occupancy, views, resolution, onProgress) {
     const existing = vertexLookup.get(key);
     if (existing !== undefined) return existing;
     const vertexIndex = positions.length / 3;
-    positions.push(-0.5 + gx * step, -0.5 + gy * step, -0.5 + gz * step);
-    colors.push(...estimateVoxelColor(views, gx, gy, gz, resolution));
+    positions.push(
+      -dimensions.width * 0.5 + gx * step * dimensions.width,
+      -dimensions.height * 0.5 + gy * step * dimensions.height,
+      -dimensions.depth * 0.5 + gz * step * dimensions.depth
+    );
+    colorSums.push(0, 0, 0);
+    colorWeights.push(0);
     vertexLookup.set(key, vertexIndex);
     return vertexIndex;
+  };
+
+  const addViewColor = (vertexIndex, gx, gy, gz, view) => {
+    const nx = (gx / resolution) * 2 - 1;
+    const ny = (gy / resolution) * 2 - 1;
+    const nz = (gz / resolution) * 2 - 1;
+    const pixel = viewColorPixel(view, nx, ny, nz);
+    if (pixel < 0) return;
+    const sourceOffset = pixel * 4;
+    const colorOffset = vertexIndex * 3;
+    colorSums[colorOffset] += view.pixels[sourceOffset] / 255;
+    colorSums[colorOffset + 1] += view.pixels[sourceOffset + 1] / 255;
+    colorSums[colorOffset + 2] += view.pixels[sourceOffset + 2] / 255;
+    colorWeights[vertexIndex] += 1;
   };
 
   for (let z = 0; z < resolution; z += 1) {
@@ -150,33 +246,58 @@ async function createSurfaceMesh(occupancy, views, resolution, onProgress) {
             && neighborY >= 0 && neighborY < resolution
             && neighborZ >= 0 && neighborZ < resolution;
           if (neighborInside && occupancy[gridIndex(neighborX, neighborY, neighborZ, resolution)]) continue;
+
           const faceVertices = face.corners.map((corner) => getVertexIndex(
             x + corner[0], y + corner[1], z + corner[2]
           ));
           indices.push(faceVertices[0], faceVertices[1], faceVertices[2], faceVertices[0], faceVertices[2], faceVertices[3]);
+          // Do not smear every photograph over every side. Color each exposed
+          // face only from the camera direction that could actually see it.
+          const facingView = selectFacingView(views, face.neighbor);
+          if (facingView) {
+            for (let cornerIndex = 0; cornerIndex < 4; cornerIndex += 1) {
+              const corner = face.corners[cornerIndex];
+              addViewColor(faceVertices[cornerIndex], x + corner[0], y + corner[1], z + corner[2], facingView);
+            }
+          }
           exposedFaces += 1;
         }
       }
     }
+
     if (z % 2 === 0 || z === resolution - 1) {
       report(onProgress, 'mesh', (z + 1) / resolution, 78 + ((z + 1) / resolution) * 22,
-        `Building and smoothing surface layer ${z + 1} of ${resolution}…`);
+        `Building character surface layer ${z + 1} of ${resolution}…`);
       await yieldToBrowser();
     }
   }
 
   const positionArray = new Float32Array(positions);
   const indexArray = new Uint32Array(indices);
-  smoothSurfacePositions(positionArray, indexArray, 2, 0.28);
+  smoothSurfacePositions(positionArray, indexArray, 3, 0.34, -0.36);
+  const colors = new Float32Array(colorSums.length);
+  for (let vertex = 0; vertex < colorWeights.length; vertex += 1) {
+    const offset = vertex * 3;
+    if (colorWeights[vertex]) {
+      colors[offset] = colorSums[offset] / colorWeights[vertex];
+      colors[offset + 1] = colorSums[offset + 1] / colorWeights[vertex];
+      colors[offset + 2] = colorSums[offset + 2] / colorWeights[vertex];
+    } else {
+      colors[offset] = 0.62;
+      colors[offset + 1] = 0.66;
+      colors[offset + 2] = 0.72;
+    }
+  }
   return {
     positions: positionArray,
-    colors: new Float32Array(colors),
+    colors,
     indices: indexArray,
     voxelCount,
     vertexCount: positionArray.length / 3,
     faceCount: exposedFaces,
     resolution,
-    smoothingIterations: 2
+    dimensions,
+    smoothingIterations: 3
   };
 }
 
@@ -190,7 +311,7 @@ export async function reconstructFromImages(images, options = {}) {
     throw new Error('Choose between 2 and 8 photos of the same object.');
   }
   const resolution = clampResolution(options.resolution ?? 64);
-  const maskSize = Math.min(384, Math.max(192, Math.round(resolution * 4.5)));
+  const maskSize = Math.min(512, Math.max(256, Math.round(resolution * 5)));
   const viewAngles = normalizeViewAngles(images.length, options.viewAngles);
   const mirrorDescriptors = Array.isArray(options.mirroredViews) ? options.mirroredViews : [];
   if (images.length + mirrorDescriptors.length > 8) throw new RangeError('No more than 8 effective views can be reconstructed.');
@@ -199,16 +320,21 @@ export async function reconstructFromImages(images, options = {}) {
   const views = [];
   try {
     for (let index = 0; index < images.length; index += 1) {
+      const prepared = options.preparedViews?.[index];
+      const silhouette = prepared
+        ? clonePreparedSilhouette(prepared)
+        : createSilhouetteMask(images[index], {
+          size: maskSize,
+          threshold: options.backgroundThreshold ?? 40
+        });
       const view = {
         index,
         sourceIndex: index,
         mirrored: false,
         angle: (viewAngles[index] * Math.PI) / 180,
         angleDegrees: viewAngles[index],
-        ...createSilhouetteMask(images[index], {
-          size: maskSize,
-          threshold: options.backgroundThreshold ?? 40
-        })
+        cameraDirection: viewDirection((viewAngles[index] * Math.PI) / 180),
+        ...silhouette
       };
       if (view.foregroundCount < 24) {
         throw new Error(`Photo ${index + 1} has too little foreground after background removal. Lower Background tolerance or use a more contrasting backdrop.`);
@@ -229,18 +355,19 @@ export async function reconstructFromImages(images, options = {}) {
         throw new RangeError('A mirrored side view refers to an unavailable source photo.');
       }
       const angleDegrees = ((Number(descriptor.angle) % 360) + 360) % 360;
+      const sourceView = views[descriptor.sourceIndex];
+      const silhouette = descriptor.flipX === false
+        ? clonePreparedSilhouette(sourceView)
+        : mirrorSilhouetteView(sourceView);
       const view = {
+        ...silhouette,
         index: views.length,
         sourceIndex: descriptor.sourceIndex,
         mirrored: true,
         direction: descriptor.direction || 'opposite side',
         angle: (angleDegrees * Math.PI) / 180,
         angleDegrees,
-        ...createSilhouetteMask(images[descriptor.sourceIndex], {
-          size: maskSize,
-          threshold: options.backgroundThreshold ?? 40,
-          flipX: descriptor.flipX !== false
-        })
+        cameraDirection: viewDirection((angleDegrees * Math.PI) / 180)
       };
       if (view.foregroundCount < 24) throw new Error('The mirrored side view could not produce a foreground silhouette.');
       views.push(view);
@@ -285,7 +412,8 @@ export async function reconstructFromImages(images, options = {}) {
       throw new Error('The photos did not produce a usable shared silhouette. Check the direction assignments, lower Background tolerance, and keep the object framed consistently.');
     }
 
-    const mesh = await createSurfaceMesh(occupancy, views, resolution, options.onProgress);
+    const dimensions = estimateModelDimensions(views);
+    const mesh = await createSurfaceMesh(occupancy, views, resolution, dimensions, options.onProgress);
     if (!mesh.indices.length) throw new Error('No visible surface could be generated from these photos.');
     report(options.onProgress, 'complete', 1, 100, 'Model ready. You can orbit and export it now.');
     return {
@@ -299,6 +427,7 @@ export async function reconstructFromImages(images, options = {}) {
         angleDegrees: view.angleDegrees
       })),
       reconstructionMethod: 'directional-turntable-visual-hull',
+      dimensions,
       silhouetteCleanup: views.map((view, index) => ({
         view: index + 1,
         mirrored: view.mirrored,
@@ -308,7 +437,7 @@ export async function reconstructFromImages(images, options = {}) {
       limitations: [
         'Photos are assigned to explicit Front, Right, Back and Left directions; camera pose, focal length, elevation and perspective are not estimated.',
         'When one side profile is missing, its silhouette is mirrored from the supplied opposite-side photo.',
-        'Foreground extraction uses a multi-color perimeter palette; very busy or subject-colored backgrounds can still require better source photos.',
+        'Foreground extraction uses a perimeter palette with border-connected color-continuity expansion; difficult scenes may still require manual mask editing, which is not yet available.',
         'The visual hull cannot recover concave details hidden from every silhouette. Surface smoothing softens voxel edges but does not add unseen geometry.'
       ]
     };

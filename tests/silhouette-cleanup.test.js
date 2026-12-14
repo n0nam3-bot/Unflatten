@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { cleanSilhouetteMask, createSilhouetteMask } from '../src/utils/image-processing.js';
-import { reconstructFromImages } from '../src/core/reconstructor.js';
+import { cleanSilhouetteMask, createSilhouetteMask, getMaskBounds, mirrorSilhouetteView } from '../src/utils/image-processing.js';
+import { estimateModelDimensions, reconstructFromImages } from '../src/core/reconstructor.js';
 
 function index(x, y, width) {
   return y * width + x;
@@ -60,27 +60,62 @@ export async function runSilhouetteCleanupTests() {
   assert.equal(fallbackResult.foregroundCount, 9);
   assert.throws(() => cleanSilhouetteMask(new Uint8Array(3), 2, 2), /Uint8Array/);
 
-  const makeCanvasImageData = (size) => {
+  const boundsMask = new Uint8Array(10 * 10);
+  for (let y = 1; y <= 8; y += 1) for (let x = 3; x <= 6; x += 1) boundsMask[index(x, y, 10)] = 1;
+  assert.deepEqual(getMaskBounds(boundsMask, 10, 10), {
+    minX: 3, minY: 1, maxX: 6, maxY: 8, width: 4, height: 8,
+    centerX: 4.5, centerY: 4.5, halfWidth: 1.5, halfHeight: 3.5
+  }, 'foreground bounds should be measured tightly for view registration');
+  const fittedDimensions = estimateModelDimensions([
+    { angleDegrees: 0, bounds: { width: 40, height: 80 } },
+    { angleDegrees: 180, bounds: { width: 42, height: 84 } },
+    { angleDegrees: 90, bounds: { width: 22, height: 80 } },
+    { angleDegrees: 270, bounds: { width: 24, height: 80 } }
+  ]);
+  assert.ok(fittedDimensions.height > fittedDimensions.width, 'front silhouettes should define a tall character envelope');
+  assert.ok(fittedDimensions.width > fittedDimensions.depth, 'front width and side depth must be independent');
+  const mirroredFixture = mirrorSilhouetteView({
+    width: 2,
+    height: 1,
+    mask: new Uint8Array([1, 0]),
+    pixels: new Uint8ClampedArray([255, 0, 0, 255, 0, 0, 255, 255])
+  });
+  assert.deepEqual([...mirroredFixture.mask], [0, 1], 'manual mask pixels must mirror with the silhouette');
+  assert.deepEqual([...mirroredFixture.pixels], [0, 0, 255, 255, 255, 0, 0, 255],
+    'mirrored surface color samples must flip with the silhouette');
+
+  const makeCanvasImageData = (size, profile = 'square') => {
     const pixels = { data: new Uint8ClampedArray(size * size * 4) };
     for (let y = 0; y < size; y += 1) {
       for (let x = 0; x < size; x += 1) {
         const offset = index(x, y, size) * 4;
         pixels.data[offset + 3] = 255;
-        // A two-tone perimeter background exercises the multi-color palette.
-        const backdrop = x < size / 2 ? 0 : 28;
-        pixels.data[offset] = backdrop;
-        pixels.data[offset + 1] = backdrop;
-        pixels.data[offset + 2] = backdrop;
+        if (profile === 'radial-gradient') {
+          const distance = Math.hypot(x - size * 0.5, y - size * 0.5);
+          const backdrop = Math.round(110 * (1 - distance / (size * 0.7071)));
+          pixels.data[offset] = backdrop;
+          pixels.data[offset + 1] = backdrop;
+          pixels.data[offset + 2] = backdrop;
+        } else {
+          // A two-tone perimeter background exercises the multi-color palette.
+          const backdrop = x < size / 2 ? 0 : 28;
+          pixels.data[offset] = backdrop;
+          pixels.data[offset + 1] = backdrop;
+          pixels.data[offset + 2] = backdrop;
+        }
       }
     }
-    const start = Math.floor(size * 0.3);
-    const finish = Math.ceil(size * 0.7);
-    for (let y = start; y <= finish; y += 1) {
-      for (let x = start; x <= finish; x += 1) {
+    const halfWidth = profile === 'side' ? 0.13 : profile === 'front' ? 0.25 : 0.22;
+    const startX = Math.floor(size * (0.5 - halfWidth));
+    const finishX = Math.ceil(size * (0.5 + halfWidth));
+    const startY = Math.floor(size * (profile === 'radial-gradient' ? 0.35 : 0.1));
+    const finishY = Math.ceil(size * (profile === 'radial-gradient' ? 0.65 : 0.9));
+    for (let y = startY; y <= finishY; y += 1) {
+      for (let x = startX; x <= finishX; x += 1) {
         const offset = index(x, y, size) * 4;
-        pixels.data[offset] = 255;
-        pixels.data[offset + 1] = 255;
-        pixels.data[offset + 2] = 255;
+        pixels.data[offset] = profile === 'radial-gradient' ? 245 : 255;
+        pixels.data[offset + 1] = profile === 'radial-gradient' ? 35 : 255;
+        pixels.data[offset + 2] = profile === 'radial-gradient' ? 35 : 255;
       }
     }
     const holeStart = Math.floor(size * 0.48);
@@ -103,11 +138,11 @@ export async function runSilhouetteCleanupTests() {
   globalThis.document = {
     createElement(tagName) {
       assert.equal(tagName, 'canvas');
-      const canvas = { width: 0, height: 0 };
+      const canvas = { width: 0, height: 0, profile: 'square' };
       canvas.getContext = () => ({
         clearRect() {},
-        drawImage() {},
-        getImageData() { return makeCanvasImageData(canvas.width); }
+        drawImage(source) { canvas.profile = source.profile || 'square'; },
+        getImageData() { return makeCanvasImageData(canvas.width, canvas.profile); }
       });
       return canvas;
     }
@@ -122,6 +157,14 @@ export async function runSilhouetteCleanupTests() {
     assert.ok(processed.backgroundPalette.length >= 2, 'distinct perimeter colors should be preserved in the background palette');
     assert.ok(processed.pixels[index(46, 46, canvasSize) * 4] > 200, 'filled pinhole color should be interpolated from foreground pixels');
 
+    const gradientProcessed = createSilhouetteMask(
+      { width: 100, height: 100, profile: 'radial-gradient' }, { size: canvasSize, threshold: 35 }
+    );
+    assert.equal(gradientProcessed.mask[index(48, 12, canvasSize)], 0,
+      'smoothly changing background connected to the border should be removed');
+    assert.equal(gradientProcessed.mask[index(48, 48, canvasSize)], 1,
+      'a contrasting subject should remain while the surrounding gradient is removed');
+
     const progressMessages = [];
     const mesh = await reconstructFromImages(
       [{ width: 100, height: 100 }, { width: 100, height: 100 }],
@@ -129,6 +172,7 @@ export async function runSilhouetteCleanupTests() {
         resolution: 24,
         backgroundThreshold: 40,
         viewAngles: [15, 205],
+        preparedViews: [processed, processed],
         mirroredViews: [{ sourceIndex: 0, direction: 'opposite side', angle: 195, flipX: true }],
         onProgress: ({ message }) => progressMessages.push(message)
       }
@@ -138,9 +182,47 @@ export async function runSilhouetteCleanupTests() {
     assert.deepEqual(mesh.viewAngles, [15, 205]);
     assert.equal(mesh.effectiveViewCount, 3, 'a mirrored profile should add a third carving constraint');
     assert.equal(mesh.mirroredViews.length, 1);
-    assert.ok(mesh.vertexCount > 0 && mesh.smoothingIterations === 2, 'the generated surface should include smoothed vertices');
+    assert.ok(mesh.vertexCount > 0 && mesh.smoothingIterations === 3, 'the generated surface should include smoothed vertices');
+
+    const manuallyEdited = { ...processed, mask: new Uint8Array(processed.mask) };
+    for (let y = 42; y <= 54; y += 1) {
+      for (let x = 42; x <= 54; x += 1) manuallyEdited.mask[index(x, y, canvasSize)] = 0;
+    }
+    const editedMaskMesh = await reconstructFromImages(
+      [{ width: 100, height: 100 }, { width: 100, height: 100 }],
+      {
+        resolution: 24,
+        viewAngles: [15, 205],
+        preparedViews: [manuallyEdited, processed],
+        mirroredViews: [{ sourceIndex: 0, direction: 'opposite side', angle: 195, flipX: true }]
+      }
+    );
+    assert.ok(editedMaskMesh.voxelCount < mesh.voxelCount,
+      'a manually erased foreground region must change the carved 3D volume');
     assert.ok(progressMessages.some((message) => message.includes('Removing background from photo 1 of 2')));
     assert.ok(progressMessages.some((message) => message.includes('Mirrored the supplied side photo')));
+
+    const directionalMesh = await reconstructFromImages([
+      { width: 100, height: 100, profile: 'front' },
+      { width: 100, height: 100, profile: 'side' },
+      { width: 100, height: 100, profile: 'front' },
+      { width: 100, height: 100, profile: 'side' }
+    ], { resolution: 32, backgroundThreshold: 40, viewAngles: [0, 90, 180, 270] });
+    assert.ok(directionalMesh.voxelCount > 12, 'four orthogonal silhouettes should form a non-empty volume');
+    assert.ok(directionalMesh.dimensions.height > directionalMesh.dimensions.width,
+      'the character envelope should be taller than it is wide');
+    assert.ok(directionalMesh.dimensions.width > directionalMesh.dimensions.depth,
+      'the side silhouette should define a slimmer depth than front width');
+    const minimum = [Infinity, Infinity, Infinity];
+    const maximum = [-Infinity, -Infinity, -Infinity];
+    for (let offset = 0; offset < directionalMesh.positions.length; offset += 3) {
+      for (let axis = 0; axis < 3; axis += 1) {
+        minimum[axis] = Math.min(minimum[axis], directionalMesh.positions[offset + axis]);
+        maximum[axis] = Math.max(maximum[axis], directionalMesh.positions[offset + axis]);
+      }
+    }
+    assert.ok(maximum[1] - minimum[1] > maximum[0] - minimum[0], 'actual mesh coordinates must preserve character height');
+    assert.ok(maximum[0] - minimum[0] > maximum[2] - minimum[2], 'actual mesh coordinates must preserve width and depth');
   } finally {
     if (previousDocument === undefined) delete globalThis.document;
     else globalThis.document = previousDocument;

@@ -1,42 +1,46 @@
-# Unflatten reconstruction pipeline — v0.3.0
+# Unflatten reconstruction pipeline — v0.3.1
 
-## Directional turntable visual hull
+## Directional silhouette visual hull
 
-The browser reconstructs a silhouette visual hull from explicit subject directions. This is not general photogrammetry and does not estimate camera pose.
+Unflatten builds a solid visual-hull approximation from explicit subject directions. It does not estimate arbitrary camera poses and is not dense photogrammetry.
 
-1. **Assign directions.** Photos occupy Front (0°), Right side (90°), Back (180°), and Left side (270°). The user can change a photo's assignment at any time. Front, Back, and at least one side are required.
-2. **Mirror a missing side.** When exactly one side profile is supplied, the app horizontally flips that image's silhouette and adds it at the opposite side azimuth. This provides a fourth silhouette constraint but assumes bilateral symmetry.
-3. **Normalize.** Each photo is fitted without stretching into a square canvas. Image scale, centering and vertical framing should be consistent between views.
-4. **Segment.** Sample a palette from multiple locations along all four image edges. Each pixel is compared to the nearest edge-palette color using weighted RGB distance. Pixels closer than the selected threshold are classified as background. Transparent pixels are always background. This handles more background color variation than a single perimeter average, but remains color-based rather than semantic.
-5. **Clean.** Label foreground components with eight-connectivity, discard small detached noise while preserving the largest component, and fill only small enclosed holes. Edge-connected background and larger openings remain unchanged.
-6. **Carve.** Project each voxel center into every real and synthesized directional silhouette. Remove a voxel if any silhouette excludes its projection. The result is the intersection of silhouette extrusions.
-7. **Mesh and soften.** Emit exposed voxel faces with shared grid-corner vertices. Two gentle Laplacian smoothing passes reduce hard voxel stair-stepping; vertex normals are recomputed in Three.js.
-8. **Export.** OBJ and binary GLB serialize the same positions, vertex colors, and triangle indices as the viewport.
+1. **Assign directions.** Photos occupy Front (0°), Right side (90°), Back (180°), and Left side (270°). The user can reassign any photo. Front, Back, and at least one side are required.
+2. **Mirror a missing side.** If only one side profile is supplied, the app mirrors both its edited binary mask and its color buffer to create the opposite-side constraint. This assumes bilateral symmetry.
+3. **Normalize.** Each photo is fitted without stretching into a square processing canvas. The mask editor shows the automatic cutout with transparency. Each photo can be corrected with Remove background and Keep subject brush strokes; those masks are reused during reconstruction.
+4. **Segment the background.** Sample up to 128 distinct RGB colors along all four canvas edges. Palette matches are classified as background. From the image boundary, grow that classification through neighboring pixels when they remain close to the palette and to the previously accepted pixel. This helps follow smooth gradients while stopping at strong subject edges. It remains color-based, not semantic segmentation.
+5. **Clean and register.** Remove small disconnected foreground components and fill only tiny enclosed mask holes. Compute each mask's tight foreground bounding box. Projection coordinates are normalized to the subject bounds, avoiding the old behavior that projected silhouettes into only the middle 70% of the canvas.
+6. **Carve.** For normalized volume coordinates `(x,y,z)` in `[-1,1]` and view azimuth `theta`, the horizontal projection is `x cos(theta) + z sin(theta)`. Project that value and Y into the detected foreground bounding box. A voxel survives only when every real and synthesized directional mask contains its projection.
+7. **Estimate shape dimensions.** Front/back silhouette width-to-height ratios estimate world X width; side silhouette ratios estimate world Z depth. World Y height is normalized to 1.8 units. The model is therefore not forced into a cube, but dimensions remain estimates based on matched framing, not calibrated measurements.
+8. **Mesh and soften.** Emit exposed voxel faces with shared grid-corner vertices. Apply three Taubin smoothing passes (positive then negative relaxation) to soften voxel stair-steps while counteracting ordinary Laplacian shrinkage.
+9. **Color and export.** For each exposed face, choose a camera view whose viewing direction faces that surface and sample only from that photo. This prevents unrelated front, side, and back pixels from being averaged across the whole model. OBJ and binary GLB export the same geometry and vertex colors as the viewport.
 
-## Coordinate convention
+## Coordinate and registration convention
 
-The volume is centered at the origin. Y is vertical. A view azimuth `theta` rotates the orthographic horizontal projection around the vertical axis. For normalized voxel coordinates `(x, y, z)` in `[-1, 1]`:
+Y is vertical. The fixed azimuths are Front 0°, Right 90°, Back 180°, Left 270°. For a normalized 3D point, the horizontal projection is:
 
-- `u = 0.5 + (x cos(theta) + z sin(theta)) / (2 sqrt(2))`
-- `v = 0.5 - y / 2`
+- `p = x cos(theta) + z sin(theta)`
+- `u = bounds.centerX + p × bounds.halfWidth`
+- `v = bounds.centerY - y × bounds.halfHeight`
 
-The fixed slots use Front 0°, Right 90°, Back 180°, and Left 270°. The implementation still assumes similar camera elevation, orthographic-like framing, and a stationary subject. Per-view focal length, camera pose, and perspective are not calibrated.
+Each view supplies its own `bounds` measured from nonzero mask pixels. The 0° and 180° views constrain X; the 90° and 270° views constrain Z. The previous fixed `2 sqrt(2)` divisor was incorrect for these cardinal slots and squeezed the mask into the middle of the image. It must not return.
 
-## Resolution and smoothing
+## Dimensions and resolution
 
-The UI uses a 72³ volume on desktop and 56³ on narrow/mobile screens. Silhouettes are prepared at a size derived from the volume resolution and capped at 384 pixels. Surface vertices are shared at voxel-grid corners, then two Laplacian passes with a conservative factor smooth the staircase. Smoothing changes the sampled surface but does not add new information; it may soften small protrusions.
+The UI uses an 88³ voxel volume on desktop and 72³ on narrower/mobile screens. Processing masks are five times the voxel resolution, capped at 512 pixels. The average front/back foreground width-to-height ratio determines model width; the average side ratio determines depth. Height is 1.8 normalized units. This provides distinct character width, height, and depth, but does not estimate physical scale or camera perspective.
 
-## Background palette behavior
+Taubin smoothing runs three positive/negative relaxation pairs. Surface colors are chosen per exposed face from the view most aligned with that face's outward direction. Faces not seen by a horizontal camera receive a neutral fallback color. Vertex colors are approximate; they are not a UV texture.
 
-The palette contains distinct RGB samples from all four canvas edges. Every opaque pixel is assigned to the nearest palette color; distance at or below the tolerance means background. This helps with common uneven or multi-tone backdrops, but cannot reliably separate a subject whose colors are similar to colors around the frame, nor can it understand shadows, hair, fur, transparent materials, or complex scenes. Lower the threshold if the object is being erased; increase it if the backdrop remains.
+## Background removal and manual correction
 
-## Limitations and known risks
+The background palette is sampled at 32 positions along each of the four canvas edges. The weighted RGB distance is used to classify palette matches, then border-connected color-continuity expansion extends into smooth gradient regions. This can separate common plain/gradient backdrops better than independent per-pixel thresholding, but it cannot understand scene semantics.
 
-- No camera pose, elevation, focal length, lens distortion, or perspective estimation.
-- The opposite-side mirror assumes symmetry and duplicates genuine asymmetry.
-- Visual hulls cannot recover concavities hidden from every silhouette; only four directional views are supported in this version.
-- Background removal is color-based. Manual per-pixel mask correction is not yet implemented.
-- Object scale and position are normalized; metric calibration is not available.
-- Vertex colors are approximate. There are no UV maps or texture atlases.
-- Surface smoothing softens voxel artifacts, but the result is not a true dense surface reconstruction and is not guaranteed manifold.
-- Higher volume resolution increases memory and CPU cost; mobile defaults remain conservative.
+The per-photo mask editor is the correction path: use Remove background to erase leftover backdrop, Keep subject to restore clipped parts, and Reset auto to regenerate from the currently selected tolerance. Manual brush changes remain in memory and are passed directly to the reconstructor. When one side is missing, the corrected mask is mirrored along with its colors.
+
+## Limitations
+
+- No arbitrary camera pose, camera elevation, focal length, lens distortion, or perspective estimation.
+- The opposite-side mirror assumes bilateral symmetry and duplicates genuine asymmetry.
+- A visual hull cannot recover concavities hidden from every silhouette or invent geometry absent from the input views.
+- Automatic segmentation remains color-based. Manual corrections can fix mistakes but are not semantic segmentation or fine hair/fur matting.
+- Four silhouettes constrain an outer envelope; they do not provide dense surface correspondence, anatomical understanding, or inferred joints.
+- Output scale is normalized, not metric. Vertex colors are not UV textures. Mesh manifoldness is not guaranteed.

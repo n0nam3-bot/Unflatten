@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { reconstructFromImages } from '../core/reconstructor.js';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js';
 import { createBufferGeometry, downloadGLB, downloadOBJ } from '../utils/mesh-exporters.js';
 import {
   VIEW_DIRECTIONS,
@@ -18,6 +19,15 @@ import {
 const elements = {
   picker: document.querySelector('#photo-picker'),
   fileList: document.querySelector('#file-list'),
+  maskEditor: document.querySelector('#mask-editor'),
+  maskPhotoName: document.querySelector('#mask-photo-name'),
+  maskCanvas: document.querySelector('#mask-canvas'),
+  maskErase: document.querySelector('#mask-erase'),
+  maskKeep: document.querySelector('#mask-keep'),
+  maskReset: document.querySelector('#mask-reset'),
+  maskClose: document.querySelector('#mask-close'),
+  maskBrush: document.querySelector('#mask-brush'),
+  maskBrushValue: document.querySelector('#mask-brush-value'),
   sensitivity: document.querySelector('#sensitivity'),
   sensitivityValue: document.querySelector('#sensitivity-value'),
   reconstruct: document.querySelector('#reconstruct-button'),
@@ -37,6 +47,10 @@ const elements = {
 
 let selectedPhotos = [];
 let isProcessing = false;
+let maskEditingIndex = -1;
+let maskPaintMode = 'erase';
+let maskPointerDown = false;
+let lastMaskPoint = null;
 let currentMesh = null;
 let modelObject = null;
 let renderer = null;
@@ -105,7 +119,9 @@ function showMesh(mesh) {
   elements.modelState.textContent = 'MODEL READY';
   elements.modelState.classList.add('ready');
   const mirrorText = mesh.mirroredViews.length ? ` · ${mesh.mirroredViews.length} mirrored side` : '';
-  elements.meshStats.textContent = `${mesh.vertexCount.toLocaleString()} verts · ${mesh.faceCount.toLocaleString()} faces · ${mesh.resolution}³${mirrorText}`;
+  const dimensions = mesh.dimensions;
+  const sizeText = dimensions ? ` · W×H×D ${dimensions.width.toFixed(2)}×${dimensions.height.toFixed(2)}×${dimensions.depth.toFixed(2)}` : '';
+  elements.meshStats.textContent = `${mesh.vertexCount.toLocaleString()} verts · ${mesh.faceCount.toLocaleString()} faces · ${mesh.resolution}³${sizeText}${mirrorText}`;
   elements.exportOBJ.disabled = false;
   elements.exportGLB.disabled = false;
   fitCamera();
@@ -132,7 +148,7 @@ function initializeViewer() {
     fillLight.position.set(-4, 1, -2);
     scene.add(fillLight);
     const grid = new THREE.GridHelper(3, 24, 0x465267, 0x283141);
-    grid.position.y = -0.53;
+    grid.position.y = -0.96;
     scene.add(grid);
 
     controls = new OrbitControls(camera, renderer.domElement);
@@ -176,6 +192,122 @@ function invalidateModelForPhotoChange() {
   elements.exportGLB.disabled = true;
   setProgress(0);
   updateStageState('segment', 0);
+}
+
+function getMaskSize() {
+  const resolution = window.innerWidth < 700 ? 72 : 88;
+  return Math.min(512, Math.max(256, Math.round(resolution * 5)));
+}
+
+async function ensurePhotoMask(photo, force = false, sourceImage = null) {
+  const size = getMaskSize();
+  const threshold = Number(elements.sensitivity.value);
+  const needsRefresh = force || !photo.maskData || photo.maskData.width !== size
+    || (!photo.maskManuallyEdited && photo.maskThreshold !== threshold);
+  if (!needsRefresh) return photo.maskData;
+  const image = sourceImage || await decodeImage(photo.file);
+  try {
+    photo.maskData = createSilhouetteMask(image, { size, threshold });
+    photo.maskSize = size;
+    photo.maskThreshold = threshold;
+    photo.maskManuallyEdited = false;
+  } finally {
+    if (!sourceImage && typeof image.close === 'function') image.close();
+  }
+  return photo.maskData;
+}
+
+function renderMaskCanvas() {
+  const photo = selectedPhotos[maskEditingIndex];
+  if (!photo?.maskData) return;
+  const { width, height, mask, pixels } = photo.maskData;
+  const canvas = elements.maskCanvas;
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d');
+  if (!context) return;
+  const preview = new ImageData(new Uint8ClampedArray(pixels), width, height);
+  for (let pixel = 0; pixel < mask.length; pixel += 1) {
+    preview.data[pixel * 4 + 3] = mask[pixel] ? 255 : 0;
+  }
+  context.putImageData(preview, 0, 0);
+  elements.maskPhotoName.textContent = photo.file.name;
+  elements.maskBrushValue.value = `${elements.maskBrush.value} px`;
+}
+
+function closeMaskEditor() {
+  maskEditingIndex = -1;
+  maskPointerDown = false;
+  lastMaskPoint = null;
+  elements.maskEditor.hidden = true;
+}
+
+async function openMaskEditor(index) {
+  if (isProcessing || !selectedPhotos[index]) return;
+  maskEditingIndex = index;
+  elements.maskEditor.hidden = false;
+  elements.maskPhotoName.textContent = 'Preparing mask…';
+  setStatus(`Preparing foreground preview for ${selectedPhotos[index].file.name}…`);
+  try {
+    await ensurePhotoMask(selectedPhotos[index]);
+    if (maskEditingIndex !== index || !selectedPhotos[index]) return;
+    renderMaskCanvas();
+    setStatus('Mask preview ready. Paint away any remaining background or restore clipped subject areas.');
+  } catch (error) {
+    setStatus(`Could not prepare mask preview: ${error.message}`);
+    closeMaskEditor();
+  }
+}
+
+function setMaskPaintMode(mode) {
+  maskPaintMode = mode;
+  elements.maskErase.classList.toggle('active', mode === 'erase');
+  elements.maskKeep.classList.toggle('active', mode === 'keep');
+}
+
+function paintMaskCircle(photo, centerX, centerY, radius) {
+  const mask = photo.maskData.mask;
+  const width = photo.maskData.width;
+  const height = photo.maskData.height;
+  const minX = Math.max(0, Math.floor(centerX - radius));
+  const maxX = Math.min(width - 1, Math.ceil(centerX + radius));
+  const minY = Math.max(0, Math.floor(centerY - radius));
+  const maxY = Math.min(height - 1, Math.ceil(centerY + radius));
+  const value = maskPaintMode === 'keep' ? 1 : 0;
+  const radiusSquared = radius * radius;
+  for (let y = minY; y <= maxY; y += 1) {
+    for (let x = minX; x <= maxX; x += 1) {
+      const dx = x - centerX;
+      const dy = y - centerY;
+      if (dx * dx + dy * dy <= radiusSquared) mask[y * width + x] = value;
+    }
+  }
+  photo.maskData.foregroundCount = mask.reduce((sum, pixel) => sum + pixel, 0);
+  photo.maskData.bounds = getMaskBounds(mask, width, height);
+  photo.maskManuallyEdited = true;
+}
+
+function paintMaskTo(clientX, clientY) {
+  const photo = selectedPhotos[maskEditingIndex];
+  if (!photo?.maskData) return;
+  const rect = elements.maskCanvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const x = (clientX - rect.left) * elements.maskCanvas.width / rect.width;
+  const y = (clientY - rect.top) * elements.maskCanvas.height / rect.height;
+  const radius = Number(elements.maskBrush.value) * 0.5 * elements.maskCanvas.width / rect.width;
+  if (lastMaskPoint) {
+    const distance = Math.hypot(x - lastMaskPoint.x, y - lastMaskPoint.y);
+    const steps = Math.max(1, Math.ceil(distance / Math.max(1, radius * 0.35)));
+    for (let step = 1; step <= steps; step += 1) {
+      const amount = step / steps;
+      paintMaskCircle(photo, lastMaskPoint.x + (x - lastMaskPoint.x) * amount,
+        lastMaskPoint.y + (y - lastMaskPoint.y) * amount, radius);
+    }
+  } else {
+    paintMaskCircle(photo, x, y, radius);
+  }
+  lastMaskPoint = { x, y };
+  renderMaskCanvas();
 }
 
 function updateInputGuidance() {
@@ -239,6 +371,13 @@ function renderFileList() {
           : `${photo.file.name} assigned to ${getDirectionLabel(nextDirection)}.`);
       });
 
+      const maskButton = document.createElement('button');
+      maskButton.type = 'button';
+      maskButton.className = 'file-mask';
+      maskButton.textContent = photo.maskManuallyEdited ? 'Mask edited' : 'Edit mask';
+      maskButton.disabled = isProcessing;
+      maskButton.addEventListener('click', () => openMaskEditor(index));
+
       const removeButton = document.createElement('button');
       removeButton.type = 'button';
       removeButton.className = 'file-remove';
@@ -247,12 +386,14 @@ function renderFileList() {
       removeButton.setAttribute('aria-label', `Remove ${photo.file.name}`);
       removeButton.addEventListener('click', () => {
         selectedPhotos = removePhotoAt(selectedPhotos, index);
+        if (maskEditingIndex === index) closeMaskEditor();
+        else if (maskEditingIndex > index) maskEditingIndex -= 1;
         invalidateModelForPhotoChange();
         renderFileList();
         setStatus(`${photo.file.name} removed. Other selected photos were kept.`);
       });
 
-      row.append(name, directionSelect, removeButton);
+      row.append(name, maskButton, directionSelect, removeButton);
       elements.fileList.append(row);
     });
   }
@@ -280,6 +421,7 @@ function decodeImage(file) {
 
 async function runReconstruction() {
   if (!hasRequiredDirections(selectedPhotos) || !renderer) return;
+  closeMaskEditor();
   isProcessing = true;
   elements.picker.disabled = true;
   elements.reconstruct.disabled = true;
@@ -300,12 +442,20 @@ async function runReconstruction() {
     for (const photo of selectedPhotos) decoded.push(await decodeImage(photo.file));
     const directions = selectedPhotos.map((photo) => photo.direction);
     const viewAngles = directions.map(getDirectionAngle);
+    const backgroundThreshold = Number(elements.sensitivity.value);
+    for (let index = 0; index < selectedPhotos.length; index += 1) {
+      const photo = selectedPhotos[index];
+      if (!photo.maskManuallyEdited && photo.maskThreshold !== backgroundThreshold) photo.maskData = null;
+      await ensurePhotoMask(photo, false, decoded[index]);
+    }
+    const preparedViews = selectedPhotos.map((photo) => photo.maskData);
     const mirroredSide = getMissingSideMirror(selectedPhotos);
     const mirroredViews = mirroredSide ? [mirroredSide] : [];
     const mesh = await reconstructFromImages(decoded, {
-      resolution: window.innerWidth < 700 ? 56 : 72,
-      backgroundThreshold: Number(elements.sensitivity.value),
+      resolution: window.innerWidth < 700 ? 72 : 88,
+      backgroundThreshold,
       viewAngles,
+      preparedViews,
       mirroredViews,
       onProgress: ({ stage, overall, message }) => {
         setProgress(overall);
@@ -361,7 +511,52 @@ elements.picker.addEventListener('change', () => {
 
 elements.sensitivity.addEventListener('input', () => {
   elements.sensitivityValue.value = elements.sensitivity.value;
+  selectedPhotos.forEach((photo) => {
+    if (!photo.maskManuallyEdited) photo.maskData = null;
+  });
+  invalidateModelForPhotoChange();
+  if (maskEditingIndex >= 0 && selectedPhotos[maskEditingIndex]) {
+    elements.maskPhotoName.textContent = 'Tolerance changed — reset auto to refresh';
+  }
 });
+elements.maskErase.addEventListener('click', () => setMaskPaintMode('erase'));
+elements.maskKeep.addEventListener('click', () => setMaskPaintMode('keep'));
+elements.maskClose.addEventListener('click', closeMaskEditor);
+elements.maskReset.addEventListener('click', async () => {
+  const index = maskEditingIndex;
+  if (index < 0 || !selectedPhotos[index]) return;
+  try {
+    await ensurePhotoMask(selectedPhotos[index], true);
+    if (maskEditingIndex === index) renderMaskCanvas();
+    renderFileList();
+    setStatus('Automatic background mask restored for this photo.');
+  } catch (error) {
+    setStatus(`Could not reset mask: ${error.message}`);
+  }
+});
+elements.maskBrush.addEventListener('input', () => {
+  elements.maskBrushValue.value = `${elements.maskBrush.value} px`;
+});
+elements.maskCanvas.addEventListener('pointerdown', (event) => {
+  if (maskEditingIndex < 0) return;
+  invalidateModelForPhotoChange();
+  maskPointerDown = true;
+  lastMaskPoint = null;
+  elements.maskCanvas.setPointerCapture(event.pointerId);
+  paintMaskTo(event.clientX, event.clientY);
+  setStatus('Editing foreground mask. Your brush changes will be used for reconstruction.');
+});
+elements.maskCanvas.addEventListener('pointermove', (event) => {
+  if (maskPointerDown) paintMaskTo(event.clientX, event.clientY);
+});
+const stopMaskPaint = () => {
+  const wasPainting = maskPointerDown;
+  maskPointerDown = false;
+  lastMaskPoint = null;
+  if (wasPainting) renderFileList();
+};
+elements.maskCanvas.addEventListener('pointerup', stopMaskPaint);
+elements.maskCanvas.addEventListener('pointercancel', stopMaskPaint);
 elements.reconstruct.addEventListener('click', runReconstruction);
 elements.exportOBJ.addEventListener('click', () => {
   if (currentMesh) downloadOBJ(currentMesh);

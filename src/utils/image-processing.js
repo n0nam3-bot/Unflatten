@@ -24,7 +24,7 @@ function colorDistanceSquared(data, offset, color) {
   return dr * dr * 0.30 + dg * dg * 0.59 + db * db * 0.11;
 }
 
-function sampleBackgroundPalette(imageData, width, height, sampleCount = 16) {
+function sampleBackgroundPalette(imageData, width, height, sampleCount = 32) {
   const data = imageData.data;
   const palette = [];
   const add = (x, y) => {
@@ -54,6 +54,127 @@ function nearestBackgroundDistanceSquared(data, offset, palette) {
     if (distance < nearest) nearest = distance;
   }
   return nearest;
+}
+
+function pixelColorDistanceSquared(data, leftOffset, rightOffset) {
+  const dr = data[leftOffset] - data[rightOffset];
+  const dg = data[leftOffset + 1] - data[rightOffset + 1];
+  const db = data[leftOffset + 2] - data[rightOffset + 2];
+  return dr * dr * 0.30 + dg * dg * 0.59 + db * db * 0.11;
+}
+
+/** Return the tight foreground rectangle used to register views consistently. */
+export function getMaskBounds(mask, width, height) {
+  if (!(mask instanceof Uint8Array) || mask.length !== width * height) {
+    throw new TypeError('Mask bounds require a matching Uint8Array.');
+  }
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (!mask[y * width + x]) continue;
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+    }
+  }
+  if (maxX < minX || maxY < minY) return null;
+  return {
+    minX, minY, maxX, maxY,
+    width: maxX - minX + 1,
+    height: maxY - minY + 1,
+    centerX: (minX + maxX) * 0.5,
+    centerY: (minY + maxY) * 0.5,
+    halfWidth: Math.max(1, (maxX - minX) * 0.5),
+    halfHeight: Math.max(1, (maxY - minY) * 0.5)
+  };
+}
+
+/**
+ * Segment the border-connected backdrop. A palette handles broad color changes;
+ * local color continuity lets a smooth gradient reach beyond individual palette
+ * samples without allowing every matching color inside the object to be erased.
+ */
+function createBorderBackgroundMask(imageData, width, height, palette, threshold) {
+  const data = imageData.data;
+  const total = width * height;
+  const background = new Uint8Array(total);
+  const queued = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  const thresholdSquared = threshold * threshold;
+  const expandedPaletteLimit = (threshold * 2.25) ** 2;
+  const localContinuityLimit = (Math.max(8, threshold * 0.48)) ** 2;
+  let head = 0;
+  let tail = 0;
+
+  // Mark exact palette matches globally so enclosed holes remain background.
+  // The flood phase below only expands the classification through the outside.
+  for (let pixel = 0; pixel < total; pixel += 1) {
+    const offset = pixel * 4;
+    if (data[offset + 3] < 24 || nearestBackgroundDistanceSquared(data, offset, palette) <= thresholdSquared) {
+      background[pixel] = 1;
+    }
+  }
+  const seed = (pixel) => {
+    const offset = pixel * 4;
+    if (!background[pixel] && data[offset + 3] >= 24
+      && nearestBackgroundDistanceSquared(data, offset, palette) > thresholdSquared) return;
+    background[pixel] = 1;
+    if (!queued[pixel]) {
+      queued[pixel] = 1;
+      queue[tail++] = pixel;
+    }
+  };
+
+  for (let x = 0; x < width; x += 1) {
+    seed(x);
+    seed((height - 1) * width + x);
+  }
+  for (let y = 1; y < height - 1; y += 1) {
+    seed(y * width);
+    seed(y * width + width - 1);
+  }
+
+  while (head < tail) {
+    const pixel = queue[head++];
+    const x = pixel % width;
+    const y = Math.floor(pixel / width);
+    const neighbors = [
+      x > 0 ? pixel - 1 : -1,
+      x + 1 < width ? pixel + 1 : -1,
+      y > 0 ? pixel - width : -1,
+      y + 1 < height ? pixel + width : -1
+    ];
+    for (const neighbor of neighbors) {
+      if (neighbor < 0) continue;
+      if (background[neighbor]) {
+        if (!queued[neighbor]) {
+          queued[neighbor] = 1;
+          queue[tail++] = neighbor;
+        }
+        continue;
+      }
+      const offset = neighbor * 4;
+      if (data[offset + 3] < 24) {
+        background[neighbor] = 1;
+        queued[neighbor] = 1;
+        queue[tail++] = neighbor;
+        continue;
+      }
+      const paletteDistance = nearestBackgroundDistanceSquared(data, offset, palette);
+      const localDistance = pixelColorDistanceSquared(data, offset, pixel * 4);
+      if (paletteDistance <= thresholdSquared
+        || (paletteDistance <= expandedPaletteLimit && localDistance <= localContinuityLimit)) {
+        background[neighbor] = 1;
+        queued[neighbor] = 1;
+        queue[tail++] = neighbor;
+      }
+    }
+  }
+  return background;
 }
 
 /**
@@ -281,13 +402,11 @@ export function createSilhouetteMask(source, options = {}) {
   }
 
   const imageData = context.getImageData(0, 0, size, size);
-  const backgroundPalette = sampleBackgroundPalette(imageData, size, size);
+  const backgroundPalette = sampleBackgroundPalette(imageData, size, size, 32);
+  const background = createBorderBackgroundMask(imageData, size, size, backgroundPalette, threshold);
   const mask = new Uint8Array(size * size);
-  const thresholdSquared = threshold * threshold;
   for (let pixel = 0; pixel < mask.length; pixel += 1) {
-    const offset = pixel * 4;
-    if (imageData.data[offset + 3] < 24) continue;
-    if (nearestBackgroundDistanceSquared(imageData.data, offset, backgroundPalette) > thresholdSquared) mask[pixel] = 1;
+    if (imageData.data[pixel * 4 + 3] >= 24 && !background[pixel]) mask[pixel] = 1;
   }
 
   const cleanup = cleanSilhouetteMask(mask, size, size, options);
@@ -296,11 +415,16 @@ export function createSilhouetteMask(source, options = {}) {
     throw new Error('Background removal found too little foreground. Lower Background tolerance or use a more contrasting background.');
   }
 
+  const bounds = getMaskBounds(cleanup.mask, size, size);
+  if (!bounds || bounds.width < 4 || bounds.height < 4) {
+    throw new Error('Background removal could not isolate a clear subject. Use a more contrasting background or adjust tolerance.');
+  }
   return {
     width: size,
     height: size,
     mask: cleanup.mask,
     pixels: imageData.data,
+    bounds,
     foregroundCount: cleanup.foregroundCount,
     threshold,
     backgroundPalette,
@@ -312,6 +436,38 @@ export function createSilhouetteMask(source, options = {}) {
       filledHoleCount: cleanup.filledHoleCount,
       filledHolePixels: cleanup.filledHolePixels
     }
+  };
+}
+
+/** Mirror a prepared mask and its pixel buffer without re-running segmentation. */
+export function mirrorSilhouetteView(view) {
+  if (!view || !(view.mask instanceof Uint8Array) || !view.pixels
+    || !Number.isInteger(view.width) || !Number.isInteger(view.height)) {
+    throw new TypeError('A prepared silhouette view is required for mirroring.');
+  }
+  const mask = new Uint8Array(view.mask.length);
+  const pixels = new Uint8ClampedArray(view.pixels.length);
+  for (let y = 0; y < view.height; y += 1) {
+    for (let x = 0; x < view.width; x += 1) {
+      const sourcePixel = y * view.width + (view.width - 1 - x);
+      const targetPixel = y * view.width + x;
+      mask[targetPixel] = view.mask[sourcePixel];
+      const sourceOffset = sourcePixel * 4;
+      const targetOffset = targetPixel * 4;
+      pixels[targetOffset] = view.pixels[sourceOffset];
+      pixels[targetOffset + 1] = view.pixels[sourceOffset + 1];
+      pixels[targetOffset + 2] = view.pixels[sourceOffset + 2];
+      pixels[targetOffset + 3] = view.pixels[sourceOffset + 3];
+    }
+  }
+  const foregroundCount = mask.reduce((sum, value) => sum + value, 0);
+  return {
+    ...view,
+    mask,
+    pixels,
+    foregroundCount,
+    bounds: getMaskBounds(mask, view.width, view.height),
+    backgroundPalette: view.backgroundPalette ? view.backgroundPalette.map((color) => [...color]) : []
   };
 }
 

@@ -25,7 +25,7 @@
         <span>unflatten</span>
       </a>
       <div class="topbar-meta">
-        <span class="version-tag">BROWSER PREVIEW · v0.3.0</span>
+        <span class="version-tag">BROWSER PREVIEW · v0.3.1</span>
         <a class="source-link" href="https://github.com/n0nam3-bot/Unflatten" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
       </div>
     </header>
@@ -35,7 +35,7 @@
         <p class="eyebrow">LOCAL 2D → 3D WORKSPACE</p>
         <h1 id="page-title">Turn photos into 3D.</h1>
       </div>
-      <p class="intro-copy">Assign Front, Right, Back and Left views. Reconstruct a smoother directional visual hull locally — no account or AI API.</p>
+      <p class="intro-copy">Clean each photo mask, then build a solid, dimensioned 3D silhouette locally. No reconstruction API or AI account.</p>
     </section>
 
     <section class="workspace" aria-label="3D reconstruction workspace">
@@ -69,12 +69,31 @@
 
         <div class="tip-card">
           <span class="tip-icon" aria-hidden="true">i</span>
-          <p>Assign photos to their true direction. Front and Back plus either side are required; the missing opposite side is mirrored automatically. Keep the subject scale and camera height consistent.</p>
+          <p>Assign the true direction, inspect each mask, and brush away leftover background or restore clipped subject areas. Front, Back and one side are required.</p>
         </div>
         <button id="reconstruct-button" class="primary-button" type="button" disabled>
           <span>Reconstruct model</span><span aria-hidden="true">↗</span>
         </button>
         <p id="input-hint" class="input-hint">Add Front, Back, and at least one side photo.</p>
+
+        <section id="mask-editor" class="mask-editor" hidden aria-label="Foreground mask editor">
+          <div class="mask-editor-heading">
+            <div>
+              <p class="eyebrow">PHOTO MASK</p>
+              <strong id="mask-photo-name">Edit foreground</strong>
+            </div>
+            <button id="mask-close" class="file-remove" type="button" aria-label="Close mask editor">×</button>
+          </div>
+          <div class="mask-tools">
+            <button id="mask-erase" class="mask-tool active" type="button">Remove background</button>
+            <button id="mask-keep" class="mask-tool" type="button">Keep subject</button>
+            <button id="mask-reset" class="mask-tool reset" type="button">Reset auto</button>
+          </div>
+          <label class="brush-control" for="mask-brush">Brush size <output id="mask-brush-value">24 px</output></label>
+          <input id="mask-brush" class="range-control" type="range" min="6" max="84" value="24" step="2">
+          <canvas id="mask-canvas" class="mask-canvas" aria-label="Photo preview. Drag to remove background or restore subject pixels."></canvas>
+          <p class="mask-help">Checkerboard areas are removed; visible pixels are kept. Paint leftover backdrop with Remove, or restore clipped parts with Keep. Edits stay on this photo.</p>
+        </section>
 
         <section class="progress-panel" aria-label="Reconstruction progress">
           <div class="panel-heading compact-heading">

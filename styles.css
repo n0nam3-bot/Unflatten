@@ -146,3 +146,31 @@ h1 { margin: 0; font-size: clamp(22px, 2.3vw, 29px); line-height: 1.12; letter-s
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
 }
+
+/* Per-photo mask correction: transparent pixels show the checkerboard below. */
+.file-chip { grid-template-columns: minmax(0, 1fr) 56px 88px 25px; }
+.file-direction { width: 88px; min-width: 0; height: 25px; padding: 2px 3px; border: 1px solid #343d4d; border-radius: 5px; outline: none; background: #171d28; color: var(--text); font-size: 9px; }
+.file-direction:focus { border-color: var(--accent); }
+.file-direction:disabled { opacity: .5; }
+.file-mask { min-width: 0; min-height: 25px; padding: 2px 4px; border: 1px solid #343d4d; border-radius: 5px; background: #171d28; color: #c8d0dd; font-size: 8px; cursor: pointer; }
+.file-mask:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.file-mask:disabled { opacity: .4; cursor: not-allowed; }
+.file-mask:has(+ .file-direction) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mask-editor { display: flex; flex-direction: column; gap: 8px; margin: 5px 0 10px; padding: 10px; border: 1px solid #3b4658; border-radius: 9px; background: #0d1119; }
+.mask-editor[hidden] { display: none; }
+.mask-editor-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mask-editor-heading strong { display: block; max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
+.mask-tools { display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px; }
+.mask-tool { min-height: 27px; padding: 3px 5px; border: 1px solid #343d4d; border-radius: 6px; background: #171d28; color: #aeb7c6; font-size: 8px; cursor: pointer; }
+.mask-tool.active { border-color: var(--accent); background: #26311e; color: var(--accent); }
+.mask-tool.reset { color: var(--muted); }
+.brush-control { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 9px; }
+.brush-control output { color: var(--accent); font-family: 'DM Mono', ui-monospace, SFMono-Regular, Consolas, monospace; }
+.mask-editor .range-control { margin: 0; }
+.mask-canvas { display: block; width: 100%; max-height: 300px; object-fit: contain; border: 1px solid #394354; border-radius: 6px; background-color: #202632; background-image: linear-gradient(45deg, #323a48 25%, transparent 25%), linear-gradient(-45deg, #323a48 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #323a48 75%), linear-gradient(-45deg, transparent 75%, #323a48 75%); background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0; cursor: crosshair; touch-action: none; }
+.mask-help { margin: 0; color: var(--quiet); font-size: 8px; line-height: 1.45; }
+@media (max-width: 420px) {
+  .file-chip { grid-template-columns: minmax(0, 1fr) 52px 82px 24px; gap: 3px; padding-left: 5px; }
+  .file-direction { width: 82px; font-size: 8px; }
+  .file-mask { font-size: 7px; }
+}

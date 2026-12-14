@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified.
 
-**Current application baseline:** `v0.3.0` — directional four-view visual hull, multi-color perimeter background segmentation, mirrored missing-side silhouette, individually removable view slots, higher-resolution voxel carving, smoothed surface mesh, Three.js preview, OBJ/GLB export. Camera calibration is still not implemented.
+**Current application baseline:** `v0.3.1` — directional four-view visual hull, border-connected background extraction, manual mask preview/brush correction, mirrored missing-side silhouette, subject-bound view registration, non-cubic character envelope, facing-view color projection, Taubin-smoothed surface mesh, Three.js preview, OBJ/GLB export. Camera calibration is still not implemented.
 
 ## Completed — v0.1.x foundation
 
@@ -20,16 +20,20 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Conservative detached-component cleanup and small-hole filling with deterministic tests.
 - [x] Repository audit for JS syntax, relative imports, exports, and file-index freshness.
 
-## In progress — v0.3.0: directional silhouettes and better geometry
+## In progress — v0.3.1: directional silhouettes and better geometry
 
 - [x] Replace implicit selection-order angles with named Front / Right / Back / Left direction slots.
 - [x] Preserve each photo's direction and support removing any one photo without resetting the rest.
 - [x] Require Front, Back, and at least one side profile before reconstruction.
 - [x] Mirror the available side silhouette when its opposite side photo is missing.
-- [x] Replace one averaged perimeter color with a multi-sample four-edge background palette.
-- [x] Increase default voxel resolution and smooth the voxel-derived surface before preview/export.
-- [x] Add deterministic tests for direction mapping, missing-side mirroring, palette segmentation, and mirrored-view carving.
-- [ ] Add an inspectable per-image mask preview and manual foreground/background brush correction.
+- [x] Replace one averaged perimeter color with a multi-sample four-edge background palette and border-connected local color-continuity expansion.
+- [x] Add an inspectable per-image mask preview and manual Remove background / Keep subject brush correction.
+- [x] Reuse edited masks during reconstruction and mirror both mask and color buffer for the missing side.
+- [x] Register all views to their subject bounds and correct the cardinal projection mapping.
+- [x] Estimate independent front width, height, and side depth from silhouette aspect ratios rather than forcing a unit cube.
+- [x] Add face-facing photo color projection and volume-preserving Taubin smoothing.
+- [x] Increase mask and voxel resolution within bounded browser memory limits.
+- [x] Add deterministic tests for direction mapping, missing-side mirroring, mask bounds, edited-mask reuse, non-cubic dimensions, and reconstruction geometry.
 - [ ] Add an adjustable reconstruction resolution control with mobile memory limits exposed in the UI.
 - [ ] Add mesh diagnostics for boundary edges, non-manifold edges, degenerate faces, and normal orientation.
 - [ ] Add cancelable reconstruction and progress reporting between image, carving, and meshing work.
