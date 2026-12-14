@@ -10,6 +10,7 @@ import {
   getDirectionAngle,
   getDirectionLabel,
   getMissingSideMirror,
+  inferViewDirectionFromFilename,
   getNextViewDirection,
   hasRequiredDirections,
   mergePhotoFiles,
@@ -493,7 +494,11 @@ elements.picker.addEventListener('change', () => {
   const result = mergePhotoFiles(existingFiles, incomingFiles, 4);
   const addedFiles = result.files.slice(existingFiles.length);
   for (const file of addedFiles) {
-    const direction = getNextViewDirection(selectedPhotos);
+    const inferredDirection = inferViewDirectionFromFilename(file.name);
+    const directionInUse = inferredDirection && selectedPhotos.some((photo) => photo.direction === inferredDirection);
+    const direction = inferredDirection && !directionInUse
+      ? inferredDirection
+      : getNextViewDirection(selectedPhotos);
     if (direction) selectedPhotos.push({ file, direction });
   }
 
@@ -502,7 +507,7 @@ elements.picker.addEventListener('change', () => {
     renderFileList();
   }
   const messages = [];
-  if (result.addedCount) messages.push(`${result.addedCount} photo${result.addedCount === 1 ? '' : 's'} added and assigned to the next open direction`);
+  if (result.addedCount) messages.push(`${result.addedCount} photo${result.addedCount === 1 ? '' : 's'} added. Direction words in filenames were used where possible; verify each slot before reconstructing`);
   if (result.duplicateCount) messages.push(`${result.duplicateCount} duplicate${result.duplicateCount === 1 ? '' : 's'} skipped`);
   if (result.invalidCount) messages.push(`${result.invalidCount} non-image file${result.invalidCount === 1 ? '' : 's'} skipped`);
   if (result.limitCount) messages.push(`4-direction limit reached; ${result.limitCount} file${result.limitCount === 1 ? '' : 's'} not added`);

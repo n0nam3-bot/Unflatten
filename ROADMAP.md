@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified.
 
-**Current application baseline:** `v0.3.1` — directional four-view visual hull, border-connected background extraction, manual mask preview/brush correction, mirrored missing-side silhouette, subject-bound view registration, non-cubic character envelope, facing-view color projection, Taubin-smoothed surface mesh, Three.js preview, OBJ/GLB export. Camera calibration is still not implemented.
+**Current application baseline:** `v0.3.2` — directional four-view visual hull, border-connected background extraction, manual mask preview/brush correction, mirrored missing-side silhouette, subject-bound view registration, non-cubic character envelope, facing-view color projection, Taubin-smoothed surface mesh, Three.js preview, OBJ/GLB export. Camera calibration is still not implemented.
 
 ## Completed — v0.1.x foundation
 
@@ -20,13 +20,14 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Conservative detached-component cleanup and small-hole filling with deterministic tests.
 - [x] Repository audit for JS syntax, relative imports, exports, and file-index freshness.
 
-## In progress — v0.3.1: directional silhouettes and better geometry
+## In progress — v0.3.2: directional silhouettes and better geometry
 
 - [x] Replace implicit selection-order angles with named Front / Right / Back / Left direction slots.
-- [x] Preserve each photo's direction and support removing any one photo without resetting the rest.
+- [x] Preserve each photo's direction, infer Front / Back / Left / Right from explicit filename tokens, and support removing any one photo without resetting the rest.
 - [x] Require Front, Back, and at least one side profile before reconstruction.
 - [x] Mirror the available side silhouette when its opposite side photo is missing.
-- [x] Replace one averaged perimeter color with a multi-sample four-edge background palette and border-connected local color-continuity expansion.
+- [x] Sample the multi-color background palette and seed border-connected color-continuity expansion from the real source-photo rectangle, not transparent square-canvas edges.
+- [x] Reject near-full-photo foreground masks to prevent failed segmentation from becoming a solid rectangular reconstruction.
 - [x] Add an inspectable per-image mask preview and manual Remove background / Keep subject brush correction.
 - [x] Reuse edited masks during reconstruction and mirror both mask and color buffer for the missing side.
 - [x] Register all views to their subject bounds and correct the cardinal projection mapping.

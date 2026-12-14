@@ -2,15 +2,15 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable visual-hull mesh from directional photographs locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current capability:** v0.3.1 adds editable per-photo foreground masks, subject-bound view registration, independent character width/height/depth, face-aware color sampling, and a higher-resolution smoothed visual-hull mesh. It remains an approximation, not general photogrammetry.
+> **Current capability:** v0.3.2 fixes portrait-photo background sampling (transparent square-canvas margins were previously mistaken for the image border), auto-assigns direction words in filenames, rejects failed full-frame masks, and retains editable masks plus dimensional visual-hull reconstruction. It remains an approximation, not general photogrammetry.
 
 ## What it currently does
 
 - Accepts up to four photos of one stationary object. Photos may be added across separate picker selections.
-- Assigns photos to explicit **Front**, **Right side**, **Back**, and **Left side** directions. Assignments can be changed from each photo row.
+- Assigns photos to explicit **Front**, **Right side**, **Back**, and **Left side** directions. Direction words in filenames (front/back/left/right) are detected automatically; unknown filenames use the next open slot. Always verify the direction dropdowns before reconstruction.
 - Allows each photo to be removed individually without clearing the remaining photos.
 - Requires Front, Back, and at least one side view. When only one side photo is supplied, its silhouette is horizontally mirrored and used as the missing opposite-side constraint.
-- Removes backgrounds using a multi-color perimeter palette plus border-connected color-continuity growth, which can follow smooth background gradients better than one global RGB threshold.
+- Removes backgrounds using a multi-color palette sampled from the actual source-photo rectangle plus border-connected color-continuity growth. Transparent letterboxing around portrait images is ignored; high-coverage masks are rejected rather than generating a solid box.
 - Provides a per-photo mask preview. Paint with **Remove background** to erase leftovers or **Keep subject** to restore clipped details; edits are retained and used directly during reconstruction.
 - Removes small detached foreground noise and fills only tiny enclosed mask holes.
 - Registers each silhouette to its detected foreground bounds instead of sampling against the padded square canvas. This fixes the previous projection shrink and keeps the four directions aligned around the subject.
@@ -21,7 +21,7 @@
 
 ## Photo setup
 
-Choose four consistent views when possible. The direction names refer to the subject: Front is the character's front, Back is its back, and Left / Right are its corresponding side profiles. If you add several images at once, the app assigns them to the next open slots in this order: Front, Right, Back, Left. Change a row's direction selector whenever your selection order differs.
+Choose four consistent views when possible. The direction names refer to the subject: Front is the character's front, Back is its back, and Left / Right are its corresponding side profiles. The app reads direction words from filenames first, so `front facing.jpg`, `right facing.jpg`, `back facing.jpg`, and `left facing.jpg` are assigned to the matching slots even when the file picker returns them in a different order. Unknown filenames use the next open slot. Confirm the dropdowns before reconstructing.
 
 Use Front + Back + either Left or Right at minimum. The missing opposite side is mirrored automatically. That is a symmetry assumption, not a recovered photograph; asymmetrical details on the missing side will be mirrored too. Supplying both side photos is strongly preferred. Select **Edit mask** beside each photo and use the two brush modes to correct the cutout before reconstructing.
 
@@ -55,7 +55,7 @@ Serve the repository root using any static HTTP server. Do not open `index.html`
 ## Mobile ZIP upload workflow
 
 1. Create a ZIP with repository-relative paths inside it (no wrapper folder).
-2. Use a URL-safe name without spaces, such as `v0.3.1-mask-editor-and-dimensional-mesh.zip`.
+2. Use a URL-safe name without spaces, such as `v0.3.2-mask-editor-and-dimensional-mesh.zip`.
 3. Upload the ZIP directly to `/uploads/` on `main` and commit it.
 4. The workflow validates and extracts direct-child `uploads/*.zip` archives into the repository root, removes processed ZIPs, regenerates `FILE_INDEX.md`, audits, commits, and deploys.
 5. Review the Actions run before assuming the update is live.

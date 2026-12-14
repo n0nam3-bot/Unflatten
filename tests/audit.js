@@ -15,7 +15,7 @@ function walk(directory, relative = '') {
   const entries = fs.readdirSync(directory, { withFileTypes: true });
   const output = [];
   for (const entry of entries) {
-    if (entry.name === '.git' || entry.name === '_site' || entry.name === 'node_modules') continue;
+    if (entry.name === '.git' || entry.name === '_site' || entry.name === 'node_modules' || entry.name === 'temp') continue;
     const absolute = path.join(directory, entry.name);
     const nextRelative = relative ? `${relative}/${entry.name}` : entry.name;
     if (entry.isDirectory()) output.push(...walk(absolute, nextRelative));
@@ -106,7 +106,7 @@ async function validateModuleExports() {
   const expected = [
     ['src/core/reconstructor.js', ['reconstructFromImages', 'getReconstructionStages', 'estimateModelDimensions']],
     ['src/utils/image-processing.js', ['createSilhouetteMask', 'prepareViewSilhouettes', 'cleanSilhouetteMask', 'getMaskBounds', 'mirrorSilhouetteView']],
-    ['src/utils/photo-collection.js', ['mergePhotoFiles', 'removePhotoAt', 'createNextViewAngle', 'normalizeViewAngles']],
+    ['src/utils/photo-collection.js', ['mergePhotoFiles', 'removePhotoAt', 'createNextViewAngle', 'normalizeViewAngles', 'inferViewDirectionFromFilename']],
     ['src/utils/mesh-exporters.js', ['meshToOBJ', 'createBufferGeometry', 'downloadOBJ', 'downloadGLB']]
   ];
   for (const [relative, exportsNeeded] of expected) {

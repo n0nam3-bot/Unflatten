@@ -84,8 +84,50 @@ export async function runSilhouetteCleanupTests() {
   assert.deepEqual([...mirroredFixture.pixels], [0, 0, 255, 255, 255, 0, 0, 255],
     'mirrored surface color samples must flip with the silhouette');
 
-  const makeCanvasImageData = (size, profile = 'square') => {
+  const makeCanvasImageData = (size, profile = 'square', sourceRect = null) => {
     const pixels = { data: new Uint8ClampedArray(size * size * 4) };
+    if (profile.startsWith('portrait')) {
+      const rect = sourceRect || { left: 0, top: 0, right: size - 1, bottom: size - 1 };
+      const left = Math.round(rect.left);
+      const top = Math.round(rect.top);
+      const right = Math.round(rect.right);
+      const bottom = Math.round(rect.bottom);
+      const rectWidth = right - left + 1;
+      const rectHeight = bottom - top + 1;
+      const paint = (x, y, color) => {
+        if (x < left || x > right || y < top || y > bottom) return;
+        const offset = index(x, y, size) * 4;
+        pixels.data[offset] = color[0];
+        pixels.data[offset + 1] = color[1];
+        pixels.data[offset + 2] = color[2];
+        pixels.data[offset + 3] = 255;
+      };
+      // The actual portrait is opaque and cream-colored; the square canvas
+      // margins around it remain fully transparent.
+      for (let y = top; y <= bottom; y += 1) {
+        for (let x = left; x <= right; x += 1) paint(x, y, [244, 242, 235]);
+      }
+      const side = profile.includes('side');
+      const cx = left + rectWidth * 0.5;
+      const figureWidth = rectWidth * (side ? 0.22 : 0.46);
+      const headRadiusX = rectWidth * (side ? 0.045 : 0.075);
+      const headRadiusY = rectHeight * 0.075;
+      for (let y = top; y <= bottom; y += 1) {
+        for (let x = left; x <= right; x += 1) {
+          const nx = (x - cx) / (figureWidth * 0.5);
+          const ny = (y - top) / rectHeight;
+          const head = ((x - cx) / headRadiusX) ** 2 + ((y - (top + rectHeight * 0.13)) / headRadiusY) ** 2 <= 1;
+          const neck = Math.abs(nx) < 0.10 && ny >= 0.19 && ny < 0.26;
+          const torso = Math.abs(nx) < (side ? 0.30 : 0.54) && ny >= 0.23 && ny < 0.51;
+          const arms = !side && Math.abs(nx) < 1 && ny >= 0.28 && ny < 0.52;
+          const skirt = Math.abs(nx) < (side ? 0.47 : 0.83) && ny >= 0.49 && ny < 0.68;
+          const leftLeg = nx > -0.62 && nx < -0.04 && ny >= 0.65 && ny < 0.97;
+          const rightLeg = nx > 0.04 && nx < 0.62 && ny >= 0.65 && ny < 0.97;
+          if (head || neck || torso || arms || skirt || leftLeg || rightLeg) paint(x, y, [45, 70, 110]);
+        }
+      }
+      return pixels;
+    }
     for (let y = 0; y < size; y += 1) {
       for (let x = 0; x < size; x += 1) {
         const offset = index(x, y, size) * 4;
@@ -138,11 +180,15 @@ export async function runSilhouetteCleanupTests() {
   globalThis.document = {
     createElement(tagName) {
       assert.equal(tagName, 'canvas');
-      const canvas = { width: 0, height: 0, profile: 'square' };
+      const canvas = { width: 0, height: 0, profile: 'square', sourceRect: null };
       canvas.getContext = () => ({
         clearRect() {},
-        drawImage(source) { canvas.profile = source.profile || 'square'; },
-        getImageData() { return makeCanvasImageData(canvas.width, canvas.profile); }
+        drawImage(source, x, y, drawWidth, drawHeight) {
+          canvas.profile = source.profile || 'square';
+          canvas.sourceRect = { left: x, top: y, right: x + drawWidth - 1, bottom: y + drawHeight - 1 };
+        },
+        save() {}, translate() {}, scale() {}, restore() {},
+        getImageData() { return makeCanvasImageData(canvas.width, canvas.profile, canvas.sourceRect); }
       });
       return canvas;
     }
@@ -164,6 +210,38 @@ export async function runSilhouetteCleanupTests() {
       'smoothly changing background connected to the border should be removed');
     assert.equal(gradientProcessed.mask[index(48, 48, canvasSize)], 1,
       'a contrasting subject should remain while the surrounding gradient is removed');
+
+    // Regression for the real test images: portrait source photos are drawn
+    // inside a square with transparent side letterboxing. Background samples
+    // must come from the photo rectangle or the entire photo becomes FG.
+    const portraitProcessed = createSilhouetteMask(
+      { width: 100, height: 180, profile: 'portrait-front' }, { size: 128, threshold: 40 }
+    );
+    assert.ok(portraitProcessed.backgroundPalette.length > 0,
+      'portrait segmentation must sample opaque source-photo edges instead of transparent canvas edges');
+    assert.ok(portraitProcessed.foregroundRatio < 0.78,
+      "a portrait's plain backdrop must not be counted as foreground");
+    assert.ok(portraitProcessed.bounds.width < portraitProcessed.sourceRect.width * 0.8,
+      'portrait mask bounds should follow the figure, not the rectangular photo frame');
+    const portraitBackgroundX = Math.round(portraitProcessed.sourceRect.left + 2);
+    const portraitBackgroundY = Math.round(portraitProcessed.sourceRect.top + portraitProcessed.sourceRect.height * 0.5);
+    assert.equal(portraitProcessed.mask[index(portraitBackgroundX, portraitBackgroundY, 128)], 0,
+      'the opaque background along the image edge must be removed');
+
+    const portraitViews = [
+      createSilhouetteMask({ width: 100, height: 180, profile: 'portrait-front' }, { size: 128, threshold: 40 }),
+      createSilhouetteMask({ width: 100, height: 180, profile: 'portrait-side' }, { size: 128, threshold: 40 }),
+      createSilhouetteMask({ width: 100, height: 180, profile: 'portrait-back' }, { size: 128, threshold: 40 }),
+      createSilhouetteMask({ width: 100, height: 180, profile: 'portrait-side' }, { size: 128, threshold: 40 })
+    ];
+    const portraitMesh = await reconstructFromImages(
+      [{ width: 100, height: 180 }, { width: 100, height: 180 }, { width: 100, height: 180 }, { width: 100, height: 180 }],
+      { resolution: 24, viewAngles: [0, 90, 180, 270], preparedViews: portraitViews }
+    );
+    assert.ok(portraitMesh.voxelCount < portraitMesh.resolution ** 3 * 0.65,
+      'the portrait-view silhouette intersection must not produce an almost-solid rectangular block');
+    assert.ok(portraitMesh.dimensions.height > portraitMesh.dimensions.width,
+      'portrait source masks should produce a character-shaped tall envelope');
 
     const progressMessages = [];
     const mesh = await reconstructFromImages(

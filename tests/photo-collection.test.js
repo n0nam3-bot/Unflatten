@@ -7,6 +7,7 @@ import {
   getMissingSideMirror,
   getNextViewDirection,
   hasRequiredDirections,
+  inferViewDirectionFromFilename,
   mergePhotoFiles,
   normalizeViewAngles,
   removePhotoAt
@@ -40,6 +41,11 @@ export function runPhotoCollectionTests() {
   const photos = [{ direction: 'front' }, { direction: 'right' }, { direction: 'back' }];
   assert.equal(getNextViewDirection(photos), 'left');
   assert.equal(getDirectionAngle('left'), 270);
+  assert.equal(inferViewDirectionFromFilename('front facing.jpg'), 'front');
+  assert.equal(inferViewDirectionFromFilename('right_facing.PNG'), 'right');
+  assert.equal(inferViewDirectionFromFilename('back-view.webp'), 'back');
+  assert.equal(inferViewDirectionFromFilename('left facing.jpg'), 'left');
+  assert.equal(inferViewDirectionFromFilename('character.png'), null);
   const fourPhotoSet = [
     { file: 'f.jpg', direction: 'front' }, { file: 'r.jpg', direction: 'right' },
     { file: 'b.jpg', direction: 'back' }, { file: 'l.jpg', direction: 'left' }

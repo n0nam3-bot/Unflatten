@@ -10,6 +10,16 @@ export const VIEW_DIRECTIONS = Object.freeze([
   Object.freeze({ id: 'left', label: 'Left side', angle: 270 })
 ]);
 
+/** Infer canonical slots from explicit direction words in a filename. */
+export function inferViewDirectionFromFilename(filename) {
+  const name = String(filename || '').toLowerCase().replace(/[._-]+/g, ' ');
+  if (/\b(front|frontal)\b/.test(name)) return 'front';
+  if (/\b(back|rear|behind)\b/.test(name)) return 'back';
+  if (/\bleft\b/.test(name)) return 'left';
+  if (/\bright\b/.test(name)) return 'right';
+  return null;
+}
+
 export function getDirectionAngle(direction) {
   const match = VIEW_DIRECTIONS.find((view) => view.id === direction);
   if (!match) throw new RangeError(`Unknown photo direction: ${direction}`);

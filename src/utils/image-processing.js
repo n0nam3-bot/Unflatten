@@ -24,8 +24,32 @@ function colorDistanceSquared(data, offset, color) {
   return dr * dr * 0.30 + dg * dg * 0.59 + db * db * 0.11;
 }
 
-function sampleBackgroundPalette(imageData, width, height, sampleCount = 32) {
+function normalizePhotoRect(rect, width, height) {
+  if (rect && Number.isInteger(rect.left) && Number.isInteger(rect.top)
+    && Number.isInteger(rect.right) && Number.isInteger(rect.bottom)
+    && Number.isInteger(rect.width) && Number.isInteger(rect.height)) {
+    const left = clamp(rect.left, 0, width - 1);
+    const top = clamp(rect.top, 0, height - 1);
+    const right = clamp(rect.right, left, width - 1);
+    const bottom = clamp(rect.bottom, top, height - 1);
+    return { left, top, right, bottom, width: right - left + 1, height: bottom - top + 1 };
+  }
+  const left = clamp(Math.floor(rect?.left ?? 0), 0, width - 1);
+  const top = clamp(Math.floor(rect?.top ?? 0), 0, height - 1);
+  const right = clamp(Math.ceil(rect?.right ?? width) - 1, left, width - 1);
+  const bottom = clamp(Math.ceil(rect?.bottom ?? height) - 1, top, height - 1);
+  return { left, top, right, bottom, width: right - left + 1, height: bottom - top + 1 };
+}
+
+/**
+ * Sample the actual photograph rectangle, not the square processing canvas.
+ * Portrait/landscape images are letterboxed with transparent padding; those
+ * outer canvas edges contain no backdrop colors and must never seed the
+ * background palette.
+ */
+function sampleBackgroundPalette(imageData, width, height, sampleCount = 32, photoRect = null) {
   const data = imageData.data;
+  const rect = normalizePhotoRect(photoRect, width, height);
   const palette = [];
   const add = (x, y) => {
     const offset = (y * width + x) * 4;
@@ -36,14 +60,13 @@ function sampleBackgroundPalette(imageData, width, height, sampleCount = 32) {
 
   for (let index = 0; index < sampleCount; index += 1) {
     const fraction = sampleCount <= 1 ? 0 : index / (sampleCount - 1);
-    const x = Math.round(fraction * (width - 1));
-    const y = Math.round(fraction * (height - 1));
-    add(x, 0);
-    add(x, height - 1);
-    add(0, y);
-    add(width - 1, y);
+    const x = clamp(Math.round(rect.left + fraction * (rect.right - rect.left)), rect.left, rect.right);
+    const y = clamp(Math.round(rect.top + fraction * (rect.bottom - rect.top)), rect.top, rect.bottom);
+    add(x, rect.top);
+    add(x, rect.bottom);
+    add(rect.left, y);
+    add(rect.right, y);
   }
-  if (!palette.length) palette.push([0, 0, 0]);
   return palette;
 }
 
@@ -98,44 +121,52 @@ export function getMaskBounds(mask, width, height) {
  * local color continuity lets a smooth gradient reach beyond individual palette
  * samples without allowing every matching color inside the object to be erased.
  */
-function createBorderBackgroundMask(imageData, width, height, palette, threshold) {
+function createBorderBackgroundMask(imageData, width, height, palette, threshold, photoRect = null) {
   const data = imageData.data;
   const total = width * height;
   const background = new Uint8Array(total);
   const queued = new Uint8Array(total);
   const queue = new Int32Array(total);
+  const rect = normalizePhotoRect(photoRect, width, height);
   const thresholdSquared = threshold * threshold;
   const expandedPaletteLimit = (threshold * 2.25) ** 2;
   const localContinuityLimit = (Math.max(8, threshold * 0.48)) ** 2;
   let head = 0;
   let tail = 0;
 
-  // Mark exact palette matches globally so enclosed holes remain background.
-  // The flood phase below only expands the classification through the outside.
+  // Transparent letterbox pixels are background, but their RGB values are
+  // meaningless. Only compare opaque pixels against colors sampled from the
+  // image's true rectangular edge.
   for (let pixel = 0; pixel < total; pixel += 1) {
     const offset = pixel * 4;
-    if (data[offset + 3] < 24 || nearestBackgroundDistanceSquared(data, offset, palette) <= thresholdSquared) {
+    if (data[offset + 3] < 24) background[pixel] = 1;
+    else if (palette.length && nearestBackgroundDistanceSquared(data, offset, palette) <= thresholdSquared) {
       background[pixel] = 1;
     }
   }
-  const seed = (pixel) => {
+
+  const seed = (x, y) => {
+    const pixel = y * width + x;
     const offset = pixel * 4;
-    if (!background[pixel] && data[offset + 3] >= 24
-      && nearestBackgroundDistanceSquared(data, offset, palette) > thresholdSquared) return;
-    background[pixel] = 1;
-    if (!queued[pixel]) {
-      queued[pixel] = 1;
-      queue[tail++] = pixel;
+    if (data[offset + 3] < 24
+      || (palette.length && nearestBackgroundDistanceSquared(data, offset, palette) <= thresholdSquared)) {
+      background[pixel] = 1;
+      if (!queued[pixel]) {
+        queued[pixel] = 1;
+        queue[tail++] = pixel;
+      }
     }
   };
 
-  for (let x = 0; x < width; x += 1) {
-    seed(x);
-    seed((height - 1) * width + x);
+  // Seed only the actual source-photo rectangle. Seeding the outer square
+  // canvas fails for portrait images because those borders are transparent.
+  for (let x = rect.left; x <= rect.right; x += 1) {
+    seed(x, rect.top);
+    seed(x, rect.bottom);
   }
-  for (let y = 1; y < height - 1; y += 1) {
-    seed(y * width);
-    seed(y * width + width - 1);
+  for (let y = rect.top + 1; y < rect.bottom; y += 1) {
+    seed(rect.left, y);
+    seed(rect.right, y);
   }
 
   while (head < tail) {
@@ -149,12 +180,10 @@ function createBorderBackgroundMask(imageData, width, height, palette, threshold
       y + 1 < height ? pixel + width : -1
     ];
     for (const neighbor of neighbors) {
-      if (neighbor < 0) continue;
+      if (neighbor < 0 || queued[neighbor]) continue;
       if (background[neighbor]) {
-        if (!queued[neighbor]) {
-          queued[neighbor] = 1;
-          queue[tail++] = neighbor;
-        }
+        queued[neighbor] = 1;
+        queue[tail++] = neighbor;
         continue;
       }
       const offset = neighbor * 4;
@@ -164,6 +193,7 @@ function createBorderBackgroundMask(imageData, width, height, palette, threshold
         queue[tail++] = neighbor;
         continue;
       }
+      if (!palette.length) continue;
       const paletteDistance = nearestBackgroundDistanceSquared(data, offset, palette);
       const localDistance = pixelColorDistanceSquared(data, offset, pixel * 4);
       if (paletteDistance <= thresholdSquared
@@ -371,7 +401,7 @@ function colorFilledHoles(imageData, originalMask, cleanedMask, width, height) {
 
 /**
  * Fits a source image into a square canvas and classifies colors against a
- * palette sampled around its perimeter. `flipX` creates a mirrored view for a
+ * palette sampled around the actual source-photo rectangle. `flipX` creates a mirrored view for a
  * missing opposite-side silhouette without changing the source image.
  */
 export function createSilhouetteMask(source, options = {}) {
@@ -402,8 +432,11 @@ export function createSilhouetteMask(source, options = {}) {
   }
 
   const imageData = context.getImageData(0, 0, size, size);
-  const backgroundPalette = sampleBackgroundPalette(imageData, size, size, 32);
-  const background = createBorderBackgroundMask(imageData, size, size, backgroundPalette, threshold);
+  const sourceRect = normalizePhotoRect({
+    left: drawX, top: drawY, right: drawX + drawWidth, bottom: drawY + drawHeight
+  }, size, size);
+  const backgroundPalette = sampleBackgroundPalette(imageData, size, size, 32, sourceRect);
+  const background = createBorderBackgroundMask(imageData, size, size, backgroundPalette, threshold, sourceRect);
   const mask = new Uint8Array(size * size);
   for (let pixel = 0; pixel < mask.length; pixel += 1) {
     if (imageData.data[pixel * 4 + 3] >= 24 && !background[pixel]) mask[pixel] = 1;
@@ -419,6 +452,11 @@ export function createSilhouetteMask(source, options = {}) {
   if (!bounds || bounds.width < 4 || bounds.height < 4) {
     throw new Error('Background removal could not isolate a clear subject. Use a more contrasting background or adjust tolerance.');
   }
+  const photoArea = sourceRect.width * sourceRect.height;
+  const foregroundRatio = photoArea ? cleanup.foregroundCount / photoArea : 1;
+  if (!Number.isFinite(foregroundRatio) || foregroundRatio > 0.78) {
+    throw new Error(`Background removal failed: ${(foregroundRatio * 100).toFixed(0)}% of the photo is still marked as foreground. The photo background must be removed before a valid 3D shape can be built. Check the background contrast or edit this photo's mask.`);
+  }
   return {
     width: size,
     height: size,
@@ -426,6 +464,8 @@ export function createSilhouetteMask(source, options = {}) {
     pixels: imageData.data,
     bounds,
     foregroundCount: cleanup.foregroundCount,
+    foregroundRatio,
+    sourceRect,
     threshold,
     backgroundPalette,
     cleanup: {
