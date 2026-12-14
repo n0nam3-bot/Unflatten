@@ -191,7 +191,12 @@ export async function runSilhouetteCleanupTests() {
     assert.deepEqual(mesh.viewAngles, [15, 205]);
     assert.equal(mesh.effectiveViewCount, 3);
     assert.equal(mesh.mirroredViews.length, 1);
-    assert.ok(mesh.vertexCount > 0 && mesh.smoothingIterations === 3);
+    assert.ok(mesh.vertexCount > 0 && mesh.faceCount > 0);
+    assert.equal(mesh.surfaceMethod, 'gaussian-isosurface-marching-tetrahedra');
+    assert.equal(mesh.smoothingIterations, 0, 'the filtered scalar field replaces post-mesh Laplacian smoothing');
+    assert.equal(mesh.surfaceDiagnostics.degenerateTriangleCount, 0);
+    assert.equal(mesh.surfaceDiagnostics.watertight, true, 'the interpolated isosurface should close without boundary or non-manifold edges');
+    assert.ok(mesh.surfaceDiagnostics.sampledColorVertexCount > 0, 'surface vertices should retain projected photo color');
 
     const manuallyEdited = { ...processed, mask: new Uint8Array(processed.mask) };
     for (let y = 42; y <= 54; y += 1) for (let x = 42; x <= 54; x += 1) manuallyEdited.mask[index(x, y, canvasSize)] = 0;

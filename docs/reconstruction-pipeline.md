@@ -1,4 +1,4 @@
-# Unflatten reconstruction pipeline — v0.4.1
+# Unflatten reconstruction pipeline — v0.4.2
 
 ## Eight-angle directional silhouette visual hull
 
@@ -11,8 +11,10 @@ Unflatten builds a solid visual-hull approximation from explicit turntable direc
 5. **Clean and register.** Remove small detached noise and tiny enclosed holes. Compute each mask's tight foreground bounds and register all projections to those bounds.
 6. **Carve.** For a normalized volume point `(x,y,z)` and view azimuth `theta`, horizontal projection is `x cos(theta) + z sin(theta)`. A voxel survives only when every supplied or valid mirrored silhouette contains its projection. Adding 45° diagonal views constrains the volume between the four cardinal directions.
 7. **Estimate dimensions.** Front/back views estimate width; side views estimate depth; all views share a normalized vertical extent. Dimensions are framing-dependent estimates, not calibrated measurements.
-8. **Mesh and soften.** Emit exposed voxel faces with shared grid-corner vertices and apply Taubin smoothing to soften voxel stair-steps.
-9. **Color and export.** Sample the best-aligned real photograph for each exposed surface. Keep source colors in sRGB for OBJ vertex-color extensions and convert to linear-light RGB at the Three.js / GLB boundary.
+8. **Build a scalar field.** Pad the binary occupancy grid with a zero border and apply a mild separable Gaussian filter. The filter rounds voxel corners while preserving the broad silhouette envelope.
+9. **Extract the surface.** Run marching tetrahedra over the filtered field at the 0.5 isovalue. Edge intersections are linearly interpolated and shared through an edge cache, producing a continuous triangle mesh instead of exposed axis-aligned voxel quads. Triangle winding is oriented from inside toward outside.
+10. **Check topology and color.** Count boundary edges, non-manifold edges, and degenerate triangles. Estimate vertex normals from the oriented triangles, then choose the best-facing real photo and project its color. A closed topology report is a structural check, not proof of production-ready mesh quality.
+11. **Export.** Keep source colors in sRGB for OBJ vertex-color extensions and convert to linear-light RGB at the Three.js / GLB boundary.
 
 ## Camera geometry and pose-graph refinement (v0.4.0–v0.4.1)
 
@@ -21,6 +23,10 @@ After automatic masks are prepared, real views are downsampled and analyzed inde
 Pairs with at least eight candidate matches are passed to a normalized eight-point fundamental-matrix fit. Deterministic RANSAC filters correspondences using Sampson error; the matrix is rank-two constrained before refinement. A pinhole intrinsics prior assumes square pixels, a centered principal point, and focal length equal to 1.2 times the longer image dimension. The essential matrix is decomposed into relative rotation / translation-direction hypotheses, and positive-depth triangulation chooses the best two-view solution.
 
 The app reports feature counts, candidate matches, epipolar inliers, relative-pose confidence, and camera-graph connectivity. Reliable edges are reconciled using robust rotation averaging plus a weighted least-squares translation-direction graph with outlier-resistant reweighting. Translation scale is arbitrary and is not a metric reconstruction. This is still a diagnostic / preparation layer: it does not optimize shared 3D landmarks, produce dense depth, or change the visual-hull mesh. Weak geometry never blocks the silhouette fallback.
+
+## Surface extraction (v0.4.2)
+
+The visual hull remains the same intersection of the supplied silhouettes. Before meshing, its binary occupancy is embedded in a zero-padded scalar field and mildly blurred with a separable Gaussian kernel. Marching tetrahedra extracts an interpolated 0.5-isosurface. The shared edge cache prevents duplicate vertices along tetrahedral edges; face winding uses each tetrahedron's inside-to-outside direction. The app reports boundary-edge, non-manifold-edge, and degenerate-triangle counts, plus surface color coverage. This removes the flat voxel-face presentation and reduces banding, but it does not add depth observations or semantic anatomy.
 
 ## Capture guidance
 
@@ -43,5 +49,6 @@ Background removal is edge-connected color segmentation, not semantic segmentati
 - No landmark-based bundle adjustment, metric translation scale, precise intrinsic calibration, camera elevation, or lens-distortion correction. Current relative poses use an approximate focal-length prior; graph translation coordinates are arbitrary-scale diagnostics.
 - A mirrored view assumes bilateral symmetry.
 - Eight silhouettes constrain only an outer visual hull; they cannot infer joints, fingers, facial depth, muscle contours, hidden concavities, or semantic human anatomy. Sparse camera matches are not yet fused into dense depth or the mesh.
+- The v0.4.2 Gaussian isosurface improves surface continuity and topology reporting but does not solve missing depth, merged arms, facial relief, or individual hair geometry.
 - Stylized illustrations from different angles may not be geometrically consistent. Additional views help only when they show the same object at matching scale and alignment.
 - Output scale is normalized, not metric. Mesh manifoldness and production-ready topology are not guaranteed.

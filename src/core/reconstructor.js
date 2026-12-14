@@ -143,178 +143,308 @@ export function estimateModelDimensions(views, targetHeight = 1.8) {
   };
 }
 
-const FACE_DEFINITIONS = [
-  { neighbor: [1, 0, 0], corners: [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]] },
-  { neighbor: [-1, 0, 0], corners: [[0, 0, 1], [0, 1, 1], [0, 1, 0], [0, 0, 0]] },
-  { neighbor: [0, 1, 0], corners: [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]] },
-  { neighbor: [0, -1, 0], corners: [[0, 0, 1], [0, 0, 0], [1, 0, 0], [1, 0, 1]] },
-  { neighbor: [0, 0, 1], corners: [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]] },
-  { neighbor: [0, 0, -1], corners: [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]] }
-];
-
 function gridIndex(x, y, z, resolution) {
   return x + resolution * (y + resolution * z);
 }
 
-/** Taubin smoothing softens voxel stair-steps while counteracting Laplacian shrinkage. */
-function smoothSurfacePositions(positions, indices, iterations = 3, lambda = 0.34, mu = -0.36) {
-  const vertexCount = positions.length / 3;
-  if (vertexCount < 4 || !indices.length) return;
-  const neighbors = Array.from({ length: vertexCount }, () => new Set());
-  const connect = (a, b) => {
-    if (a !== b) {
-      neighbors[a].add(b);
-      neighbors[b].add(a);
+function fieldIndex(x, y, z, size) {
+  return x + size * (y + size * z);
+}
+
+/**
+ * Convert the binary visual hull into a softly filtered scalar field.
+ * A two-voxel zero border ensures the resulting isosurface closes around the
+ * complete object instead of being clipped at the reconstruction volume edge.
+ */
+function createSmoothedOccupancyField(occupancy, resolution) {
+  const size = resolution + 4;
+  const total = size ** 3;
+  let field = new Float32Array(total);
+  for (let z = 0; z < resolution; z += 1) {
+    for (let y = 0; y < resolution; y += 1) {
+      const sourceOffset = gridIndex(0, y, z, resolution);
+      const targetOffset = fieldIndex(2, y + 2, z + 2, size);
+      for (let x = 0; x < resolution; x += 1) {
+        field[targetOffset + x] = occupancy[sourceOffset + x] ? 1 : 0;
+      }
     }
-  };
+  }
+
+  // Mild Gaussian filtering rounds voxel corners without washing away narrow
+  // features as aggressively as repeated mesh-space Laplacian smoothing.
+  const kernel = [0.0918, 0.2410, 0.3344, 0.2410, 0.0918];
+  for (let axis = 0; axis < 3; axis += 1) {
+    const filtered = new Float32Array(total);
+    for (let z = 1; z < size - 1; z += 1) {
+      for (let y = 1; y < size - 1; y += 1) {
+        for (let x = 1; x < size - 1; x += 1) {
+          const center = fieldIndex(x, y, z, size);
+          let value = 0;
+          for (let offset = -2; offset <= 2; offset += 1) {
+            const coordinate = axis === 0 ? x : axis === 1 ? y : z;
+            if (coordinate + offset < 0 || coordinate + offset >= size) continue;
+            const sample = axis === 0
+              ? field[center + offset]
+              : axis === 1
+                ? field[center + offset * size]
+                : field[center + offset * size * size];
+            value += sample * kernel[offset + 2];
+          }
+          filtered[center] = value;
+        }
+      }
+    }
+    field = filtered;
+  }
+  return { field, size };
+}
+
+function normalizedFieldCoordinate(index, resolution) {
+  // Field index 2 is the centre of the first source voxel.
+  return -1 + ((index - 1.5) * 2) / resolution;
+}
+
+const CUBE_CORNERS = [
+  [0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0],
+  [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]
+];
+const CUBE_TETRAHEDRA = [
+  [0, 5, 1, 6], [0, 1, 2, 6], [0, 2, 3, 6],
+  [0, 3, 7, 6], [0, 7, 4, 6], [0, 4, 5, 6]
+];
+
+function analyzeMeshTopology(indices, vertexCount) {
+  // Typed numeric sorting avoids the large per-entry overhead of a Map when
+  // production meshes contain hundreds of thousands of vertices.
+  const edgeKeys = new Float64Array(indices.length);
+  let edgeOffset = 0;
+  let degenerateTriangleCount = 0;
+  const edgeKey = (a, b) => a < b ? a * vertexCount + b : b * vertexCount + a;
   for (let index = 0; index < indices.length; index += 3) {
     const a = indices[index];
     const b = indices[index + 1];
     const c = indices[index + 2];
-    connect(a, b);
-    connect(b, c);
-    connect(c, a);
+    if (a === b || b === c || c === a) degenerateTriangleCount += 1;
+    edgeKeys[edgeOffset++] = edgeKey(a, b);
+    edgeKeys[edgeOffset++] = edgeKey(b, c);
+    edgeKeys[edgeOffset++] = edgeKey(c, a);
   }
-
-  let current = new Float32Array(positions);
-  let next = new Float32Array(positions.length);
-  const relax = (factor) => {
-    for (let vertex = 0; vertex < vertexCount; vertex += 1) {
-      const linked = neighbors[vertex];
-      const offset = vertex * 3;
-      if (linked.size < 3) {
-        next[offset] = current[offset];
-        next[offset + 1] = current[offset + 1];
-        next[offset + 2] = current[offset + 2];
-        continue;
-      }
-      let x = 0;
-      let y = 0;
-      let z = 0;
-      for (const neighbor of linked) {
-        const neighborOffset = neighbor * 3;
-        x += current[neighborOffset];
-        y += current[neighborOffset + 1];
-        z += current[neighborOffset + 2];
-      }
-      const inverseCount = 1 / linked.size;
-      next[offset] = current[offset] + (x * inverseCount - current[offset]) * factor;
-      next[offset + 1] = current[offset + 1] + (y * inverseCount - current[offset + 1]) * factor;
-      next[offset + 2] = current[offset + 2] + (z * inverseCount - current[offset + 2]) * factor;
-    }
-    [current, next] = [next, current];
+  edgeKeys.sort();
+  let boundaryEdgeCount = 0;
+  let nonManifoldEdgeCount = 0;
+  let edgeCount = 0;
+  for (let index = 0; index < edgeKeys.length;) {
+    let end = index + 1;
+    while (end < edgeKeys.length && edgeKeys[end] === edgeKeys[index]) end += 1;
+    const useCount = end - index;
+    edgeCount += 1;
+    if (useCount === 1) boundaryEdgeCount += 1;
+    else if (useCount > 2) nonManifoldEdgeCount += 1;
+    index = end;
+  }
+  return {
+    boundaryEdgeCount,
+    nonManifoldEdgeCount,
+    degenerateTriangleCount,
+    edgeCount,
+    watertight: boundaryEdgeCount === 0 && nonManifoldEdgeCount === 0 && degenerateTriangleCount === 0
   };
-  for (let pass = 0; pass < iterations; pass += 1) {
-    relax(lambda);
-    relax(mu);
-  }
-  positions.set(current);
 }
 
+/**
+ * Extract a smooth, interpolated surface from the filtered visual-hull field.
+ * Marching tetrahedra gives a continuous triangle mesh rather than exposing
+ * six axis-aligned quads for every occupied voxel. It improves surface shape
+ * quality but does not invent anatomy or hidden surface detail.
+ */
 async function createSurfaceMesh(occupancy, views, resolution, dimensions, onProgress) {
+  const { field, size: fieldSize } = createSmoothedOccupancyField(occupancy, resolution);
+  const isoLevel = 0.5;
   const positions = [];
-  const colorSums = [];
-  const colorWeights = [];
+  const normalSums = [];
   const indices = [];
-  let exposedFaces = 0;
-  const vertexLookup = new Map();
+  const edgeVertices = new Map();
   const voxelCount = occupancy.reduce((sum, value) => sum + value, 0);
-  const step = 1 / resolution;
+  const cubeNodeIds = new Int32Array(8);
+  const cubeValues = new Float32Array(8);
+  const cubeX = new Int32Array(8);
+  const cubeY = new Int32Array(8);
+  const cubeZ = new Int32Array(8);
+  const inside = new Int32Array(4);
+  const outside = new Int32Array(4);
+  const cubePlane = fieldSize * fieldSize;
 
-  const getVertexIndex = (gx, gy, gz) => {
-    const key = `${gx},${gy},${gz}`;
-    const existing = vertexLookup.get(key);
+  const getIsoVertex = (localA, localB) => {
+    const nodeA = cubeNodeIds[localA];
+    const nodeB = cubeNodeIds[localB];
+    const low = Math.min(nodeA, nodeB);
+    const high = Math.max(nodeA, nodeB);
+    const key = low * field.length + high;
+    const existing = edgeVertices.get(key);
     if (existing !== undefined) return existing;
-    const vertexIndex = positions.length / 3;
-    positions.push(
-      -dimensions.width * 0.5 + gx * step * dimensions.width,
-      -dimensions.height * 0.5 + gy * step * dimensions.height,
-      -dimensions.depth * 0.5 + gz * step * dimensions.depth
-    );
-    colorSums.push(0, 0, 0);
-    colorWeights.push(0);
-    vertexLookup.set(key, vertexIndex);
-    return vertexIndex;
+
+    const valueA = cubeValues[localA];
+    const valueB = cubeValues[localB];
+    const denominator = valueB - valueA;
+    const amount = Math.abs(denominator) < 1e-9 ? 0.5 : Math.max(0, Math.min(1, (isoLevel - valueA) / denominator));
+    const gx = cubeX[localA] + (cubeX[localB] - cubeX[localA]) * amount;
+    const gy = cubeY[localA] + (cubeY[localB] - cubeY[localA]) * amount;
+    const gz = cubeZ[localA] + (cubeZ[localB] - cubeZ[localA]) * amount;
+    const nx = normalizedFieldCoordinate(gx, resolution);
+    const ny = normalizedFieldCoordinate(gy, resolution);
+    const nz = normalizedFieldCoordinate(gz, resolution);
+    const vertex = positions.length / 3;
+    positions.push(nx * dimensions.width * 0.5, ny * dimensions.height * 0.5, nz * dimensions.depth * 0.5);
+    normalSums.push(0, 0, 0);
+    edgeVertices.set(key, vertex);
+    return vertex;
   };
 
-  const addViewColor = (vertexIndex, gx, gy, gz, view) => {
-    const nx = (gx / resolution) * 2 - 1;
-    const ny = (gy / resolution) * 2 - 1;
-    const nz = (gz / resolution) * 2 - 1;
-    const pixel = viewColorPixel(view, nx, ny, nz);
-    if (pixel < 0) return;
-    const sourceOffset = pixel * 4;
-    const colorOffset = vertexIndex * 3;
-    // Keep source colors in sRGB here. The viewer/GLB path converts to linear;
-    // the OBJ extension remains sRGB for broad importer compatibility.
-    colorSums[colorOffset] += view.pixels[sourceOffset] / 255;
-    colorSums[colorOffset + 1] += view.pixels[sourceOffset + 1] / 255;
-    colorSums[colorOffset + 2] += view.pixels[sourceOffset + 2] / 255;
-    colorWeights[vertexIndex] += 1;
+  const addTriangle = (a, b, c, outwardX, outwardY, outwardZ) => {
+    const ax = positions[a * 3]; const ay = positions[a * 3 + 1]; const az = positions[a * 3 + 2];
+    const bx = positions[b * 3]; const by = positions[b * 3 + 1]; const bz = positions[b * 3 + 2];
+    const cx = positions[c * 3]; const cy = positions[c * 3 + 1]; const cz = positions[c * 3 + 2];
+    let abx = bx - ax; let aby = by - ay; let abz = bz - az;
+    let acx = cx - ax; let acy = cy - ay; let acz = cz - az;
+    let nx = aby * acz - abz * acy;
+    let ny = abz * acx - abx * acz;
+    let nz = abx * acy - aby * acx;
+    if (nx * outwardX + ny * outwardY + nz * outwardZ < 0) {
+      [b, c] = [c, b];
+      nx = -nx; ny = -ny; nz = -nz;
+    }
+    const areaTwice = Math.hypot(nx, ny, nz);
+    if (areaTwice < 1e-10) return;
+    indices.push(a, b, c);
+    for (const vertex of [a, b, c]) {
+      normalSums[vertex * 3] += nx;
+      normalSums[vertex * 3 + 1] += ny;
+      normalSums[vertex * 3 + 2] += nz;
+    }
   };
 
-  for (let z = 0; z < resolution; z += 1) {
-    for (let y = 0; y < resolution; y += 1) {
-      for (let x = 0; x < resolution; x += 1) {
-        if (!occupancy[gridIndex(x, y, z, resolution)]) continue;
-        for (const face of FACE_DEFINITIONS) {
-          const neighborX = x + face.neighbor[0];
-          const neighborY = y + face.neighbor[1];
-          const neighborZ = z + face.neighbor[2];
-          const neighborInside = neighborX >= 0 && neighborX < resolution
-            && neighborY >= 0 && neighborY < resolution
-            && neighborZ >= 0 && neighborZ < resolution;
-          if (neighborInside && occupancy[gridIndex(neighborX, neighborY, neighborZ, resolution)]) continue;
+  let triangleCount = 0;
+  for (let z = 1; z <= resolution + 1; z += 1) {
+    for (let y = 1; y <= resolution + 1; y += 1) {
+      for (let x = 1; x <= resolution + 1; x += 1) {
+        let cubeInsideCount = 0;
+        for (let corner = 0; corner < 8; corner += 1) {
+          const cx = x + CUBE_CORNERS[corner][0];
+          const cy = y + CUBE_CORNERS[corner][1];
+          const cz = z + CUBE_CORNERS[corner][2];
+          const node = fieldIndex(cx, cy, cz, fieldSize);
+          cubeNodeIds[corner] = node;
+          cubeValues[corner] = field[node];
+          if (cubeValues[corner] >= isoLevel) cubeInsideCount += 1;
+          cubeX[corner] = cx;
+          cubeY[corner] = cy;
+          cubeZ[corner] = cz;
+        }
+        if (cubeInsideCount === 0 || cubeInsideCount === 8) continue;
 
-          const faceVertices = face.corners.map((corner) => getVertexIndex(
-            x + corner[0], y + corner[1], z + corner[2]
-          ));
-          indices.push(faceVertices[0], faceVertices[1], faceVertices[2], faceVertices[0], faceVertices[2], faceVertices[3]);
-          const facingView = selectFacingView(views, face.neighbor);
-          if (facingView) {
-            for (let cornerIndex = 0; cornerIndex < 4; cornerIndex += 1) {
-              const corner = face.corners[cornerIndex];
-              addViewColor(faceVertices[cornerIndex], x + corner[0], y + corner[1], z + corner[2], facingView);
+        for (const tetra of CUBE_TETRAHEDRA) {
+          let insideCount = 0;
+          let outsideCount = 0;
+          let inX = 0; let inY = 0; let inZ = 0;
+          let outX = 0; let outY = 0; let outZ = 0;
+          for (const local of tetra) {
+            if (cubeValues[local] >= isoLevel) {
+              inside[insideCount++] = local;
+              inX += cubeX[local]; inY += cubeY[local]; inZ += cubeZ[local];
+            } else {
+              outside[outsideCount++] = local;
+              outX += cubeX[local]; outY += cubeY[local]; outZ += cubeZ[local];
             }
           }
-          exposedFaces += 1;
+          if (insideCount === 0 || insideCount === 4) continue;
+          const inverseInside = 1 / insideCount;
+          const inverseOutside = 1 / outsideCount;
+          const outwardX = (outX * inverseOutside - inX * inverseInside) * dimensions.width;
+          const outwardY = (outY * inverseOutside - inY * inverseInside) * dimensions.height;
+          const outwardZ = (outZ * inverseOutside - inZ * inverseInside) * dimensions.depth;
+
+          if (insideCount === 1) {
+            const a = getIsoVertex(inside[0], outside[0]);
+            const b = getIsoVertex(inside[0], outside[1]);
+            const c = getIsoVertex(inside[0], outside[2]);
+            addTriangle(a, b, c, outwardX, outwardY, outwardZ);
+            triangleCount += 1;
+          } else if (insideCount === 3) {
+            const a = getIsoVertex(outside[0], inside[0]);
+            const b = getIsoVertex(outside[0], inside[1]);
+            const c = getIsoVertex(outside[0], inside[2]);
+            addTriangle(a, b, c, outwardX, outwardY, outwardZ);
+            triangleCount += 1;
+          } else {
+            const a = getIsoVertex(inside[0], outside[0]);
+            const b = getIsoVertex(inside[0], outside[1]);
+            const c = getIsoVertex(inside[1], outside[1]);
+            const d = getIsoVertex(inside[1], outside[0]);
+            addTriangle(a, b, c, outwardX, outwardY, outwardZ);
+            addTriangle(a, c, d, outwardX, outwardY, outwardZ);
+            triangleCount += 2;
+          }
         }
       }
     }
-
-    if (z % 2 === 0 || z === resolution - 1) {
-      report(onProgress, 'mesh', (z + 1) / resolution, 78 + ((z + 1) / resolution) * 22,
-        `Building character surface layer ${z + 1} of ${resolution}…`);
+    if (z % 2 === 0 || z === resolution + 1) {
+      report(onProgress, 'mesh', (z - 1) / (resolution + 1), 78 + ((z - 1) / (resolution + 1)) * 22,
+        `Extracting smooth surface layer ${z - 1} of ${resolution + 1}…`);
       await yieldToBrowser();
     }
   }
 
   const positionArray = new Float32Array(positions);
   const indexArray = new Uint32Array(indices);
-  smoothSurfacePositions(positionArray, indexArray, 3, 0.34, -0.36);
-  const colors = new Float32Array(colorSums.length);
-  for (let vertex = 0; vertex < colorWeights.length; vertex += 1) {
+  const normalArray = new Float32Array(normalSums);
+  // Release large temporary JavaScript arrays and the edge cache before the
+  // topology pass; this matters on mobile browsers with constrained heaps.
+  positions.length = 0;
+  indices.length = 0;
+  normalSums.length = 0;
+  edgeVertices.clear();
+  const colors = new Float32Array(positionArray.length);
+  let sampledVertexCount = 0;
+  for (let vertex = 0; vertex < positionArray.length / 3; vertex += 1) {
     const offset = vertex * 3;
-    if (colorWeights[vertex]) {
-      colors[offset] = colorSums[offset] / colorWeights[vertex];
-      colors[offset + 1] = colorSums[offset + 1] / colorWeights[vertex];
-      colors[offset + 2] = colorSums[offset + 2] / colorWeights[vertex];
+    const normalLength = Math.hypot(normalArray[offset], normalArray[offset + 1], normalArray[offset + 2]);
+    const normal = normalLength > 1e-10
+      ? [normalArray[offset] / normalLength, normalArray[offset + 1] / normalLength, normalArray[offset + 2] / normalLength]
+      : [0, 0, 1];
+    const nx = positionArray[offset] / (dimensions.width * 0.5);
+    const ny = positionArray[offset + 1] / (dimensions.height * 0.5);
+    const nz = positionArray[offset + 2] / (dimensions.depth * 0.5);
+    const facingView = selectFacingView(views, normal);
+    const pixel = facingView ? viewColorPixel(facingView, nx, ny, nz) : -1;
+    if (pixel >= 0) {
+      const sourceOffset = pixel * 4;
+      colors[offset] = facingView.pixels[sourceOffset] / 255;
+      colors[offset + 1] = facingView.pixels[sourceOffset + 1] / 255;
+      colors[offset + 2] = facingView.pixels[sourceOffset + 2] / 255;
+      sampledVertexCount += 1;
     } else {
       colors[offset] = 0.62;
       colors[offset + 1] = 0.66;
       colors[offset + 2] = 0.72;
     }
   }
+  const topology = analyzeMeshTopology(indexArray, positionArray.length / 3);
   return {
     positions: positionArray,
     colors,
     indices: indexArray,
     voxelCount,
     vertexCount: positionArray.length / 3,
-    faceCount: exposedFaces,
+    faceCount: triangleCount,
     resolution,
     dimensions,
-    smoothingIterations: 3
+    smoothingIterations: 0,
+    surfaceMethod: 'gaussian-isosurface-marching-tetrahedra',
+    surfaceDiagnostics: {
+      ...topology,
+      sampledColorVertexCount: sampledVertexCount,
+      colorCoverage: positionArray.length ? sampledVertexCount / (positionArray.length / 3) : 0
+    }
   };
 }
 

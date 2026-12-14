@@ -133,6 +133,12 @@ async function runTests() {
     const result = runReconstructionQualityTests();
     console.log(`✓ Reconstruction quality regressions passed (${Object.keys(result).join(', ')}).`);
   } catch (error) { fail(`Reconstruction quality tests failed: ${error.stack || error.message}`); }
+  try {
+    const { runCameraGeometryTests, runCameraGeometryIntegrationTests } = await import('./camera-geometry.test.js');
+    const unit = runCameraGeometryTests();
+    const integration = await runCameraGeometryIntegrationTests();
+    console.log(`✓ Camera geometry tests passed (${unit.poseGraphEdges} pose-graph edges, ${integration.pairCount} all-pairs checks).`);
+  } catch (error) { fail(`Camera geometry tests failed: ${error.stack || error.message}`); }
 }
 async function main() {
   const allFiles = walk(ROOT).sort((a, b) => a.localeCompare(b));

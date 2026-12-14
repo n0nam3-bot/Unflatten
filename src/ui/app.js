@@ -126,7 +126,11 @@ function showMesh(mesh) {
   const mirrorText = mesh.mirroredViews.length ? ` · ${mesh.mirroredViews.length} mirrored view(s)` : '';
   const dimensions = mesh.dimensions;
   const sizeText = dimensions ? ` · W×H×D ${dimensions.width.toFixed(2)}×${dimensions.height.toFixed(2)}×${dimensions.depth.toFixed(2)}` : '';
-  elements.meshStats.textContent = `${mesh.vertexCount.toLocaleString()} verts · ${mesh.faceCount.toLocaleString()} faces · ${mesh.resolution}³${sizeText}${mirrorText}`;
+  const surfaceText = mesh.surfaceMethod === 'gaussian-isosurface-marching-tetrahedra' ? ' · smooth iso' : '';
+  const topologyText = mesh.surfaceDiagnostics
+    ? mesh.surfaceDiagnostics.watertight ? ' · closed' : ' · topology check'
+    : '';
+  elements.meshStats.textContent = `${mesh.vertexCount.toLocaleString()} verts · ${mesh.faceCount.toLocaleString()} tris · ${mesh.resolution}³${sizeText}${mirrorText}${surfaceText}${topologyText}`;
   elements.exportOBJ.disabled = false;
   elements.exportGLB.disabled = false;
   fitCamera();
@@ -509,7 +513,11 @@ async function runReconstruction() {
       : ' Camera geometry was unavailable; the visual-hull fallback was used.';
     const graphError = Number.isFinite(graph?.meanRotationErrorDegrees)
       ? ` Mean pose-graph rotation residual ${graph.meanRotationErrorDegrees.toFixed(1)}°.` : '';
-    setStatus(`Model ready from ${mesh.effectiveViewCount} directional silhouettes. Drag to inspect and export.${mirrorMessage}${geometryMessage}${graphError} Camera poses are diagnostic only; depth is not yet fused into the surface.`);
+    const surfaceDiagnostics = mesh.surfaceDiagnostics;
+    const surfaceMessage = surfaceDiagnostics
+      ? ` Surface topology: ${surfaceDiagnostics.watertight ? 'closed' : 'review needed'} (${surfaceDiagnostics.boundaryEdgeCount} boundary edges, ${surfaceDiagnostics.nonManifoldEdgeCount} non-manifold edges); photo color coverage ${Math.round(surfaceDiagnostics.colorCoverage * 100)}%.`
+      : '';
+    setStatus(`Model ready from ${mesh.effectiveViewCount} directional silhouettes. Drag to inspect and export.${mirrorMessage}${geometryMessage}${graphError}${surfaceMessage} Camera poses are diagnostic only; depth is not yet fused into the surface.`);
   } catch (error) {
     elements.modelState.textContent = 'RECONSTRUCTION FAILED';
     elements.meshStats.textContent = 'No mesh';

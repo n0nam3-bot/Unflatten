@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.4.1 · **Current capability:** eight-angle visual-hull reconstruction plus adaptive FAST/BRIEF matching across every photo pair, robust epipolar verification, relative two-view pose estimates, and a globally checked camera pose graph. Camera geometry remains diagnostic/preparatory; metric scale, landmark bundle adjustment, and depth fusion are not yet active.
+> **Application baseline:** v0.4.2 · **Current capability:** eight-angle visual-hull reconstruction, adaptive all-pairs camera matching and pose-graph diagnostics, plus a Gaussian-filtered scalar-field surface extracted with marching tetrahedra. The exported surface is now interpolated and has boundary / manifold diagnostics; camera geometry is still diagnostic/preparatory, and dense depth fusion / anatomical reconstruction are not yet active.
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages.
 
 ## Required reading order
@@ -24,7 +24,7 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - Keep mesh color values in source sRGB within reconstruction data. Convert to linear-light RGB only when creating Three.js / GLB vertex attributes; OBJ vertex-color extension values remain sRGB.
 - If no camera direction points vertically at a top/bottom face, use the nearest real front/back photograph rather than a generic grey fill.
 - The 96³ mobile / 128³ desktop volume and 480 / 512 processing-mask presets are bounded performance settings. Do not increase mobile memory use without testing.
-- A visual hull is only an outer envelope. Do not claim it infers person anatomy, joints, hidden concavities, or detailed texture from silhouettes.
+- The v0.4.2 surface uses a mildly Gaussian-filtered occupancy field and marching tetrahedra. This removes exposed voxel quads and produces an interpolated closed triangle surface; it does not infer anatomy, hidden concavities, facial depth, hair strands, or separated limbs that are absent from silhouettes.
 - Camera matching uses foreground-masked FAST-9/BRIEF features, adaptive mutual descriptor checks, normalized eight-point RANSAC, Sampson error, and essential-matrix decomposition. Every unordered photo pair is checked, not only adjacent angles. Reliable relative poses are reconciled with robust rotation averaging and arbitrary-scale translation-direction graph optimization.
 - The pose graph is a diagnostic and consistency layer only; it does not yet provide metric camera scale, optimize 3D landmarks, create dense depth maps, or modify the visual-hull surface. Always retain the silhouette fallback when feature overlap or camera confidence is weak.
 - OBJ and GLB must represent the same in-memory geometry shown in the viewer.
@@ -33,7 +33,7 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 
 - `index.html`, `styles.css` — static app entry and responsive styling.
 - `src/ui/app.js` — photo slots, per-photo direction assignment/removal, reconstruction orchestration, viewer and exports.
-- `src/core/reconstructor.js` — silhouette preparation, directional visual-hull carving, surface meshing and smoothing.
+- `src/core/reconstructor.js` — silhouette preparation, directional visual-hull carving, Gaussian isosurface extraction, projected vertex color, and topology diagnostics.
 - `src/core/camera-geometry.js` — FAST/BRIEF features, adaptive all-pairs matching, epipolar verification, relative camera poses, and pose-graph refinement.
 - `src/utils/image-processing.js` — edge-aware background segmentation, foreground bounds, mask cleanup, and prepared-view mirroring.
 - `src/utils/photo-collection.js` — pure photo/direction helpers and deterministic rules.
@@ -44,7 +44,7 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 
 ## ZIP-only delivery protocol
 
-The maintainer uses GitHub Mobile/Web rather than a local code editor or terminal. Deliver one ZIP containing only changed/new files, with exact repo-relative paths and no enclosing folder. Use a URL-safe versioned filename such as `v0.4.1-camera-pose-graph-refinement.zip`. The user uploads it directly to `/uploads/` on `main`; the active workflow extracts it into the repository root, regenerates `FILE_INDEX.md`, audits, commits, and deploys.
+The maintainer uses GitHub Mobile/Web rather than a local code editor or terminal. Deliver one ZIP containing only changed/new files, with exact repo-relative paths and no enclosing folder. Use a URL-safe versioned filename such as `v0.4.2-smoothed-isosurface-mesh.zip`. The user uploads it directly to `/uploads/` on `main`; the active workflow extracts it into the repository root, regenerates `FILE_INDEX.md`, audits, commits, and deploys.
 
 Never ask the user to paste source code or manually edit files. Do not change the deployment workflow unless necessary. List obsolete files only when an obsolete path actually exists.
 

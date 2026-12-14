@@ -2,7 +2,7 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable directional visual-hull mesh from reference photos locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current capability:** v0.4.1 supports eight evenly spaced turntable photographs, adaptive FAST/BRIEF matching across every image pair, robust epipolar verification, and global camera pose-graph consistency refinement. Pairwise translation scale is arbitrary; the current rendered mesh remains a visual hull, not semantic person recognition or full photogrammetry.
+> **Current capability:** v0.4.2 supports eight turntable directions, adaptive FAST/BRIEF matching and pose-graph diagnostics, and replaces exposed voxel faces with a Gaussian-filtered, interpolated marching-tetrahedra surface. The result is a smoother topology-checked visual hull, not semantic person recognition or full photogrammetry.
 
 ## What it currently does
 
@@ -17,6 +17,7 @@
 - Accepts up to eight real views at 45° increments and builds a higher-detail occupied visual hull using a 96³ mobile or 128³ desktop grid, subject to browser memory limits. Additional 45° diagonal silhouettes are important: four cardinal views alone leave broad gaps in the shape constraints.
 - Converts sampled sRGB image colors to linear-light values at the Three.js / GLB boundary, preserves sRGB values for OBJ vertex colors, and avoids the old green-tinted high-exposure viewer lighting.
 - Detects foreground-only FAST-9 features, creates oriented BRIEF descriptors, matches all unordered image pairs with an adaptive relaxed pass for sparse views, estimates fundamental matrices with normalized eight-point RANSAC, and estimates relative camera rotation / translation direction using a pinhole-camera prior and positive-depth selection. Reliable pair poses are reconciled through robust global rotation averaging and arbitrary-scale translation-direction graph refinement.
+- Converts the occupied visual hull into a lightly Gaussian-filtered scalar field, then extracts an interpolated triangle surface with marching tetrahedra instead of flat exposed voxel quads. Reports boundary-edge, non-manifold-edge, and degenerate-triangle diagnostics and samples source-photo color using the resulting surface normals.
 - Uses an interactive Three.js viewport and exports the same solid in-memory mesh as `.obj` or binary `.glb`.
 - Processes photos in the browser; reference images are never uploaded.
 
@@ -32,9 +33,9 @@ Keep the subject at a similar scale, centered in the frame, upright, and at a si
 
 - The app does not estimate precise intrinsics, camera elevation, lens distortion, or reliable perspective from every photo set. It reconciles pairwise camera poses with a robust pose graph, but translation scale remains arbitrary and landmark-based bundle adjustment is unfinished.
 - Automatic segmentation is edge-aware color processing, not semantic recognition or fine hair matting. A subject that touches the image edge or blends continuously into the backdrop may still be ambiguous.
-- Even eight silhouettes constrain only an outer envelope. They cannot infer anatomical joints, fingers, muscle contours, clothing folds, or hidden concavities that are not visible in the supplied images. Sparse camera matches are not yet fused into the mesh or dense depth.
+- Even eight silhouettes constrain only an outer envelope. The smoother isosurface removes voxel-face banding, but it cannot infer anatomical joints, fingers, facial depth, separate arm surfaces, individual hair strands, clothing folds, or hidden concavities that are not visible in the supplied images. Sparse camera matches are not yet fused into the mesh or dense depth.
 - A mirrored side view imposes bilateral symmetry. It cannot reproduce genuine left/right asymmetry that is not photographed.
-- Surface smoothing reduces voxel stair-stepping but does not invent observed geometry. Higher resolution improves sampling; it does not replace additional views or depth information.
+- Isosurface interpolation and mild Gaussian filtering reduce voxel stair-stepping but do not invent observed geometry. Higher resolution improves sampling; it does not replace additional views or depth information.
 - Sparse feature matches and pose-graph results are currently diagnostics only; they do not yet change the visual-hull mesh or provide dense depth. Intrinsics use a focal-length prior, translation scale is arbitrary, and landmark-based bundle adjustment remains unfinished.
 - Vertex colors are not UV textures. Color detail is limited by the geometry and source-photo resolution. UV unwrap, texture atlases, and full texture projection are not implemented.
 - Output scale is normalized, not metric. Mesh manifoldness and production-ready topology are not guaranteed.
@@ -57,7 +58,7 @@ Serve the repository root using any static HTTP server. Do not open `index.html`
 ## Mobile ZIP upload workflow
 
 1. Create a ZIP with repository-relative paths inside it (no wrapper folder).
-2. Use a URL-safe name without spaces, such as `v0.4.1-camera-pose-graph-refinement.zip`.
+2. Use a URL-safe name without spaces, such as `v0.4.2-smoothed-isosurface-mesh.zip`.
 3. Upload the ZIP directly to `/uploads/` on `main` and commit it.
 4. The workflow validates and extracts direct-child `uploads/*.zip` archives into the repository root, removes processed ZIPs, regenerates `FILE_INDEX.md`, audits, commits, and deploys.
 5. Review the Actions run before assuming the update is live.

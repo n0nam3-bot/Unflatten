@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified.
 
-**Current application baseline:** `v0.4.1` — eight-angle 45° turntable slots, edge-aware automatic background extraction, sRGB-correct viewer/export colors, adaptive all-pairs FAST/BRIEF matching, robust epipolar checks, and global camera pose-graph consistency refinement. Landmark bundle adjustment and depth fusion remain unfinished.
+**Current application baseline:** `v0.4.2` — eight-angle turntable silhouettes, adaptive all-pairs camera matching and pose-graph diagnostics, plus Gaussian-filtered marching-tetrahedra isosurface extraction with topology diagnostics. Landmark bundle adjustment and depth fusion remain unfinished.
 
 ## Completed — v0.1.x foundation
 
@@ -86,8 +86,9 @@ This document records implementation status. Move an item to **Completed** only 
 
 - A visual hull is not a photogrammetry or semantic body-reconstruction solution and cannot infer unseen concavities.
 - v0.4 camera geometry now checks graph consistency and refines relative poses, but translation scale remains arbitrary and shared 3D landmarks are not bundle-adjusted. It does not yet reconstruct facial features, hair strands, or separate arm surfaces.
+- v0.4.2 extracts a smoother closed isosurface from the visual hull. This improves surface continuity only; depth fusion is still required to recover visible surface relief and separated anatomy.
 - A mirrored view assumes bilateral symmetry; it cannot reveal asymmetrical unseen geometry.
 - Background removal is edge-aware color processing, not semantic segmentation; difficult or touching boundaries may still need optional correction.
-- Surface smoothing reduces voxel stair-stepping but does not add real observed detail.
+- Gaussian filtering and marching tetrahedra remove block-like voxel faces but do not add real observed detail or anatomical structure.
 - Vertex colors are not UV textures. A successful export is not proof of manifold topology.
 - Photos must remain local, and mobile memory/performance constraints remain first-class requirements.
