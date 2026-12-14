@@ -338,6 +338,193 @@ export async function downloadCompressedOBJ(mesh, filename = 'unflatten-model.ob
   };
 }
 
+/**
+ * Build a compact glTF 2.0 binary using KHR_mesh_quantization.
+ * Positions and smooth normals use normalized signed 16-bit values; linear
+ * vertex colors use normalized unsigned 16-bit values. A node transform
+ * restores the source mesh bounds. The original mesh is never modified.
+ */
+export async function createQuantizedGLBBlob(mesh) {
+  if (!mesh?.positions || !mesh?.colors || !mesh?.indices
+    || mesh.positions.length % 3 !== 0 || mesh.colors.length !== mesh.positions.length
+    || mesh.indices.length < 3 || mesh.indices.length % 3 !== 0) {
+    throw new TypeError('Compact GLB export requires matching position/color triplets and triangle indices.');
+  }
+
+  const vertexCount = mesh.positions.length / 3;
+  const triangleIndexCount = mesh.indices.length;
+  const bounds = meshBounds(mesh.positions);
+  const center = bounds.min.map((value, axis) => (value + bounds.max[axis]) * 0.5);
+  // Degenerate axes stay unscaled instead of introducing a zero node scale.
+  const halfExtent = bounds.extent.map((value) => value > 1e-9 ? value * 0.5 : 1);
+  if (!bounds.extent.every(Number.isFinite) || !center.every(Number.isFinite)) {
+    throw new TypeError('Compact GLB export received non-finite mesh coordinates.');
+  }
+
+  const positions = new Int16Array(vertexCount * 3);
+  const positionMin = [32767, 32767, 32767];
+  const positionMax = [-32767, -32767, -32767];
+  for (let vertex = 0; vertex < vertexCount; vertex += 1) {
+    const offset = vertex * 3;
+    for (let axis = 0; axis < 3; axis += 1) {
+      const normalized = bounds.extent[axis] > 1e-9
+        ? (mesh.positions[offset + axis] - center[axis]) / halfExtent[axis]
+        : 0;
+      const quantized = Math.max(-32767, Math.min(32767, Math.round(normalized * 32767)));
+      positions[offset + axis] = quantized;
+      positionMin[axis] = Math.min(positionMin[axis], quantized);
+      positionMax[axis] = Math.max(positionMax[axis], quantized);
+    }
+  }
+
+  // Accumulate area-weighted vertex normals, matching indexed smooth shading.
+  const normalSums = new Float64Array(vertexCount * 3);
+  for (let index = 0; index < triangleIndexCount; index += 3) {
+    const a = mesh.indices[index];
+    const b = mesh.indices[index + 1];
+    const c = mesh.indices[index + 2];
+    if (![a, b, c].every((value) => Number.isInteger(value) && value >= 0 && value < vertexCount)) {
+      throw new RangeError('Compact GLB export found an out-of-range triangle index.');
+    }
+    const ao = a * 3, bo = b * 3, co = c * 3;
+    const abx = mesh.positions[bo] - mesh.positions[ao];
+    const aby = mesh.positions[bo + 1] - mesh.positions[ao + 1];
+    const abz = mesh.positions[bo + 2] - mesh.positions[ao + 2];
+    const acx = mesh.positions[co] - mesh.positions[ao];
+    const acy = mesh.positions[co + 1] - mesh.positions[ao + 1];
+    const acz = mesh.positions[co + 2] - mesh.positions[ao + 2];
+    const nx = aby * acz - abz * acy;
+    const ny = abz * acx - abx * acz;
+    const nz = abx * acy - aby * acx;
+    for (const vertex of [a, b, c]) {
+      const offset = vertex * 3;
+      normalSums[offset] += nx;
+      normalSums[offset + 1] += ny;
+      normalSums[offset + 2] += nz;
+    }
+  }
+
+  const normals = new Int16Array(vertexCount * 3);
+  for (let vertex = 0; vertex < vertexCount; vertex += 1) {
+    const offset = vertex * 3;
+    let nx = normalSums[offset];
+    let ny = normalSums[offset + 1];
+    let nz = normalSums[offset + 2];
+    let length = Math.hypot(nx, ny, nz);
+    if (!Number.isFinite(length) || length < 1e-20) {
+      nx = 0; ny = 1; nz = 0; length = 1;
+    }
+    // A non-uniform node scale transforms normals by inverse transpose.
+    // Pre-multiplying by the scale here cancels that transform at the target.
+    nx = (nx / length) * halfExtent[0];
+    ny = (ny / length) * halfExtent[1];
+    nz = (nz / length) * halfExtent[2];
+    length = Math.hypot(nx, ny, nz) || 1;
+    normals[offset] = Math.max(-32767, Math.min(32767, Math.round((nx / length) * 32767)));
+    normals[offset + 1] = Math.max(-32767, Math.min(32767, Math.round((ny / length) * 32767)));
+    normals[offset + 2] = Math.max(-32767, Math.min(32767, Math.round((nz / length) * 32767)));
+  }
+
+  // glTF vertex colors are linear-light. 16-bit normalized channels preserve
+  // far more tonal precision than 8-bit quantization, especially in shadows.
+  const colors = new Uint16Array(vertexCount * 3);
+  for (let index = 0; index < colors.length; index += 1) {
+    colors[index] = Math.max(0, Math.min(65535, Math.round(srgbToLinearChannel(mesh.colors[index]) * 65535)));
+  }
+
+  let maxIndex = 0;
+  for (let index = 0; index < triangleIndexCount; index += 1) maxIndex = Math.max(maxIndex, mesh.indices[index]);
+  const indices = maxIndex <= 65535
+    ? new Uint16Array(mesh.indices)
+    : new Uint32Array(mesh.indices);
+
+  const arrays = [
+    { data: positions, target: 34962 },
+    { data: normals, target: 34962 },
+    { data: colors, target: 34962 },
+    { data: indices, target: 34963 }
+  ];
+  let binaryLength = 0;
+  for (const item of arrays) {
+    binaryLength = Math.ceil(binaryLength / 4) * 4;
+    item.byteOffset = binaryLength;
+    item.byteLength = item.data.byteLength;
+    binaryLength += item.byteLength;
+  }
+  binaryLength = Math.ceil(binaryLength / 4) * 4;
+  const binary = new Uint8Array(binaryLength);
+  for (const item of arrays) {
+    binary.set(new Uint8Array(item.data.buffer, item.data.byteOffset, item.data.byteLength), item.byteOffset);
+  }
+
+  const json = {
+    asset: { version: '2.0', generator: 'Unflatten 0.4.7 compact GLB exporter' },
+    extensionsUsed: ['KHR_mesh_quantization'],
+    extensionsRequired: ['KHR_mesh_quantization'],
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0, translation: center, scale: halfExtent, name: 'UnflattenModel' }],
+    meshes: [{
+      name: 'UnflattenModel',
+      primitives: [{
+        attributes: { POSITION: 0, NORMAL: 1, COLOR_0: 2 },
+        indices: 3,
+        material: 0,
+        mode: 4
+      }]
+    }],
+    materials: [{
+      name: 'VertexColorMaterial',
+      pbrMetallicRoughness: {
+        baseColorFactor: [1, 1, 1, 1],
+        metallicFactor: 0.02,
+        roughnessFactor: 0.82
+      },
+      alphaMode: 'OPAQUE',
+      doubleSided: false
+    }],
+    buffers: [{ byteLength: binaryLength }],
+    bufferViews: arrays.map((item) => ({
+      buffer: 0,
+      byteOffset: item.byteOffset,
+      byteLength: item.byteLength,
+      target: item.target
+    })),
+    accessors: [
+      { bufferView: 0, componentType: 5122, normalized: true, count: vertexCount, type: 'VEC3', min: positionMin, max: positionMax },
+      { bufferView: 1, componentType: 5122, normalized: true, count: vertexCount, type: 'VEC3' },
+      { bufferView: 2, componentType: 5123, normalized: true, count: vertexCount, type: 'VEC3' },
+      { bufferView: 3, componentType: indices instanceof Uint16Array ? 5123 : 5125, count: triangleIndexCount, type: 'SCALAR' }
+    ]
+  };
+
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(json));
+  const paddedJsonLength = Math.ceil(jsonBytes.length / 4) * 4;
+  const totalLength = 12 + 8 + paddedJsonLength + 8 + binaryLength;
+  const glb = new Uint8Array(totalLength);
+  const view = new DataView(glb.buffer);
+  glb.set([0x67, 0x6c, 0x54, 0x46], 0); // glTF magic
+  view.setUint32(4, 2, true);
+  view.setUint32(8, totalLength, true);
+  view.setUint32(12, paddedJsonLength, true);
+  view.setUint32(16, 0x4e4f534a, true); // JSON chunk
+  glb.fill(0x20, 20, 20 + paddedJsonLength);
+  glb.set(jsonBytes, 20);
+  const binaryHeader = 20 + paddedJsonLength;
+  view.setUint32(binaryHeader, binaryLength, true);
+  view.setUint32(binaryHeader + 4, 0x004e4942, true); // BIN chunk
+  glb.set(binary, binaryHeader + 8);
+  return new Blob([glb], { type: 'model/gltf-binary' });
+}
+
+export function downloadQuantizedGLB(mesh, filename = 'unflatten-model-compact.glb') {
+  const blobPromise = createQuantizedGLBBlob(mesh);
+  return blobPromise.then((blob) => {
+    triggerDownload(blob, filename);
+    return { bytes: blob.size, vertexCount: mesh.positions.length / 3, triangleCount: mesh.indices.length / 3 };
+  });
+}
+
 /** Build a native binary glTF Blob without triggering a download. */
 export async function createGLBBlob(mesh, THREE, GLTFExporter) {
   const geometry = createBufferGeometry(mesh, THREE);
@@ -383,7 +570,7 @@ export async function downloadGLB(mesh, THREE, GLTFExporter, filename = 'unflatt
 }
 
 export async function downloadCompressedGLB(mesh, THREE, GLTFExporter, filename = 'unflatten-model.glb.gz') {
-  const glbBlob = await createGLBBlob(mesh, THREE, GLTFExporter);
+  const glbBlob = await createQuantizedGLBBlob(mesh);
   const compressed = await createCompressedGLBBlob(glbBlob);
   const safeFilename = filename.endsWith('.gz') ? filename : filename.endsWith('.glb') ? `${filename}.gz` : `${filename}.glb.gz`;
   triggerDownload(compressed.blob, safeFilename);

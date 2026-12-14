@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.4.6';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.4.6';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.4.6';
-import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.4.6';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.4.7';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.4.7';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.4.7';
+import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.4.7';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -16,7 +16,7 @@ import {
   hasRequiredDirections,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.4.6';
+} from '../utils/photo-collection.js?v=0.4.7';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -52,6 +52,7 @@ const elements = {
   exportOBJ: document.querySelector('#export-obj'),
   exportOBJGzip: document.querySelector('#export-obj-gzip'),
   exportGLB: document.querySelector('#export-glb'),
+  exportGLBCompact: document.querySelector('#export-glb-compact'),
   exportGLBGzip: document.querySelector('#export-glb-gzip'),
   stages: [...document.querySelectorAll('[data-stage]')]
 };
@@ -144,9 +145,10 @@ function showMesh(mesh) {
     ? 'Download a full-resolution gzip-compressed OBJ archive for GitHub.'
     : 'This browser does not support built-in gzip compression. Use a current version of Chrome, Edge, Firefox, or Safari.';
   elements.exportGLB.disabled = false;
+  elements.exportGLBCompact.disabled = false;
   elements.exportGLBGzip.disabled = !SUPPORTS_COMPRESSED_GLB;
   elements.exportGLBGzip.title = SUPPORTS_COMPRESSED_GLB
-    ? 'Download a lossless gzip archive of the binary GLB for GitHub. Decompress it before importing.'
+    ? 'Download a gzip archive of the compact quantized GLB for GitHub. Decompress it before importing.'
     : 'This browser does not support built-in gzip compression. Use a current version of Chrome, Edge, Firefox, or Safari.';
   fitCamera();
 }
@@ -215,6 +217,7 @@ function invalidateModelForPhotoChange() {
   elements.exportOBJ.disabled = true;
   elements.exportOBJGzip.disabled = true;
   elements.exportGLB.disabled = true;
+  elements.exportGLBCompact.disabled = true;
   elements.exportGLBGzip.disabled = true;
   setProgress(0);
   updateStageState('segment', 0);
@@ -460,6 +463,7 @@ async function runReconstruction() {
   elements.exportOBJ.disabled = true;
   elements.exportOBJGzip.disabled = true;
   elements.exportGLB.disabled = true;
+  elements.exportGLBCompact.disabled = true;
   elements.exportGLBGzip.disabled = true;
   elements.modelState.textContent = 'PROCESSING';
   elements.modelState.classList.remove('ready');
@@ -534,6 +538,9 @@ async function runReconstruction() {
       : ' Camera geometry was unavailable; the visual-hull fallback was used.';
     const graphError = Number.isFinite(graph?.meanRotationErrorDegrees)
       ? ` Mean pose-graph rotation residual ${graph.meanRotationErrorDegrees.toFixed(1)}°.` : '';
+    const cameraCoverageWarning = cameraGeometry && (cameraGeometry.reliablePairCount === 0 || (graph?.connectedComponentCount ?? 1) > 1)
+      ? ' WARNING: the camera graph has no reliable connected multi-view solution. This is a silhouette-only envelope, not depth reconstruction. Add matching diagonal photos at the same scale and camera height for a tighter shape.'
+      : '';
     const optimizationMessage = mesh.exportOptimization?.applied
       ? ` Mesh optimization reduced triangles from ${mesh.exportOptimization.originalTriangleCount.toLocaleString()} to ${mesh.faceCount.toLocaleString()} while retaining a closed surface.`
       : ' Mesh optimization kept the original topology because no safe reduction was found.';
@@ -541,7 +548,7 @@ async function runReconstruction() {
     const surfaceMessage = surfaceDiagnostics
       ? ` Surface topology: ${surfaceDiagnostics.watertight ? 'closed' : 'review needed'} (${surfaceDiagnostics.boundaryEdgeCount} boundary edges, ${surfaceDiagnostics.nonManifoldEdgeCount} non-manifold edges); photo color coverage ${Math.round(surfaceDiagnostics.colorCoverage * 100)}%.`
       : '';
-    setStatus(`Model ready from ${mesh.effectiveViewCount} directional silhouettes. Drag to inspect and export.${mirrorMessage}${geometryMessage}${graphError}${surfaceMessage}${optimizationMessage} Camera poses are diagnostic only; depth is not yet fused into the surface.`);
+    setStatus(`Model ready from ${mesh.effectiveViewCount} directional silhouettes. Drag to inspect and export.${mirrorMessage}${geometryMessage}${graphError}${cameraCoverageWarning}${surfaceMessage}${optimizationMessage} Camera poses are diagnostic only; depth is not yet fused into the surface.`);
   } catch (error) {
     elements.modelState.textContent = 'RECONSTRUCTION FAILED';
     elements.meshStats.textContent = 'No mesh';
@@ -663,23 +670,40 @@ elements.exportGLBGzip.addEventListener('click', async () => {
   if (!currentMesh || !SUPPORTS_COMPRESSED_GLB) return;
   elements.exportGLBGzip.disabled = true;
   elements.exportGLB.disabled = true;
-  setStatus('Building binary GLB and streaming it through native gzip…');
+  elements.exportGLBCompact.disabled = true;
+  setStatus('Building compact quantized GLB and streaming it through native gzip…');
   try {
     const result = await downloadCompressedGLB(currentMesh, THREE, GLTFExporter);
     const originalMiB = result.originalBytes / (1024 * 1024);
     const compressedMiB = result.bytes / (1024 * 1024);
     const reduction = Math.max(0, (1 - result.compressionRatio) * 100);
-    setStatus(`Lossless GLB archive exported: ${compressedMiB.toFixed(2)} MiB from ${originalMiB.toFixed(2)} MiB (${reduction.toFixed(1)}% smaller). Upload the .glb.gz archive to GitHub; decompress it before importing as GLB.`);
+    setStatus(`Compact GLB archive exported: ${compressedMiB.toFixed(2)} MiB from ${originalMiB.toFixed(2)} MiB (${reduction.toFixed(1)}% gzip reduction after 16-bit quantization). Upload the .glb.gz archive to GitHub; decompress it before importing.`);
   } catch (error) {
     setStatus(`Compressed GLB export failed: ${error.message}`);
   } finally {
     elements.exportGLBGzip.disabled = !SUPPORTS_COMPRESSED_GLB || !currentMesh;
     elements.exportGLB.disabled = !currentMesh;
+    elements.exportGLBCompact.disabled = !currentMesh;
   }
 });
+elements.exportGLBCompact.addEventListener('click', async () => {
+  if (!currentMesh) return;
+  elements.exportGLBCompact.disabled = true;
+  setStatus('Building compact GLB with 16-bit quantized geometry and colors…');
+  try {
+    const result = await downloadQuantizedGLB(currentMesh);
+    setStatus(`Compact GLB exported: ${(result.bytes / (1024 * 1024)).toFixed(2)} MiB · ${result.vertexCount.toLocaleString()} vertices · ${result.triangleCount.toLocaleString()} triangles. It uses KHR_mesh_quantization; the full-precision GLB remains available for older importers.`);
+  } catch (error) {
+    setStatus(`Compact GLB export failed: ${error.message}`);
+  } finally {
+    elements.exportGLBCompact.disabled = !currentMesh;
+  }
+});
+
 elements.exportGLB.addEventListener('click', async () => {
   if (!currentMesh) return;
   elements.exportGLB.disabled = true;
+  elements.exportGLBCompact.disabled = true;
   elements.exportGLBGzip.disabled = true;
   setStatus('Preparing binary GLB export…');
   try {
@@ -689,6 +713,7 @@ elements.exportGLB.addEventListener('click', async () => {
     setStatus(`GLB export failed: ${error.message}`);
   } finally {
     elements.exportGLB.disabled = !currentMesh;
+    elements.exportGLBCompact.disabled = !currentMesh;
     elements.exportGLBGzip.disabled = !SUPPORTS_COMPRESSED_GLB || !currentMesh;
   }
 });

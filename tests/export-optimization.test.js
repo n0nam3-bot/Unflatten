@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import {
   createCompressedGLBBlob,
   createCompressedOBJBlob,
+  createQuantizedGLBBlob,
   meshToOBJ,
-  optimizeMeshForExport
+  optimizeMeshForExport,
+  srgbToLinearChannel
 } from '../src/utils/mesh-exporters.js';
 
 function createSubdividedCube(subdivisions = 100) {
@@ -121,6 +123,25 @@ function createTestGLBBlob(vertexCount = 4096) {
   return new Blob([glb], { type: 'model/gltf-binary' });
 }
 
+
+function readGLB(blob) {
+  return blob.arrayBuffer().then((buffer) => {
+    const bytes = new Uint8Array(buffer);
+    const view = new DataView(buffer);
+    assert.deepEqual([...bytes.slice(0, 4)], [0x67, 0x6c, 0x54, 0x46], 'GLB must start with the glTF magic');
+    assert.equal(view.getUint32(4, true), 2, 'GLB version must be 2');
+    assert.equal(view.getUint32(8, true), bytes.byteLength, 'GLB header length must match its payload');
+    const jsonLength = view.getUint32(12, true);
+    assert.equal(view.getUint32(16, true), 0x4e4f534a, 'first GLB chunk must contain JSON');
+    const json = JSON.parse(new TextDecoder().decode(bytes.slice(20, 20 + jsonLength)).trim());
+    const binaryHeader = 20 + jsonLength;
+    const binaryLength = view.getUint32(binaryHeader, true);
+    assert.equal(view.getUint32(binaryHeader + 4, true), 0x004e4942, 'second GLB chunk must contain binary data');
+    const binary = bytes.slice(binaryHeader + 8, binaryHeader + 8 + binaryLength);
+    return { json, binary, view: new DataView(binary.buffer, binary.byteOffset, binary.byteLength) };
+  });
+}
+
 export async function runExportOptimizationTests() {
   const smallMesh = {
     positions: new Float32Array([-0.125, 0, 0.5, 0.25, 0.75, -0.5, 1, -1, 0]),
@@ -166,6 +187,54 @@ export async function runExportOptimizationTests() {
   const originalGLBBytes = new Uint8Array(await sourceGLB.arrayBuffer());
   assert.deepEqual(restoredGLB, originalGLBBytes, 'GLB gzip round-trip must preserve every source byte exactly');
 
+  const compactGLB = await createQuantizedGLBBlob(original);
+  const compact = await readGLB(compactGLB);
+  const floatVertexPayloadBytes = original.vertexCount * 36 + original.indices.length * Uint32Array.BYTES_PER_ELEMENT;
+  assert.ok(compact.json.buffers[0].byteLength < floatVertexPayloadBytes * 0.7, 'quantized GLB should reduce representative vertex-buffer size by at least 30%');
+  assert.ok(compact.json.extensionsRequired.includes('KHR_mesh_quantization'), 'compact GLB must require the declared quantization extension');
+  const [positionAccessor, normalAccessor, colorAccessor, indexAccessor] = compact.json.accessors;
+  assert.equal(positionAccessor.componentType, 5122, 'positions must use signed 16-bit components');
+  assert.equal(positionAccessor.normalized, true, 'positions must use normalized signed 16-bit values');
+  assert.equal(normalAccessor.componentType, 5122, 'normals must use signed 16-bit components');
+  assert.equal(normalAccessor.normalized, true, 'normals must use normalized signed 16-bit values');
+  assert.equal(colorAccessor.componentType, 5123, 'linear colors must use unsigned 16-bit components');
+  assert.equal(colorAccessor.normalized, true, 'colors must use normalized unsigned 16-bit values');
+  assert.equal(indexAccessor.componentType, original.vertexCount > 65536 ? 5125 : 5123, 'indices must use a supported unsigned integer component');
+  assert.equal(positionAccessor.count, original.vertexCount);
+  assert.equal(normalAccessor.count, original.vertexCount);
+  assert.equal(colorAccessor.count, original.vertexCount);
+  for (const bufferView of compact.json.bufferViews) assert.equal(bufferView.byteOffset % 4, 0, 'GLB buffer views must be 4-byte aligned');
+  assert.equal(compact.json.buffers[0].byteLength, compact.binary.byteLength, 'binary chunk and buffer byteLength must match');
+
+  const positionView = compact.json.bufferViews[positionAccessor.bufferView];
+  const positionArray = new Int16Array(compact.binary.buffer, compact.binary.byteOffset + positionView.byteOffset, positionAccessor.count * 3);
+  const node = compact.json.nodes[0];
+  let maxPositionError = 0;
+  for (let i = 0; i < positionArray.length; i += 1) {
+    const axis = i % 3;
+    const restored = node.translation[axis] + (positionArray[i] / 32767) * node.scale[axis];
+    maxPositionError = Math.max(maxPositionError, Math.abs(restored - original.positions[i]));
+  }
+  const maxExpectedPositionError = Math.max(...node.scale) / 32767 + 1e-7;
+  assert.ok(maxPositionError <= maxExpectedPositionError, '16-bit position quantization must stay within half-extent/32767');
+
+  const colorView = compact.json.bufferViews[colorAccessor.bufferView];
+  const colorArray = new Uint16Array(compact.binary.buffer, compact.binary.byteOffset + colorView.byteOffset, colorAccessor.count * 3);
+  let maxColorError = 0;
+  for (let i = 0; i < colorArray.length; i += 1) {
+    const restored = colorArray[i] / 65535;
+    const expected = srgbToLinearChannel(original.colors[i]);
+    maxColorError = Math.max(maxColorError, Math.abs(restored - expected));
+  }
+  assert.ok(maxColorError <= 0.5 / 65535 + 1e-7, '16-bit linear vertex colors must round-trip within half a quantization step');
+
+  const compactCompressed = await createCompressedGLBBlob(compactGLB);
+  assert.ok(compactCompressed.bytes < compactGLB.size, 'gzip should further reduce the compact GLB');
+  const compactRestored = new Uint8Array(await new Response(
+    compactCompressed.blob.stream().pipeThrough(new DecompressionStream('gzip'))
+  ).arrayBuffer());
+  assert.deepEqual(compactRestored, new Uint8Array(await compactGLB.arrayBuffer()), 'compact GLB gzip archive must restore the exact quantized GLB bytes');
+
   const tiny = optimizeMeshForExport(smallMesh);
   assert.equal(tiny.exportOptimization.applied, false, 'small meshes should not be needlessly simplified');
   assert.equal(tiny.indices, smallMesh.indices, 'a skipped optimization should preserve the original index buffer');
@@ -183,6 +252,12 @@ export async function runExportOptimizationTests() {
     sourceGLBBytes: sourceGLB.size,
     compressedGLBBytes: compressedGLB.bytes,
     glbCompressionReduction: 1 - compressedGLB.bytes / sourceGLB.size,
+    sourceFloatGeometryPayloadBytes: floatVertexPayloadBytes,
+    compactGLBBytes: compactGLB.size,
+    compactGLBReduction: 1 - compact.json.buffers[0].byteLength / floatVertexPayloadBytes,
+    compactGLBGzipBytes: compactCompressed.bytes,
+    maxPositionQuantizationError: maxPositionError,
+    maxLinearColorQuantizationError: maxColorError,
     glbRoundTripExact: true
   };
 }
