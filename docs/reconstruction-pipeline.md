@@ -1,4 +1,4 @@
-# Unflatten reconstruction pipeline — v0.4.4
+# Unflatten reconstruction pipeline — v0.4.5
 
 ## Eight-angle directional silhouette visual hull
 
@@ -16,7 +16,7 @@ Unflatten builds a solid visual-hull approximation from explicit turntable direc
 10. **Check topology and color.** Count boundary edges, non-manifold edges, and degenerate triangles. Estimate vertex normals from the oriented triangles, then choose the best-facing real photo and project its color. A closed topology report is a structural check, not proof of production-ready mesh quality.
 11. **Export.** Keep source colors in sRGB for OBJ vertex-color extensions and convert to linear-light RGB at the Three.js / GLB boundary.
 
-## OBJ archive export (v0.4.4)
+## OBJ archive export (v0.4.4–v0.4.5)
 
 The normal `.obj` download remains readable plain text and retains the per-vertex sRGB color extension. A second export streams the same OBJ text chunks through the browser-native `CompressionStream('gzip')` API and downloads a `.obj.gz` archive. This preserves every vertex, face, and color while greatly reducing the file size for GitHub storage. The app reports both the uncompressed and compressed byte counts. Decompress the archive before importing it into software that expects a plain `.obj` file. No photo data leaves the browser and no compression service or library is used.
 
@@ -28,13 +28,13 @@ Pairs with at least eight candidate matches are passed to a normalized eight-poi
 
 The app reports feature counts, candidate matches, epipolar inliers, relative-pose confidence, and camera-graph connectivity. Reliable edges are reconciled using robust rotation averaging plus a weighted least-squares translation-direction graph with outlier-resistant reweighting. Translation scale is arbitrary and is not a metric reconstruction. This is still a diagnostic / preparation layer: it does not optimize shared 3D landmarks, produce dense depth, or change the visual-hull mesh. Weak geometry never blocks the silhouette fallback.
 
-## Surface extraction (v0.4.2)
+## Surface extraction (v0.4.2–v0.4.5)
 
 The visual hull remains the same intersection of the supplied silhouettes. Before meshing, its binary occupancy is embedded in a zero-padded scalar field and mildly blurred with a separable Gaussian kernel. Marching tetrahedra extracts an interpolated 0.5-isosurface. The shared edge cache prevents duplicate vertices along tetrahedral edges; face winding uses each tetrahedron's inside-to-outside direction. The app reports boundary-edge, non-manifold-edge, and degenerate-triangle counts, plus surface color coverage. This removes the flat voxel-face presentation and reduces banding, but it does not add depth observations or semantic anatomy.
 
 ## Compact mesh and exports (v0.4.3)
 
-Before the viewer is updated, the app attempts uniform spatial vertex clustering. Position and source-sRGB color values are averaged in each cell; triangles that collapse or duplicate are removed. A candidate is accepted only when indexed topology inspection reports zero boundary edges, zero non-manifold edges, and zero degenerate triangles. The chosen optimized mesh is then used by the viewport, OBJ, and GLB, so all three represent the same geometry. If no safe reduction is found, the original is retained.
+Before the viewer is updated, the app attempts uniform spatial vertex clustering. Position and source-sRGB color values are averaged in each cell; triangles that collapse or duplicate are removed. A candidate is accepted only when indexed topology inspection reports zero boundary edges, zero non-manifold edges, and zero degenerate triangles. The chosen optimized mesh is then used by the viewport, OBJ, and GLB, so all three represent the same geometry. The clustering step remains conservative and may leave a mesh unchanged when it cannot preserve topology. If no safe reduction is found, the original is retained.
 
 OBJ output uses compact decimal formatting (3 decimal places for positions and vertex colors), one-based indexed triangle faces, and 4,096-line Blob chunks rather than constructing one enormous joined string. The UI reports the actual file size after creation. This is a conservative spatial-clustering simplifier, not a full quadric-error decimator; topology preservation takes priority over reaching a target size, so some complex inputs may receive little reduction. Reduced file size does not improve anatomy or create surface depth.
 
@@ -60,6 +60,6 @@ Background removal is edge-connected color segmentation, not semantic segmentati
 - A mirrored view assumes bilateral symmetry.
 - Eight silhouettes constrain only an outer visual hull; they cannot infer joints, fingers, facial depth, muscle contours, hidden concavities, or semantic human anatomy. Sparse camera matches are not yet fused into dense depth or the mesh.
 - The v0.4.2 Gaussian isosurface improves surface continuity and topology reporting but does not solve missing depth, merged arms, facial relief, or individual hair geometry.
-- v0.4.3 compact export reduction preserves topology when accepted, but its spatial clustering is not a substitute for advanced edge-collapse decimation or depth reconstruction.
+- v0.4.3–v0.4.5 export reduction preserves topology when accepted, but its spatial clustering is not a substitute for advanced edge-collapse decimation or depth reconstruction. v0.4.5 retains very small nonzero isosurface triangles because removing them can create boundary-edge cracks at narrow silhouette gaps.
 - Stylized illustrations from different angles may not be geometrically consistent. Additional views help only when they show the same object at matching scale and alignment.
 - Output scale is normalized, not metric. Mesh manifoldness and production-ready topology are not guaranteed.

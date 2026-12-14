@@ -87,6 +87,8 @@ function validateHtml(html, htmlPath) {
   const ids = [...html.matchAll(/\bid\s*=\s*["']([^"']+)["']/gi)].map((match) => match[1]);
   if (new Set(ids).size !== ids.length) fail('index.html contains duplicate element IDs.');
   if (!/<html\b/i.test(html) || !/<\/html>/i.test(html)) fail('index.html is missing its document boundary.');
+  if (!/src="src\/ui\/app\.js\?v=0\.4\.5"/.test(html)) fail('index.html must version the app module URL to prevent stale GitHub Pages module caching.');
+  if (!/href="styles\.css\?v=0\.4\.5"/.test(html)) fail('index.html must version the stylesheet URL for release cache invalidation.');
   const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
   const tagStack = [];
   for (const match of html.matchAll(/<!--[\s\S]*?-->|<\/?([a-z][a-z0-9-]*)\b[^>]*>/gi)) {
@@ -140,6 +142,11 @@ async function runTests() {
     console.log(`✓ Camera geometry tests passed (${unit.poseGraphEdges} pose-graph edges, ${integration.pairCount} all-pairs checks).`);
   } catch (error) { fail(`Camera geometry tests failed: ${error.stack || error.message}`); }
   try {
+    const { runIsosurfaceTopologyTests } = await import('./isosurface-topology.test.js');
+    const result = await runIsosurfaceTopologyTests();
+    console.log(`✓ High-resolution isosurface topology tests passed (${result.triangles.toLocaleString()} triangles; ${result.boundaryEdges} boundary edges; watertight=true).`);
+  } catch (error) { fail(`Isosurface topology tests failed: ${error.stack || error.message}`); }
+  try {
     const { runExportOptimizationTests } = await import('./export-optimization.test.js');
     const result = await runExportOptimizationTests();
     console.log(`✓ Export optimization and gzip round-trip tests passed (${result.originalTriangles} → ${result.optimizedTriangles} triangles; full OBJ ${(result.fullResolutionOBJBytes / (1024 * 1024)).toFixed(2)} MiB → ${(result.compressedOBJBytes / (1024 * 1024)).toFixed(2)} MiB gzip; watertight=${result.watertight}).`);
@@ -152,7 +159,7 @@ async function main() {
     '.github/workflows/deploy-and-audit.yml', 'uploads/.gitkeep', 'HANDOFF.md', 'README.md', 'ROADMAP.md',
     'FILE_INDEX.md', 'index.html', 'styles.css', 'src/ui/app.js', 'src/core/reconstructor.js',
     'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'src/utils/photo-collection.js', 'tests/audit.js',
-    'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/export-optimization.test.js', 'package.json'
+    'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'
   ];
   for (const file of required) if (!fs.existsSync(path.join(ROOT, file))) fail(`Required project file is missing: ${file}`);
   const htmlPath = path.join(ROOT, 'index.html');

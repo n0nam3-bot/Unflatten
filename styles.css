@@ -166,3 +166,7 @@ h2, p { margin-top: 0; }
   .file-direction { width: 82px; font-size: 8px; }
   .file-mask { font-size: 7px; }
 }
+
+/* Make the full-detail GitHub archive the clearest export action. */
+.export-compressed:not(:disabled) { border-color: #667b42; background: #27321f; color: var(--accent); font-weight: 900; }
+.export-compressed:not(:disabled):hover { border-color: var(--accent); background: #303d24; }

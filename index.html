@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0b0d12">
   <meta name="description" content="Build a multi-angle 3D visual hull from up to eight photos, entirely in your browser.">
   <title>Unflatten — Photo to 3D</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=0.4.5">
   <style>
     .file-chip { grid-template-columns: minmax(0, 1fr) 56px 112px 25px; }
     .file-direction { width: 112px; }
@@ -23,7 +23,7 @@
       }
     }
   </script>
-  <script type="module" src="src/ui/app.js"></script>
+  <script type="module" src="src/ui/app.js?v=0.4.5"></script>
 </head>
 <body>
   <main class="app-shell">
@@ -33,7 +33,7 @@
         <span>unflatten</span>
       </a>
       <div class="topbar-meta">
-        <span class="version-tag">BROWSER PREVIEW · v0.4.4</span>
+        <span class="version-tag">BROWSER PREVIEW · v0.4.5</span>
         <a class="source-link" href="https://github.com/n0nam3-bot/Unflatten" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
       </div>
     </header>
@@ -122,11 +122,11 @@
             </div>
           </div>
           <div class="export-actions">
+            <button id="export-obj-gzip" class="secondary-button export-compressed" type="button" disabled>GitHub upload · compressed .OBJ.GZ <span aria-hidden="true">↓</span></button>
             <button id="export-obj" class="secondary-button" type="button" disabled>Download .OBJ <span aria-hidden="true">↓</span></button>
             <button id="export-glb" class="secondary-button" type="button" disabled>Download .GLB <span aria-hidden="true">↓</span></button>
-            <button id="export-obj-gzip" class="secondary-button export-compressed" type="button" disabled>Download compressed .OBJ.GZ for GitHub <span aria-hidden="true">↓</span></button>
           </div>
-          <p class="export-note">Generated locally. The .OBJ.GZ option compresses the full-resolution OBJ for smaller GitHub uploads; decompress it before importing into a 3D editor. Photos are never uploaded.</p>
+          <p class="export-note">Recommended for GitHub: use the compressed .OBJ.GZ button. It keeps full mesh detail; decompress the archive before importing it into a 3D editor. Raw .OBJ and .GLB remain available. Photos are never uploaded.</p>
         </section>
       </aside>
 

@@ -314,13 +314,18 @@ async function createSurfaceMesh(occupancy, views, resolution, dimensions, onPro
       nx = -nx; ny = -ny; nz = -nz;
     }
     const areaTwice = Math.hypot(nx, ny, nz);
-    if (areaTwice < 1e-10) return;
+    // Do not discard tiny but topologically necessary triangles. In narrow
+    // silhouette gaps the filtered scalar field can create valid sliver faces;
+    // removing them opens seams and causes the topology-safe decimator to fall
+    // back to the much larger original mesh. Reject only float-precision zero.
+    if (areaTwice < 1e-16) return false;
     indices.push(a, b, c);
     for (const vertex of [a, b, c]) {
       normalSums[vertex * 3] += nx;
       normalSums[vertex * 3 + 1] += ny;
       normalSums[vertex * 3 + 2] += nz;
     }
+    return true;
   };
 
   let triangleCount = 0;
@@ -367,22 +372,19 @@ async function createSurfaceMesh(occupancy, views, resolution, dimensions, onPro
             const a = getIsoVertex(inside[0], outside[0]);
             const b = getIsoVertex(inside[0], outside[1]);
             const c = getIsoVertex(inside[0], outside[2]);
-            addTriangle(a, b, c, outwardX, outwardY, outwardZ);
-            triangleCount += 1;
+            if (addTriangle(a, b, c, outwardX, outwardY, outwardZ)) triangleCount += 1;
           } else if (insideCount === 3) {
             const a = getIsoVertex(outside[0], inside[0]);
             const b = getIsoVertex(outside[0], inside[1]);
             const c = getIsoVertex(outside[0], inside[2]);
-            addTriangle(a, b, c, outwardX, outwardY, outwardZ);
-            triangleCount += 1;
+            if (addTriangle(a, b, c, outwardX, outwardY, outwardZ)) triangleCount += 1;
           } else {
             const a = getIsoVertex(inside[0], outside[0]);
             const b = getIsoVertex(inside[0], outside[1]);
             const c = getIsoVertex(inside[1], outside[1]);
             const d = getIsoVertex(inside[1], outside[0]);
-            addTriangle(a, b, c, outwardX, outwardY, outwardZ);
-            addTriangle(a, c, d, outwardX, outwardY, outwardZ);
-            triangleCount += 2;
+            if (addTriangle(a, b, c, outwardX, outwardY, outwardZ)) triangleCount += 1;
+            if (addTriangle(a, c, d, outwardX, outwardY, outwardZ)) triangleCount += 1;
           }
         }
       }

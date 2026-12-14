@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js';
-import { createBufferGeometry, downloadCompressedOBJ, downloadGLB, downloadOBJ, optimizeMeshForExport } from '../utils/mesh-exporters.js';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.4.5';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.4.5';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.4.5';
+import { createBufferGeometry, downloadCompressedOBJ, downloadGLB, downloadOBJ, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.4.5';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -16,10 +16,13 @@ import {
   hasRequiredDirections,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js';
+} from '../utils/photo-collection.js?v=0.4.5';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
+const SUPPORTS_COMPRESSED_OBJ = typeof CompressionStream === 'function'
+  && typeof ReadableStream === 'function'
+  && typeof Response === 'function';
 
 const elements = {
   picker: document.querySelector('#photo-picker'),
@@ -134,7 +137,10 @@ function showMesh(mesh) {
     : '';
   elements.meshStats.textContent = `${mesh.vertexCount.toLocaleString()} verts · ${mesh.faceCount.toLocaleString()} tris · ${mesh.resolution}³${sizeText}${mirrorText}${surfaceText}${topologyText}${optimizedText}`;
   elements.exportOBJ.disabled = false;
-  elements.exportOBJGzip.disabled = false;
+  elements.exportOBJGzip.disabled = !SUPPORTS_COMPRESSED_OBJ;
+  elements.exportOBJGzip.title = SUPPORTS_COMPRESSED_OBJ
+    ? 'Download a full-resolution gzip-compressed OBJ archive for GitHub.'
+    : 'This browser does not support built-in gzip compression. Use a current version of Chrome, Edge, Firefox, or Safari.';
   elements.exportGLB.disabled = false;
   fitCamera();
 }
@@ -630,7 +636,7 @@ elements.exportOBJ.addEventListener('click', () => {
   }
 });
 elements.exportOBJGzip.addEventListener('click', async () => {
-  if (!currentMesh) return;
+  if (!currentMesh || !SUPPORTS_COMPRESSED_OBJ) return;
   elements.exportOBJGzip.disabled = true;
   setStatus('Compressing full-resolution OBJ with built-in gzip…');
   try {
@@ -642,7 +648,7 @@ elements.exportOBJGzip.addEventListener('click', async () => {
   } catch (error) {
     setStatus(`Compressed OBJ export failed: ${error.message}`);
   } finally {
-    elements.exportOBJGzip.disabled = false;
+    elements.exportOBJGzip.disabled = !SUPPORTS_COMPRESSED_OBJ;
   }
 });
 elements.exportGLB.addEventListener('click', async () => {
