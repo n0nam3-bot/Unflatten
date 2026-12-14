@@ -1,9 +1,9 @@
 /**
- * Client-side feature matching and relative camera geometry foundation.
- * Foreground-only FAST-9 + oriented BRIEF, mutual Hamming matches, normalized
- * eight-point F estimation with deterministic RANSAC, and essential-matrix
- * pose decomposition. Intrinsics use an explicit focal-length prior; global
- * bundle adjustment and dense depth fusion remain later stages.
+ * Client-side feature matching, relative camera geometry, and robust pose-graph
+ * refinement. Foreground-only FAST-9 + oriented BRIEF, adaptive mutual Hamming
+ * matches, normalized eight-point F estimation with deterministic RANSAC,
+ * essential-matrix pose decomposition, and arbitrary-scale camera graph
+ * optimization. Landmark bundle adjustment and dense depth fusion remain later.
  */
 const FAST = [[0,-3],[1,-3],[2,-2],[3,-1],[3,0],[3,1],[2,2],[1,3],[0,3],[-1,3],[-2,2],[-3,1],[-3,0],[-3,-1],[-2,-2],[-1,-3]];
 const BITS = 128;
@@ -83,7 +83,7 @@ function describe(gray, width, x, y, angle) {
 export function detectBriefFeatures(view, options = {}) {
   const image = grayscale(view, Math.max(96, Math.min(384, Number(options.maxSide ?? 256))));
   const { width, height, gray, mask, scaleX, scaleY } = image;
-  const threshold = Math.max(6, Math.min(60, Number(options.threshold ?? 18)));
+  const threshold = Math.max(6, Math.min(60, Number(options.threshold ?? 14)));
   const maxFeatures = Math.max(24, Math.min(600, Math.floor(options.maxFeatures ?? 240)));
   const candidates = [];
   for (let y = 11; y < height - 11; y += 1) for (let x = 11; x < width - 11; x += 1) {
@@ -338,9 +338,240 @@ export function estimateRelativeCameraPose(fundamental, matches, options = {}) {
   };
 }
 
+
+
+function isRotationMatrix(matrix) {
+  return Array.isArray(matrix) && matrix.length === 3
+    && matrix.every((row) => Array.isArray(row) && row.length === 3 && row.every(Number.isFinite));
+}
+
+function projectRotation(matrix) {
+  // Project a noisy matrix average onto SO(3) with a stable Gram-Schmidt pass.
+  const c0 = normalize3([matrix[0][0], matrix[1][0], matrix[2][0]]);
+  const raw1 = [matrix[0][1], matrix[1][1], matrix[2][1]];
+  const c1 = normalize3(raw1.map((value, index) => value - dot3(c0, raw1) * c0[index]));
+  const c2 = normalize3(cross3(c0, c1));
+  if (Math.hypot(...c0) < 0.9 || Math.hypot(...c1) < 0.9 || Math.hypot(...c2) < 0.9) return identity(3);
+  return [[c0[0], c1[0], c2[0]], [c0[1], c1[1], c2[1]], [c0[2], c1[2], c2[2]]];
+}
+
+function rotationErrorRadians(first, second) {
+  const relative = multiply3(first, transpose3(second));
+  const cosine = Math.max(-1, Math.min(1, (relative[0][0] + relative[1][1] + relative[2][2] - 1) * 0.5));
+  return Math.acos(cosine);
+}
+
+function solveDenseSystem(matrix, vector) {
+  const n = vector.length;
+  if (!n) return [];
+  const rows = matrix.map((row, index) => [...row, vector[index]]);
+  for (let column = 0; column < n; column += 1) {
+    let pivot = column;
+    for (let row = column + 1; row < n; row += 1) {
+      if (Math.abs(rows[row][column]) > Math.abs(rows[pivot][column])) pivot = row;
+    }
+    if (Math.abs(rows[pivot][column]) < 1e-10) return null;
+    [rows[column], rows[pivot]] = [rows[pivot], rows[column]];
+    const divisor = rows[column][column];
+    for (let c = column; c <= n; c += 1) rows[column][c] /= divisor;
+    for (let row = 0; row < n; row += 1) {
+      if (row === column) continue;
+      const factor = rows[row][column];
+      for (let c = column; c <= n; c += 1) rows[row][c] -= factor * rows[column][c];
+    }
+  }
+  return rows.map((row) => row[n]);
+}
+
+function cameraEdgeWeight(pair) {
+  const inlierQuality = Math.max(0.05, Math.min(1, Number(pair.inlierRatio) || 0));
+  const inlierSupport = Math.max(0.1, Math.min(1, (Number(pair.inlierCount) || 0) / 36));
+  const cheirality = Math.max(0.05, Math.min(1, Number(pair.relativePose?.cheiralityRatio) || 0));
+  const epipolarQuality = 1 / (1 + Math.max(0, Number(pair.medianEpipolarError) || 0));
+  return inlierQuality * inlierSupport * cheirality * epipolarQuality;
+}
+
+/**
+ * Reconcile reliable relative poses into a globally consistent camera graph.
+ * Translation has no metric scale, so each edge contributes a unit baseline;
+ * the resulting camera positions are explicitly arbitrary-scale diagnostics.
+ */
+export function optimizeCameraPoseGraph(pairResults, viewCount, options = {}) {
+  if (!Array.isArray(pairResults) || !Number.isInteger(viewCount) || viewCount < 2 || viewCount > 8) {
+    throw new TypeError('Pose-graph refinement requires pair results and between 2 and 8 views.');
+  }
+  const edges = pairResults.filter((pair) => pair?.reliable
+    && Number.isInteger(pair.fromIndex) && Number.isInteger(pair.toIndex)
+    && pair.fromIndex >= 0 && pair.toIndex >= 0 && pair.fromIndex < viewCount && pair.toIndex < viewCount
+    && pair.fromIndex !== pair.toIndex
+    && isRotationMatrix(pair.relativePose?.rotation)
+    && Array.isArray(pair.relativePose?.translationDirection)
+    && pair.relativePose.translationDirection.length === 3
+    && pair.relativePose.translationDirection.every(Number.isFinite)
+    && Math.hypot(...pair.relativePose.translationDirection) > 1e-8)
+    .map((pair) => ({
+      from: pair.fromIndex,
+      to: pair.toIndex,
+      rotation: pair.relativePose.rotation,
+      translation: normalize3(pair.relativePose.translationDirection),
+      weight: cameraEdgeWeight(pair),
+      pair
+    }));
+
+  const adjacency = Array.from({ length: viewCount }, () => []);
+  for (const edge of edges) {
+    adjacency[edge.from].push({ edge, neighbor: edge.to, forward: true });
+    adjacency[edge.to].push({ edge, neighbor: edge.from, forward: false });
+  }
+
+  const rotations = Array.from({ length: viewCount }, () => null);
+  const componentIds = Array(viewCount).fill(-1);
+  const componentAnchors = [];
+  let componentCount = 0;
+  for (let start = 0; start < viewCount; start += 1) {
+    if (componentIds[start] !== -1) continue;
+    const component = componentCount++;
+    componentAnchors.push(start);
+    componentIds[start] = component;
+    rotations[start] = identity(3);
+    const queue = [start];
+    for (let head = 0; head < queue.length; head += 1) {
+      const current = queue[head];
+      for (const link of adjacency[current]) {
+        if (componentIds[link.neighbor] !== -1) continue;
+        const relative = link.forward ? link.edge.rotation : transpose3(link.edge.rotation);
+        rotations[link.neighbor] = multiply3(relative, rotations[current]);
+        componentIds[link.neighbor] = component;
+        queue.push(link.neighbor);
+      }
+    }
+  }
+
+  const anchors = new Set(componentAnchors);
+  const iterations = Math.max(1, Math.min(40, Math.floor(options.iterations ?? 16)));
+  for (let iteration = 0; iteration < iterations; iteration += 1) {
+    const next = rotations.map((rotation) => rotation);
+    for (let view = 0; view < viewCount; view += 1) {
+      if (anchors.has(view) || !adjacency[view].length) continue;
+      const candidates = [];
+      for (const link of adjacency[view]) {
+        const neighborRotation = rotations[link.neighbor];
+        if (!neighborRotation) continue;
+        const relative = link.forward ? transpose3(link.edge.rotation) : link.edge.rotation;
+        const candidate = multiply3(relative, neighborRotation);
+        const residual = rotationErrorRadians(candidate, rotations[view]);
+        const robust = residual <= 0.22 ? 1 : 0.22 / Math.max(residual, 1e-9);
+        candidates.push({ matrix: candidate, weight: link.edge.weight * robust });
+      }
+      if (!candidates.length) continue;
+      const average = Array.from({ length: 3 }, () => [0, 0, 0]);
+      let totalWeight = 0;
+      for (const candidate of candidates) {
+        totalWeight += candidate.weight;
+        for (let row = 0; row < 3; row += 1) for (let column = 0; column < 3; column += 1) {
+          average[row][column] += candidate.matrix[row][column] * candidate.weight;
+        }
+      }
+      if (totalWeight > 1e-8) next[view] = projectRotation(average);
+    }
+    for (let view = 0; view < viewCount; view += 1) rotations[view] = next[view];
+  }
+
+  // Convert each relative translation to a world-space camera-centre direction.
+  for (const edge of edges) {
+    const centerInFrom = multiplyVector(transpose3(edge.rotation), edge.translation).map((value) => -value);
+    edge.worldDirection = normalize3(multiplyVector(transpose3(rotations[edge.from]), centerInFrom));
+  }
+
+  const positions = Array.from({ length: viewCount }, () => [0, 0, 0]);
+  const irlsIterations = Math.max(1, Math.min(12, Math.floor(options.translationIterations ?? 5)));
+  for (let component = 0; component < componentCount; component += 1) {
+    const members = componentIds.map((id, index) => id === component ? index : -1).filter((index) => index >= 0);
+    if (members.length < 2) continue;
+    const anchor = componentAnchors[component];
+    const variableViews = members.filter((index) => index !== anchor);
+    const variableIndex = new Map(variableViews.map((view, index) => [view, index]));
+    const componentEdges = edges.filter((edge) => componentIds[edge.from] === component && componentIds[edge.to] === component);
+    let weights = componentEdges.map((edge) => edge.weight);
+    let solution = null;
+    for (let iteration = 0; iteration < irlsIterations; iteration += 1) {
+      const normal = Array.from({ length: variableViews.length }, () => Array(variableViews.length).fill(0));
+      const rhs = Array.from({ length: 3 }, () => Array(variableViews.length).fill(0));
+      for (let edgeIndex = 0; edgeIndex < componentEdges.length; edgeIndex += 1) {
+        const edge = componentEdges[edgeIndex];
+        const a = variableIndex.get(edge.from);
+        const b = variableIndex.get(edge.to);
+        const weight = weights[edgeIndex];
+        if (a !== undefined) normal[a][a] += weight;
+        if (b !== undefined) normal[b][b] += weight;
+        if (a !== undefined && b !== undefined) {
+          normal[a][b] -= weight;
+          normal[b][a] -= weight;
+        }
+        for (let axis = 0; axis < 3; axis += 1) {
+          if (a !== undefined) rhs[axis][a] -= weight * edge.worldDirection[axis];
+          if (b !== undefined) rhs[axis][b] += weight * edge.worldDirection[axis];
+        }
+      }
+      const solvedAxes = rhs.map((values) => solveDenseSystem(normal, values));
+      if (solvedAxes.some((axis) => !axis)) break;
+      solution = variableViews.map((_, index) => [solvedAxes[0][index], solvedAxes[1][index], solvedAxes[2][index]]);
+      for (let index = 0; index < variableViews.length; index += 1) positions[variableViews[index]] = solution[index];
+      for (let edgeIndex = 0; edgeIndex < componentEdges.length; edgeIndex += 1) {
+        const edge = componentEdges[edgeIndex];
+        const delta = positions[edge.to].map((value, axis) => value - positions[edge.from][axis]);
+        const residual = Math.hypot(...delta.map((value, axis) => value - edge.worldDirection[axis]));
+        const huber = residual > 0.35 ? 0.35 / residual : 1;
+        weights[edgeIndex] = edge.weight * huber;
+      }
+    }
+  }
+
+  const edgeDiagnostics = edges.map((edge) => {
+    const expectedRotation = multiply3(rotations[edge.to], transpose3(rotations[edge.from]));
+    const rotationErrorDegrees = rotationErrorRadians(expectedRotation, edge.rotation) * 180 / Math.PI;
+    const delta = positions[edge.to].map((value, axis) => value - positions[edge.from][axis]);
+    const translationLength = Math.hypot(...delta);
+    const translationDirectionErrorDegrees = translationLength > 1e-8
+      ? Math.acos(Math.max(-1, Math.min(1, dot3(normalize3(delta), edge.worldDirection)))) * 180 / Math.PI
+      : null;
+    return {
+      fromIndex: edge.from,
+      toIndex: edge.to,
+      weight: edge.weight,
+      rotationErrorDegrees,
+      translationDirectionErrorDegrees
+    };
+  });
+  const rotationErrors = edgeDiagnostics.map((edge) => edge.rotationErrorDegrees).filter(Number.isFinite);
+  const translationErrors = edgeDiagnostics.map((edge) => edge.translationDirectionErrorDegrees).filter(Number.isFinite);
+  const connectedViewCount = componentIds.filter((component, index) => adjacency[index].length > 0).length;
+  return {
+    viewCount,
+    edgeCount: edges.length,
+    connectedComponentCount: componentCount,
+    connectedViewCount,
+    arbitraryTranslationScale: true,
+    refinedIterations: iterations,
+    translationIterations: irlsIterations,
+    meanRotationErrorDegrees: rotationErrors.length ? rotationErrors.reduce((sum, value) => sum + value, 0) / rotationErrors.length : null,
+    maxRotationErrorDegrees: rotationErrors.length ? Math.max(...rotationErrors) : null,
+    meanTranslationDirectionErrorDegrees: translationErrors.length ? translationErrors.reduce((sum, value) => sum + value, 0) / translationErrors.length : null,
+    maxTranslationDirectionErrorDegrees: translationErrors.length ? Math.max(...translationErrors) : null,
+    cameras: rotations.map((rotation, index) => ({
+      viewIndex: index,
+      component: componentIds[index],
+      connected: adjacency[index].length > 0,
+      rotationWorldToCamera: rotation,
+      positionWorld: positions[index]
+    })),
+    edgeDiagnostics
+  };
+}
+
 const angleGap = (a, b) => { const d = Math.abs(((a - b) % 360 + 360) % 360); return Math.min(d, 360 - d); };
 
-/** Match consecutive turntable views and estimate a relative pose for each pair. */
+/** Match every unordered turntable-view pair and reconcile reliable relative poses. */
 export async function analyzeMultiViewGeometry(views, options = {}) {
   if (!Array.isArray(views) || views.length < 2 || views.length > 8) throw new RangeError('Camera geometry analysis requires between 2 and 8 real views.');
   const detected = [];
@@ -350,15 +581,40 @@ export async function analyzeMultiViewGeometry(views, options = {}) {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
   const ordered = views.map((view, index) => ({ view, index, angle: Number(view.angleDegrees ?? 0) })).sort((a, b) => a.angle - b.angle);
-  const pairs = []; const seen = new Set();
-  for (let i = 0; i < (ordered.length === 2 ? 1 : ordered.length); i += 1) {
-    const a = ordered[i]; const b = ordered[(i + 1) % ordered.length];
-    const key = [Math.min(a.index, b.index), Math.max(a.index, b.index)].join(':');
-    if (seen.has(key)) continue; seen.add(key); pairs.push({ a, b, gap: angleGap(a.angle, b.angle) });
+  const adjacentKeys = new Set();
+  for (let index = 0; index < ordered.length; index += 1) {
+    const a = ordered[index];
+    const b = ordered[(index + 1) % ordered.length];
+    adjacentKeys.add([Math.min(a.index, b.index), Math.max(a.index, b.index)].join(':'));
+  }
+  // Check every unordered pair, not just neighbours. A view may have useful
+  // overlap with a non-adjacent image even when its closest angular neighbour
+  // has a radically different visible surface.
+  const pairs = [];
+  for (let first = 0; first < views.length; first += 1) {
+    for (let second = first + 1; second < views.length; second += 1) {
+      const a = { view: views[first], index: first, angle: Number(views[first].angleDegrees ?? 0) };
+      const b = { view: views[second], index: second, angle: Number(views[second].angleDegrees ?? 0) };
+      const key = `${first}:${second}`;
+      pairs.push({ a, b, gap: angleGap(a.angle, b.angle), adjacent: adjacentKeys.has(key) });
+    }
   }
   const pairResults = [];
   for (let i = 0; i < pairs.length; i += 1) {
-    const pair = pairs[i]; const matches = matchBriefFeatures(detected[pair.a.index], detected[pair.b.index]);
+    const pair = pairs[i];
+    const firstFeatures = detected[pair.a.index];
+    const secondFeatures = detected[pair.b.index];
+    let matches = matchBriefFeatures(firstFeatures, secondFeatures, {
+      ratio: options.matchRatio ?? 0.88,
+      maxDistance: options.maxDescriptorDistance ?? 96
+    });
+    // Relax descriptor filtering only when the strict pass is too small to fit
+    // a fundamental matrix. RANSAC still rejects geometrically inconsistent
+    // candidates, so low-texture views get a chance without trusting raw matches.
+    if (matches.length < 8) {
+      const relaxed = matchBriefFeatures(firstFeatures, secondFeatures, { ratio: 0.94, maxDistance: 116 });
+      if (relaxed.length > matches.length) matches = relaxed;
+    }
     const fit = estimateFundamentalMatrixRansac(matches, { iterations: options.ransacIterations ?? 90, threshold: options.epipolarThreshold ?? 2.8 });
     const pose = fit ? estimateRelativeCameraPose(fit.matrix, fit.inliers, { width: pair.a.view.width, height: pair.a.view.height, focalScale: options.focalScale ?? 1.2 }) : null;
     const reliable = Boolean(fit && pose && fit.inlierCount >= 10 && fit.inlierRatio >= 0.22 && pose.cheiralityRatio >= 0.55);
@@ -366,6 +622,8 @@ export async function analyzeMultiViewGeometry(views, options = {}) {
       fromIndex: pair.a.index, toIndex: pair.b.index,
       fromDirection: pair.a.view.direction ?? null, toDirection: pair.b.view.direction ?? null,
       angularGapDegrees: pair.gap,
+      adjacent: pair.adjacent,
+      pairType: pair.adjacent ? 'adjacent' : 'loop-closure-candidate',
       featureCountFrom: detected[pair.a.index].length, featureCountTo: detected[pair.b.index].length,
       matchCount: matches.length, inlierCount: fit?.inlierCount ?? 0, inlierRatio: fit?.inlierRatio ?? 0,
       medianEpipolarError: fit?.medianError ?? null, reliable,
@@ -376,14 +634,23 @@ export async function analyzeMultiViewGeometry(views, options = {}) {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
   const reliablePairCount = pairResults.filter((pair) => pair.reliable).length;
+  const reliableAdjacentPairCount = pairResults.filter((pair) => pair.reliable && pair.adjacent).length;
+  const poseGraph = optimizeCameraPoseGraph(pairResults, views.length, options.poseGraphOptions);
   return {
-    viewCount: views.length, detectedFeatureCounts: detected.map((features) => features.length),
-    pairResults, pairCount: pairResults.length, reliablePairCount,
+    viewCount: views.length,
+    detectedFeatureCounts: detected.map((features) => features.length),
+    pairResults,
+    pairCount: pairResults.length,
+    adjacentPairCount: pairResults.filter((pair) => pair.adjacent).length,
+    reliablePairCount,
+    reliableAdjacentPairCount,
     totalMatches: pairResults.reduce((sum, pair) => sum + pair.matchCount, 0),
-    readyForDepthFusion: reliablePairCount >= Math.min(2, pairResults.length),
+    poseGraph,
+    readyForDepthFusion: reliablePairCount >= Math.min(2, pairResults.length)
+      && poseGraph.connectedComponentCount === 1 && poseGraph.connectedViewCount >= Math.min(3, views.length),
     status: reliablePairCount ? 'partial-camera-geometry' : 'weak-feature-overlap',
     limitations: [
-      'Relative camera poses use an initialized focal-length prior and are not globally bundle-adjusted.',
+      'Relative camera poses use an initialized focal-length prior; the pose graph reconciles pairwise rotations and arbitrary-scale translation directions but is not landmark bundle adjustment.',
       'Sparse matches do not yet change the visual-hull surface or create dense depth maps.',
       'Repeated patterns, large viewpoint changes, flat regions, and stylized artwork can produce ambiguous correspondences.'
     ]

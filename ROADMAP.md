@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified.
 
-**Current application baseline:** `v0.4.0` — eight-angle 45° turntable slots, edge-aware automatic background extraction, sRGB-correct viewer/export colors, and a first local camera-geometry stage using FAST/BRIEF correspondences, RANSAC epipolar checks, and relative two-view pose estimates. Global bundle adjustment and depth fusion remain unfinished.
+**Current application baseline:** `v0.4.1` — eight-angle 45° turntable slots, edge-aware automatic background extraction, sRGB-correct viewer/export colors, adaptive all-pairs FAST/BRIEF matching, robust epipolar checks, and global camera pose-graph consistency refinement. Landmark bundle adjustment and depth fusion remain unfinished.
 
 ## Completed — v0.1.x foundation
 
@@ -54,18 +54,20 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Keep the four-view minimum workflow while recommending diagonal views for a tighter silhouette envelope.
 - [x] Add deterministic tests for eight slots, filename inference, view mirroring, and eight-angle normalization.
 
-## In progress — v0.4.0: feature matching and camera geometry
+## Completed — v0.4.x: feature matching and camera pose graph
 
 - [x] Local FAST-9 corner detection and oriented BRIEF descriptors on foreground pixels.
-- [x] Mutual nearest-neighbor descriptor matching across adjacent angular views.
+- [x] Adaptive mutual nearest-neighbor descriptor matching across every unordered view pair, including loop-closure candidates.
 - [x] Normalized eight-point fundamental-matrix estimation with deterministic RANSAC and Sampson-error filtering.
 - [x] Pinhole intrinsics initialization from an explicit focal-length prior.
 - [x] Essential-matrix decomposition with positive-depth selection for relative rotation and translation direction.
 - [x] Per-pair feature, inlier, epipolar-error, and pose-confidence diagnostics in the reconstruction status.
-- [ ] Camera graph consistency checks and global bundle-adjustment refinement.
+- [x] Camera graph consistency checks across all reliable relative-pose links.
+- [x] Robust global rotation averaging and arbitrary-scale translation-direction graph refinement with loop-closure residual diagnostics.
+- [ ] Landmark-based global bundle adjustment with shared 3D feature tracks and reprojection-error minimization.
 - [ ] Feed calibrated camera geometry into the reconstruction volume rather than diagnostics only.
 
-## Upcoming — v0.5.0: depth fusion and more recognizable shape
+## Upcoming — v0.5.0: dense depth fusion and more recognizable shape
 
 - [ ] Multi-view depth estimation from calibrated view pairs, confidence handling, occlusion checks, and filtering.
 - [ ] Depth-map fusion into a consistent object-space representation.
@@ -83,7 +85,7 @@ This document records implementation status. Move an item to **Completed** only 
 ## Scope guardrails
 
 - A visual hull is not a photogrammetry or semantic body-reconstruction solution and cannot infer unseen concavities.
-- v0.4 camera matching is a sparse geometry foundation. It can reject weak correspondences and estimate pairwise pose, but without bundle adjustment and dense depth fusion it does not reconstruct facial features, hair strands, or separate arm surfaces.
+- v0.4 camera geometry now checks graph consistency and refines relative poses, but translation scale remains arbitrary and shared 3D landmarks are not bundle-adjusted. It does not yet reconstruct facial features, hair strands, or separate arm surfaces.
 - A mirrored view assumes bilateral symmetry; it cannot reveal asymmetrical unseen geometry.
 - Background removal is edge-aware color processing, not semantic segmentation; difficult or touching boundaries may still need optional correction.
 - Surface smoothing reduces voxel stair-stepping but does not add real observed detail.

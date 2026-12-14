@@ -470,8 +470,11 @@ async function runReconstruction() {
           direction: directions[index]
         })),
         {
-          maxFeatures: window.innerWidth < 700 ? 160 : 240,
-          ransacIterations: window.innerWidth < 700 ? 60 : 90,
+          maxFeatures: window.innerWidth < 700 ? 260 : 420,
+          threshold: window.innerWidth < 700 ? 12 : 14,
+          matchRatio: 0.90,
+          maxDescriptorDistance: 100,
+          ransacIterations: window.innerWidth < 700 ? 70 : 110,
           onProgress: ({ message }) => setStatus(message)
         }
       );
@@ -500,10 +503,13 @@ async function runReconstruction() {
     const mirrorMessage = mirroredSide
       ? ` The ${mirroredSide.direction} view was mirrored from your ${directions[mirroredSide.sourceIndex]} photo.`
       : '';
+    const graph = cameraGeometry?.poseGraph;
     const geometryMessage = cameraGeometry
-      ? ` Camera matching: ${cameraGeometry.reliablePairCount}/${cameraGeometry.pairCount} adjacent pairs produced a reliable relative-pose estimate; ${cameraGeometry.totalMatches} candidate matches.`
+      ? ` Camera matching: ${cameraGeometry.reliablePairCount}/${cameraGeometry.pairCount} all-view pairs reliable (${cameraGeometry.reliableAdjacentPairCount}/${cameraGeometry.adjacentPairCount} adjacent); ${cameraGeometry.totalMatches} candidate matches. ${graph?.connectedViewCount ?? 0}/${cameraGeometry.viewCount} views connected in ${graph?.connectedComponentCount ?? cameraGeometry.viewCount} camera components.`
       : ' Camera geometry was unavailable; the visual-hull fallback was used.';
-    setStatus(`Model ready from ${mesh.effectiveViewCount} directional silhouettes. Drag to inspect and export.${mirrorMessage}${geometryMessage} Sparse camera geometry is not yet fused into the surface.`);
+    const graphError = Number.isFinite(graph?.meanRotationErrorDegrees)
+      ? ` Mean pose-graph rotation residual ${graph.meanRotationErrorDegrees.toFixed(1)}°.` : '';
+    setStatus(`Model ready from ${mesh.effectiveViewCount} directional silhouettes. Drag to inspect and export.${mirrorMessage}${geometryMessage}${graphError} Camera poses are diagnostic only; depth is not yet fused into the surface.`);
   } catch (error) {
     elements.modelState.textContent = 'RECONSTRUCTION FAILED';
     elements.meshStats.textContent = 'No mesh';

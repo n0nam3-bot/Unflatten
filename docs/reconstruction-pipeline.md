@@ -1,4 +1,4 @@
-# Unflatten reconstruction pipeline — v0.4.0
+# Unflatten reconstruction pipeline — v0.4.1
 
 ## Eight-angle directional silhouette visual hull
 
@@ -14,13 +14,13 @@ Unflatten builds a solid visual-hull approximation from explicit turntable direc
 8. **Mesh and soften.** Emit exposed voxel faces with shared grid-corner vertices and apply Taubin smoothing to soften voxel stair-steps.
 9. **Color and export.** Sample the best-aligned real photograph for each exposed surface. Keep source colors in sRGB for OBJ vertex-color extensions and convert to linear-light RGB at the Three.js / GLB boundary.
 
-## Camera geometry foundation (v0.4.0)
+## Camera geometry and pose-graph refinement (v0.4.0–v0.4.1)
 
-After automatic masks are prepared, real views are downsampled and analyzed independently of the silhouette mesh. FAST-9 corners are detected only when their local patch is foreground; each keypoint receives a rotation-aware 128-bit BRIEF descriptor. Adjacent angular views are matched with mutual nearest-neighbor checks, a descriptor-distance cap, and a Lowe-style ratio test.
+After automatic masks are prepared, real views are downsampled and analyzed independently of the silhouette mesh. FAST-9 corners are detected only when their local patch is foreground; each keypoint receives a rotation-aware 128-bit BRIEF descriptor. All unordered image pairs are matched, including non-adjacent loop-closure candidates. Mutual nearest-neighbor checks, descriptor-distance limits, and a ratio test are used; if a strict pass is too sparse, one controlled relaxed pass adds candidates that must still pass RANSAC.
 
 Pairs with at least eight candidate matches are passed to a normalized eight-point fundamental-matrix fit. Deterministic RANSAC filters correspondences using Sampson error; the matrix is rank-two constrained before refinement. A pinhole intrinsics prior assumes square pixels, a centered principal point, and focal length equal to 1.2 times the longer image dimension. The essential matrix is decomposed into relative rotation / translation-direction hypotheses, and positive-depth triangulation chooses the best two-view solution.
 
-The app reports feature counts, candidate matches, epipolar inliers, and whether the pair has a sufficiently consistent relative pose. This is deliberately a diagnostic / preparation layer: pairwise poses are not yet reconciled by global bundle adjustment and do not yet change the visual-hull mesh. Weak geometry never blocks the silhouette fallback.
+The app reports feature counts, candidate matches, epipolar inliers, relative-pose confidence, and camera-graph connectivity. Reliable edges are reconciled using robust rotation averaging plus a weighted least-squares translation-direction graph with outlier-resistant reweighting. Translation scale is arbitrary and is not a metric reconstruction. This is still a diagnostic / preparation layer: it does not optimize shared 3D landmarks, produce dense depth, or change the visual-hull mesh. Weak geometry never blocks the silhouette fallback.
 
 ## Capture guidance
 
@@ -40,7 +40,7 @@ Background removal is edge-connected color segmentation, not semantic segmentati
 
 ## Limitations
 
-- No globally bundle-adjusted camera rig, precise intrinsic calibration, camera elevation, or lens-distortion correction. Current relative poses use an approximate focal-length prior.
+- No landmark-based bundle adjustment, metric translation scale, precise intrinsic calibration, camera elevation, or lens-distortion correction. Current relative poses use an approximate focal-length prior; graph translation coordinates are arbitrary-scale diagnostics.
 - A mirrored view assumes bilateral symmetry.
 - Eight silhouettes constrain only an outer visual hull; they cannot infer joints, fingers, facial depth, muscle contours, hidden concavities, or semantic human anatomy. Sparse camera matches are not yet fused into dense depth or the mesh.
 - Stylized illustrations from different angles may not be geometrically consistent. Additional views help only when they show the same object at matching scale and alignment.

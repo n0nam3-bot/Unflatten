@@ -105,6 +105,7 @@ function validateHtml(html, htmlPath) {
 async function validateModuleExports() {
   const expected = [
     ['src/core/reconstructor.js', ['reconstructFromImages', 'getReconstructionStages', 'estimateModelDimensions', 'selectFacingView']],
+    ['src/core/camera-geometry.js', ['detectBriefFeatures', 'matchBriefFeatures', 'estimateFundamentalMatrixRansac', 'estimateRelativeCameraPose', 'analyzeMultiViewGeometry', 'optimizeCameraPoseGraph']],
     ['src/utils/image-processing.js', ['createSilhouetteMask', 'prepareViewSilhouettes', 'cleanSilhouetteMask', 'getMaskBounds', 'mirrorSilhouetteView', 'createBorderBackgroundMask']],
     ['src/utils/photo-collection.js', ['mergePhotoFiles', 'removePhotoAt', 'createNextViewAngle', 'normalizeViewAngles', 'inferViewDirectionFromFilename']],
     ['src/utils/mesh-exporters.js', ['meshToOBJ', 'createBufferGeometry', 'downloadOBJ', 'downloadGLB', 'srgbToLinearChannel', 'srgbColorsToLinear']]
@@ -124,7 +125,7 @@ async function runTests() {
   } catch (error) { fail(`Silhouette cleanup tests failed: ${error.stack || error.message}`); }
   try {
     const { runPhotoCollectionTests } = await import('./photo-collection.test.js');
-    const result = runPhotoCollectionTests();
+    const result = await runPhotoCollectionTests();
     console.log(`✓ Photo collection and directional slot tests passed (${result.directions.join(', ')}).`);
   } catch (error) { fail(`Photo collection unit tests failed: ${error.stack || error.message}`); }
   try {

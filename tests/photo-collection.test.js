@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { runCameraGeometryTests } from './camera-geometry.test.js';
+import { runCameraGeometryIntegrationTests, runCameraGeometryTests } from './camera-geometry.test.js';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -14,7 +14,7 @@ import {
   removePhotoAt
 } from '../src/utils/photo-collection.js';
 
-export function runPhotoCollectionTests() {
+export async function runPhotoCollectionTests() {
   const first = { name: 'front.jpg', size: 1200, lastModified: 10, type: 'image/jpeg' };
   const second = { name: 'side.png', size: 2400, lastModified: 20, type: 'image/png' };
   const third = { name: 'back.webp', size: 3600, lastModified: 30, type: 'image/webp' };
@@ -96,9 +96,11 @@ export function runPhotoCollectionTests() {
   assert.throws(() => normalizeViewAngles(9, null), /between 2 and 8/);
 
   const cameraGeometry = runCameraGeometryTests();
+  const cameraIntegration = await runCameraGeometryIntegrationTests();
 
   return {
     cameraGeometry,
+    cameraIntegration,
     appendedPhotos: secondPick.addedCount,
     directions: VIEW_DIRECTIONS.map((view) => view.id),
     supportedViews: VIEW_DIRECTIONS.length,
