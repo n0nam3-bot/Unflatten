@@ -24,79 +24,108 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Check out main
+      - name: Check out the triggering main commit
         uses: actions/checkout@v7.0.1
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 1
 
       - name: Validate and extract direct-child upload ZIPs
         shell: bash
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          archives=(uploads/*.zip)
-          if (( ${#archives[@]} == 0 )); then
-            echo "No upload ZIPs found; continuing with the current main snapshot."
-          else
-            printf 'Upload ZIPs selected:\n'
-            printf ' - %s\n' "${archives[@]}"
-            for archive in "${archives[@]}"; do
-              echo "Validating and extracting: ${archive}"
-              python3 - "$archive" "$GITHUB_WORKSPACE" <<'PY'
-          import os
+          python3 - "$GITHUB_WORKSPACE" "$RUNNER_TEMP/upload-manifest.json" <<'PY'
+          import json
           import pathlib
+          import re
           import shutil
           import stat
           import sys
           import zipfile
 
-          archive = pathlib.Path(sys.argv[1])
-          root = pathlib.Path(sys.argv[2]).resolve()
-          max_files = 20000
+          root = pathlib.Path(sys.argv[1]).resolve()
+          manifest_path = pathlib.Path(sys.argv[2])
+          archives = sorted((root / "uploads").glob("*.zip")) if (root / "uploads").is_dir() else []
+          records = []
+          max_entries = 20000
           max_uncompressed = 512 * 1024 * 1024
-          seen = set()
-          total = 0
 
-          with zipfile.ZipFile(archive) as bundle:
-              members = bundle.infolist()
-              if len(members) > max_files:
-                  raise SystemExit(f"Archive has too many entries: {len(members)}")
-              for member in members:
-                  name = member.filename
-                  if not name or "\\" in name or "\x00" in name:
-                      raise SystemExit(f"Unsafe ZIP path: {name!r}")
-                  relative = pathlib.PurePosixPath(name)
-                  if relative.is_absolute() or any(part in ("", ".", "..") for part in relative.parts):
-                      raise SystemExit(f"Unsafe ZIP path: {name!r}")
-                  if relative.parts and relative.parts[0] == ".git":
-                      raise SystemExit(f"Archive may not modify Git metadata: {name}")
-                  mode = (member.external_attr >> 16) & 0o170000
-                  if mode == stat.S_IFLNK:
-                      raise SystemExit(f"Symbolic links are not permitted in upload ZIPs: {name}")
-                  if name in seen:
-                      raise SystemExit(f"Duplicate ZIP entry: {name}")
-                  seen.add(name)
-                  total += member.file_size
-                  if total > max_uncompressed:
-                      raise SystemExit("Archive exceeds the 512 MiB uncompressed safety limit")
-                  destination = (root / pathlib.Path(*relative.parts)).resolve()
-                  try:
-                      destination.relative_to(root)
-                  except ValueError:
-                      raise SystemExit(f"ZIP path escapes repository root: {name}")
-                  if member.is_dir():
-                      destination.mkdir(parents=True, exist_ok=True)
-                      continue
-                  destination.parent.mkdir(parents=True, exist_ok=True)
-                  with bundle.open(member, "r") as source, destination.open("wb") as target:
-                      shutil.copyfileobj(source, target, length=1024 * 1024)
-          print(f"Extracted {len(seen)} entries ({total:,} uncompressed bytes).")
+          if not archives:
+              print("No direct-child uploads/*.zip archives found; snapshotting the current repository.")
+
+          for archive in archives:
+              print(f"Validating archive: {archive.name}")
+              seen = set()
+              extracted_files = []
+              folder_groups = set()
+              total_size = 0
+              with zipfile.ZipFile(archive, "r") as bundle:
+                  members = bundle.infolist()
+                  if len(members) > max_entries:
+                      raise SystemExit(f"{archive.name}: exceeds {max_entries} ZIP entries")
+
+                  for member in members:
+                      name = member.filename
+                      if not name or "\\" in name or "\x00" in name:
+                          raise SystemExit(f"{archive.name}: invalid ZIP path {name!r}")
+                      trimmed = name[:-1] if name.endswith("/") else name
+                      parts = trimmed.split("/")
+                      if name.startswith("/") or any(part in ("", ".", "..") for part in parts):
+                          raise SystemExit(f"{archive.name}: unsafe ZIP path {name!r}")
+                      if ".git" in parts:
+                          raise SystemExit(f"{archive.name}: Git metadata cannot be overwritten ({name})")
+                      if parts[0] == "uploads" and name.lower().endswith(".zip"):
+                          raise SystemExit(f"{archive.name}: nested upload ZIPs are not allowed ({name})")
+                      if name in seen:
+                          raise SystemExit(f"{archive.name}: duplicate ZIP entry {name!r}")
+                      seen.add(name)
+
+                      mode = (member.external_attr >> 16) & 0o170000
+                      if mode == stat.S_IFLNK:
+                          raise SystemExit(f"{archive.name}: symbolic links are not allowed ({name})")
+                      total_size += member.file_size
+                      if total_size > max_uncompressed:
+                          raise SystemExit(f"{archive.name}: exceeds the 512 MiB uncompressed limit")
+
+                      destination = (root / pathlib.Path(*parts)).resolve()
+                      try:
+                          destination.relative_to(root)
+                      except ValueError:
+                          raise SystemExit(f"{archive.name}: ZIP path escapes the repository ({name})")
+
+                      if member.is_dir():
+                          destination.mkdir(parents=True, exist_ok=True)
+                          continue
+
+                      destination.parent.mkdir(parents=True, exist_ok=True)
+                      with bundle.open(member, "r") as source, destination.open("wb") as target:
+                          shutil.copyfileobj(source, target, length=1024 * 1024)
+                      extracted_files.append("/".join(parts))
+                      parent_parts = parts[:-1]
+                      folder_group = "/".join(parent_parts[:2]) if len(parent_parts) >= 2 else (parent_parts[0] if parent_parts else "(repository root)")
+                      folder_groups.add(folder_group)
+
+              version_match = re.search(r"(?<!\d)v?(\d+\.\d+\.\d+)(?!\d)", archive.stem, re.IGNORECASE)
+              version = version_match.group(1) if version_match else "unversioned"
+              slug = archive.stem
+              if version_match:
+                  slug = archive.stem[version_match.end():].lstrip("-_. ")
+              slug = re.sub(r"[^A-Za-z0-9-]+", "-", slug).strip("-") or "upload"
+              records.append({
+                  "archive": archive.name,
+                  "version": version,
+                  "slug": slug,
+                  "files": sorted(extracted_files),
+                  "folders": sorted(folder_groups),
+                  "uncompressed_bytes": total_size,
+              })
+              print(f"Extracted {len(extracted_files)} files from {archive.name} ({total_size:,} bytes).")
+
+          manifest_path.write_text(json.dumps({"archives": records}, indent=2) + "\n", encoding="utf-8")
+          print(f"Upload manifest created for {len(records)} archive(s).")
           PY
-            done
-          fi
 
-      - name: Package extracted repository snapshot
+      - name: Package the extracted repository snapshot
         shell: bash
         run: |
           set -euo pipefail
@@ -107,12 +136,15 @@ jobs:
             --exclude='./temp' \
             -C "$GITHUB_WORKSPACE" .
           test -s "$RUNNER_TEMP/unflatten-source.tar.gz"
+          test -s "$RUNNER_TEMP/upload-manifest.json"
 
-      - name: Upload source snapshot for the audit stage
+      - name: Upload source snapshot and ZIP provenance
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: unflatten-source
-          path: ${{ runner.temp }}/unflatten-source.tar.gz
+          name: unflatten-source-snapshot
+          path: |
+            ${{ runner.temp }}/unflatten-source.tar.gz
+            ${{ runner.temp }}/upload-manifest.json
           if-no-files-found: error
           retention-days: 1
 
@@ -123,13 +155,15 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
+    outputs:
+      commit_sha: ${{ steps.commit.outputs.commit_sha }}
     steps:
-      - name: Check out main for the validated commit
+      - name: Check out the triggering main commit
         uses: actions/checkout@v7.0.1
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
-          # A PAT with workflow-file write permission is required only when an upload changes this workflow.
+          # Required only when an uploaded ZIP changes this workflow file.
           token: ${{ secrets.UNFLATTEN_PAT || github.token }}
 
       - name: Set up Node.js
@@ -137,27 +171,35 @@ jobs:
         with:
           node-version: 24
 
-      - name: Download extracted source snapshot
+      - name: Download the Upload stage snapshot
         uses: actions/download-artifact@v8.0.2
         with:
-          name: unflatten-source
-          path: ${{ runner.temp }}/unflatten-transfer
+          name: unflatten-source-snapshot
+          path: ${{ runner.temp }}/unflatten-upload
 
-      - name: Restore the exact extracted snapshot
+      - name: Restore the exact extracted repository snapshot
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/unflatten-source"
-          tar -xzf "$RUNNER_TEMP/unflatten-transfer/unflatten-source.tar.gz" -C "$RUNNER_TEMP/unflatten-source"
-          rsync -a --delete --exclude='.git/' --exclude='temp/' "$RUNNER_TEMP/unflatten-source/" "$GITHUB_WORKSPACE/"
+          tar -xzf "$RUNNER_TEMP/unflatten-upload/unflatten-source.tar.gz" -C "$RUNNER_TEMP/unflatten-source"
+          rsync -a --delete --exclude='.git/' --exclude='temp/' \
+            "$RUNNER_TEMP/unflatten-source/" "$GITHUB_WORKSPACE/"
+          test -f "$RUNNER_TEMP/unflatten-upload/upload-manifest.json"
 
-      - name: Regenerate file index and run full repository audit
-        shell: bash
-        run: |
-          set -euo pipefail
-          node tests/audit.js --update-file-index
+      - name: Prepare release versions and audit expectations
+        run: node scripts/prepare-audit.mjs
 
-      - name: Remove upload ZIPs only after the audit passes
+      - name: Apply idempotent compatibility patch
+        run: node scripts/apply-v048.mjs
+
+      - name: Regenerate FILE_INDEX independently
+        run: node scripts/regenerate-file-index.mjs
+
+      - name: Run the complete repository audit
+        run: node tests/audit-core.js
+
+      - name: Remove uploaded ZIPs after the full audit passes
         shell: bash
         run: |
           set -euo pipefail
@@ -165,25 +207,76 @@ jobs:
             find uploads -maxdepth 1 -type f -name '*.zip' -print -delete
           fi
 
-      - name: Commit the audited source and refreshed index
+      - name: Commit with source ZIP, version, and changed-folder references
+        id: commit
         shell: bash
         run: |
           set -euo pipefail
+          python3 - "$RUNNER_TEMP/unflatten-upload/upload-manifest.json" "$RUNNER_TEMP/commit-message.txt" <<'PY'
+          import json
+          import pathlib
+          import sys
+
+          manifest = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+          archives = manifest.get("archives", [])
+          versions = sorted({item.get("version", "unversioned") for item in archives})
+
+          if len(archives) == 1:
+              item = archives[0]
+              version = item.get("version", "unversioned")
+              slug = item.get("slug", "upload")
+              subject = f"Unflatten v{version} — {slug}"
+          elif archives:
+              version_label = ", ".join(f"v{value}" for value in versions)
+              subject = f"Unflatten uploads — {len(archives)} ZIPs ({version_label})"
+          else:
+              subject = "Unflatten — audited Pages refresh"
+
+          lines = ["[skip ci]", "", "Source ZIPs and affected repository folders:"]
+          if archives:
+              for item in archives:
+                  version = item.get("version", "unversioned")
+                  folders = item.get("folders", []) or ["(no files)"]
+                  lines.append(f"- {item['archive']} — v{version}")
+                  lines.append("  Folders: " + ", ".join(folders))
+                  lines.append(f"  Files extracted: {len(item.get('files', []))}")
+          else:
+              lines.append("- No ZIP archive was present; this was a manual audit/deploy run.")
+
+          package_path = pathlib.Path("package.json")
+          package_version = "unknown"
+          if package_path.exists():
+              package_version = json.loads(package_path.read_text(encoding="utf-8")).get("version", "unknown")
+          lines.extend([
+              "",
+              "Audit-generated metadata:",
+              "- FILE_INDEX.md regenerated independently.",
+              f"- index.html cache URLs synchronized to package.json v{package_version}.",
+              "- Full repository audit passed before this commit.",
+              "",
+              "Pipeline: Upload → Audit → Make Pages → Deploy Pages.",
+          ])
+          pathlib.Path(sys.argv[2]).write_text(subject + "\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
+          print(subject)
+          print("\n".join(lines))
+          PY
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           if git diff --cached --quiet; then
             echo "No repository changes to commit."
           else
-            git commit -m "[skip ci] chore: commit audited Unflatten upload"
+            git commit -F "$RUNNER_TEMP/commit-message.txt"
             if ! GIT_TERMINAL_PROMPT=0 git push origin HEAD:main; then
-              echo "::error::Validated files could not be pushed. Enable Actions read/write permissions. If the ZIP changes .github/workflows/, configure UNFLATTEN_PAT with workflow-file write access. The remote ZIP remains available for retry."
+              echo "::error::Validated changes could not be pushed. Enable Actions read/write permissions. If the ZIP changes .github/workflows/, configure UNFLATTEN_PAT with workflow-file write access. Uploaded ZIPs remain on main for retry."
               exit 1
             fi
           fi
+          echo "commit_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   make-pages:
-    name: Make Pages — assemble and upload the site artifact
+    name: Make Pages — assemble and upload the audited site
     needs: audit
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -191,16 +284,16 @@ jobs:
       contents: read
       pages: write
     steps:
-      - name: Check out the audited main commit
+      - name: Check out the exact audited commit
         uses: actions/checkout@v7.0.1
         with:
-          ref: main
+          ref: ${{ needs.audit.outputs.commit_sha }}
           fetch-depth: 1
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v6.0.0
 
-      - name: Assemble static Pages site
+      - name: Assemble the static Pages site
         shell: bash
         run: |
           set -euo pipefail
@@ -216,7 +309,7 @@ jobs:
           test -s _site/styles.css
           test -d _site/src
 
-      - name: Upload GitHub Pages artifact
+      - name: Upload the GitHub Pages artifact
         uses: actions/upload-pages-artifact@v5.0.0
         with:
           path: _site

@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified.
 
-**Current application baseline:** `v0.4.9` — the v0.4.8 reconstruction feature set plus a staged GitHub Actions release pipeline. Landmark bundle adjustment and depth fusion remain unfinished.
+**Current application baseline:** `v0.4.9` — the v0.4.8 reconstruction feature set plus a four-job GitHub Actions release pipeline with per-upload commit provenance. Landmark bundle adjustment and depth fusion remain unfinished.
 
 ## Completed — v0.4.8 multi-view color continuity
 
@@ -114,14 +114,24 @@ This document records implementation status. Move an item to **Completed** only 
 
 ## In progress — v0.4.9 staged GitHub Actions pipeline
 
-- [x] Separate Upload, Audit, Make Pages, and Deploy Pages into four jobs with explicit dependencies.
-- [x] Pass the extracted repository snapshot between Upload and Audit as a short-lived artifact.
-- [x] Keep upload ZIPs on `main` until the complete audit passes and the audited commit succeeds.
+- [x] Separate Upload, Audit, Make Pages, and Deploy Pages into four independent jobs with explicit `needs` dependencies.
+- [x] Pass the extracted repository snapshot and upload manifest between Upload and Audit as a short-lived artifact.
+- [x] Keep original ZIPs on `main` until the full audit passes; a failed Upload/Audit run cannot commit or delete them.
 - [x] Synchronize app-module and stylesheet cache checks against `package.json.version` rather than a hard-coded release number.
-- [x] Make file-index regeneration an independent script invoked before the full audit.
-- [x] Remove the audit's dependency on the deleted optional recovery workflow.
-- [x] Prevent the bot's audited commit from recursively triggering another upload run.
-- [ ] Verify all four jobs complete successfully on the first GitHub Actions run after this workflow is installed.
+- [x] Make file-index regeneration an independent script before the full repository audit.
+- [x] Remove any audit dependency on the deleted optional recovery workflow.
+- [x] Make Pages check out the exact audited commit SHA; gate Deploy Pages on the uploaded Pages artifact job.
+- [x] Generate commit subjects from the source ZIP name and include a per-ZIP mapping of semantic version to changed repository folders in the commit body.
+- [x] Include the processed ZIP names, source versions, changed folder groups, and generated metadata in each audit commit for quick history lookup.
+- [x] Prevent the bot's audited commit from recursively triggering another ZIP-processing run.
+- [ ] Verify all four jobs complete successfully on GitHub Actions after this workflow is installed. The first installation run uses the previously active workflow definition; subsequent runs use the four-stage graph.
+
+## Next reconstruction issue — v0.4.10 color projection consistency
+
+- [ ] Investigate the v0.4.9 evidence screenshot: visible doubled/ghosted facial details remain despite a closed, watertight mesh.
+- [ ] Add view-visibility/occlusion consistency before blending multi-camera vertex colors; do not blend two camera samples when they project different visible features onto the same surface point.
+- [ ] Add deterministic tests for conflicting front-facing samples and retain a stable single-view fallback when camera samples disagree.
+- [ ] Re-run reconstruction quality and topology tests, then compare the next exported model with the v0.4.9 evidence.
 
 ## Scope guardrails
 
