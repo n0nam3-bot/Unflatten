@@ -1,8 +1,11 @@
 /**
- * Identify narrow, enclosed background runs in a prepared subject silhouette.
- * These runs often represent real negative space between limbs, hair locks,
- * or clothing layers. They are deliberately kept separate from segmentation:
- * this helper never changes the source mask or adds foreground pixels.
+ * Identify narrow background channels that persist across neighboring scan
+ * lines in a prepared subject silhouette.
+ *
+ * A single scanline can contain a segmentation speck or antialiasing seam.
+ * Such a one-dimensional run is not enough evidence to carve a 3D void, so
+ * candidates must recur at the same image coordinate on multiple adjacent
+ * rows (for horizontal runs) or columns (for vertical runs).
  */
 export function createProtectedNegativeSpaceMask(mask, width, height, options = {}) {
   if (!(mask instanceof Uint8Array) || !Number.isInteger(width) || !Number.isInteger(height)
@@ -10,11 +13,21 @@ export function createProtectedNegativeSpaceMask(mask, width, height, options = 
     throw new TypeError('Negative-space preservation requires a matching Uint8Array silhouette.');
   }
 
-  const maxGapPixels = Math.max(1, Math.min(64, Math.floor(Number(options.maxGapPixels ?? 14))));
-  const minGapPixels = Math.max(1, Math.min(maxGapPixels, Math.floor(Number(options.minGapPixels ?? 2))));
+  const boundedInteger = (value, fallback, minimum, maximum) => {
+    const number = Number(value);
+    return Number.isFinite(number) ? Math.max(minimum, Math.min(maximum, Math.floor(number))) : fallback;
+  };
+  const maxGapPixels = boundedInteger(options.maxGapPixels, 14, 1, 64);
+  // One- and two-pixel runs are too close to segmentation/antialiasing noise
+  // to justify imposing a full 3D air channel at the current voxel resolution.
+  const minGapPixels = boundedInteger(options.minGapPixels, 3, 1, maxGapPixels);
+  const minSupportLines = boundedInteger(options.minSupportLines, 3, 2, 5);
+  const supportRadius = 2;
+  const horizontalCandidates = new Uint8Array(mask.length);
+  const verticalCandidates = new Uint8Array(mask.length);
   const protectedMask = new Uint8Array(mask.length);
 
-  const scanLine = (lineLength, getPixel, getIndex) => {
+  const scanLine = (lineLength, getPixel, getIndex, target) => {
     let cursor = 0;
     while (cursor < lineLength) {
       if (getPixel(cursor)) {
@@ -30,25 +43,60 @@ export function createProtectedNegativeSpaceMask(mask, width, height, options = 
         || !getPixel(start - 1) || !getPixel(cursor)) continue;
 
       for (let position = start; position < cursor; position += 1) {
-        protectedMask[getIndex(position)] = 1;
+        target[getIndex(position)] = 1;
       }
     }
   };
 
-  // Horizontal and vertical scans catch gaps between arms/torso and between
-  // legs, while requiring foreground on both sides so open exterior regions
-  // are never mistaken for an internal channel.
+  // Horizontal runs describe narrow left/right channels that continue down
+  // several image rows, such as the gap between an arm and the torso.
   for (let y = 0; y < height; y += 1) {
     const rowOffset = y * width;
-    scanLine(width, (x) => mask[rowOffset + x] !== 0, (x) => rowOffset + x);
+    scanLine(width, (x) => mask[rowOffset + x] !== 0, (x) => rowOffset + x, horizontalCandidates);
   }
+  // Vertical runs describe narrow upper/lower channels that continue across
+  // neighboring columns. Exterior runs that reach an image edge are ignored.
   for (let x = 0; x < width; x += 1) {
-    scanLine(height, (y) => mask[y * width + x] !== 0, (y) => y * width + x);
+    scanLine(height, (y) => mask[y * width + x] !== 0, (y) => y * width + x, verticalCandidates);
   }
 
+  const applyLineSupport = (candidates, stride, coordinateLimit) => {
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const index = y * width + x;
+        if (!candidates[index]) continue;
+        let support = 0;
+        for (let delta = -supportRadius; delta <= supportRadius; delta += 1) {
+          const coordinate = (stride === width ? y : x) + delta;
+          if (coordinate < 0 || coordinate >= coordinateLimit) continue;
+          const neighbor = index + delta * stride;
+          if (candidates[neighbor]) support += 1;
+        }
+        if (support >= minSupportLines) protectedMask[index] = 1;
+      }
+    }
+  };
+
+  // The two orientations are checked against their own candidate maps, then
+  // ORed into the same output. A horizontal run cannot support a vertical run.
+  applyLineSupport(horizontalCandidates, width, height);
+  applyLineSupport(verticalCandidates, 1, width);
+
   let pixelCount = 0;
-  for (const value of protectedMask) pixelCount += value;
-  return { mask: protectedMask, pixelCount, maxGapPixels, minGapPixels };
+  let rawCandidatePixelCount = 0;
+  for (let index = 0; index < protectedMask.length; index += 1) {
+    if (horizontalCandidates[index] || verticalCandidates[index]) rawCandidatePixelCount += 1;
+    if (protectedMask[index]) pixelCount += 1;
+  }
+  return {
+    mask: protectedMask,
+    pixelCount,
+    rawCandidatePixelCount,
+    rejectedCandidatePixelCount: Math.max(0, rawCandidatePixelCount - pixelCount),
+    maxGapPixels,
+    minGapPixels,
+    minSupportLines
+  };
 }
 
 /**

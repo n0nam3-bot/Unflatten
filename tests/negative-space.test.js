@@ -21,8 +21,30 @@ export function runNegativeSpaceTests() {
     'a narrow background run bounded by foreground on both sides must be protected');
   assert.equal(horizontal.mask[15 * width + 2], 0,
     'open exterior background must not be mistaken for an internal negative-space channel');
-  assert.ok(horizontal.pixelCount >= 4 * 20,
-    'the enclosed channel should be protected over its full silhouette span');
+  assert.ok(horizontal.pixelCount >= 4 * 18,
+    'the enclosed channel should remain protected across its sustained silhouette span');
+  assert.equal(horizontal.minSupportLines, 3,
+    'negative-space candidates must have support on at least three neighboring scan lines');
+
+  // A one-row segmentation seam has foreground on both sides, but it is not
+  // a stable 2D channel and must not be extruded into a full-depth 3D void.
+  const singleRowSeam = new Uint8Array(width * height);
+  for (let x = 4; x <= 15; x += 1) singleRowSeam[15 * width + x] = 1;
+  for (let x = 20; x <= 31; x += 1) singleRowSeam[15 * width + x] = 1;
+  const rejectedSeam = createProtectedNegativeSpaceMask(singleRowSeam, width, height);
+  assert.equal(rejectedSeam.pixelCount, 0,
+    'an isolated single-scanline gap must not create a false 3D slice');
+  assert.ok(rejectedSeam.rejectedCandidatePixelCount > 0,
+    'unstable single-line candidates should be counted for diagnostics');
+
+  // Two-pixel channels are below the default source-mask reliability floor.
+  const twoPixelGap = new Uint8Array(width * height);
+  for (let y = 5; y <= 26; y += 1) {
+    for (let x = 4; x <= 15; x += 1) twoPixelGap[y * width + x] = 1;
+    for (let x = 18; x <= 29; x += 1) twoPixelGap[y * width + x] = 1;
+  }
+  assert.equal(createProtectedNegativeSpaceMask(twoPixelGap, width, height).pixelCount, 0,
+    'two-pixel segmentation slits should not be promoted into geometry constraints');
 
   // A narrow gap bounded above and below is protected by the vertical scan.
   const verticalMask = new Uint8Array(width * height);
@@ -62,6 +84,7 @@ export function runNegativeSpaceTests() {
   return {
     horizontalGapPixels: horizontal.pixelCount,
     verticalGapPixels: vertical.pixelCount,
+    rejectedSingleLineCandidates: rejectedSeam.rejectedCandidatePixelCount,
     protectedFieldVoxels: preserved
   };
 }
@@ -88,10 +111,10 @@ export async function runNegativeSpaceIntegrationTests() {
     // and a leg gap. The channels are explicit in the source masks.
     fill(24, 5, 39, 20);
     fill(21, 21, 42, 50);
-    fill(12, 24, 19, 43);
-    fill(44, 24, 51, 43);
-    fill(24, 51, 30, 61);
-    fill(33, 51, 39, 61);
+    fill(10, 24, 17, 43);
+    fill(46, 24, 53, 43);
+    fill(24, 51, 29, 61);
+    fill(34, 51, 39, 61);
     const pixels = new Uint8ClampedArray(width * height * 4);
     for (let pixel = 0; pixel < width * height; pixel += 1) {
       const offset = pixel * 4;
@@ -113,6 +136,10 @@ export async function runNegativeSpaceIntegrationTests() {
     'the reconstruction pipeline must carry protected silhouette gaps into the scalar field');
   assert.ok(mesh.surfaceDiagnostics.protectedNegativeSpacePixelCount > 0,
     'source-view negative-space coverage must be reported');
+  assert.ok(mesh.surfaceDiagnostics.negativeSpaceCandidatePixelCount >= mesh.surfaceDiagnostics.protectedNegativeSpacePixelCount,
+    'raw gap candidates must be reported separately from supported channels');
+  assert.ok(Number.isInteger(mesh.surfaceDiagnostics.rejectedNegativeSpacePixelCount),
+    'the number of unstable gap candidates must be reported');
   assert.equal(mesh.surfaceDiagnostics.watertight, true,
     'preserving narrow negative space must not open the generated mesh topology');
   assert.equal(mesh.surfaceDiagnostics.boundaryEdgeCount, 0);
@@ -122,6 +149,7 @@ export async function runNegativeSpaceIntegrationTests() {
     triangles: mesh.faceCount,
     protectedVoxels: mesh.surfaceDiagnostics.protectedNegativeSpaceVoxelCount,
     protectedPixels: mesh.surfaceDiagnostics.protectedNegativeSpacePixelCount,
+    rejectedPixels: mesh.surfaceDiagnostics.rejectedNegativeSpacePixelCount,
     watertight: mesh.surfaceDiagnostics.watertight
   };
 }

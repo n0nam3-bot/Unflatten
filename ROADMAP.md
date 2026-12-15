@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified.
 
-**Current application baseline:** `v0.4.13` — v0.4.10 conflict-aware color projection remains in production; narrow silhouette negative-space channels are now protected from Gaussian fill during surface extraction. Landmark bundle adjustment and dense depth fusion remain unfinished.
+**Current application baseline:** `v0.4.14` — v0.4.10 conflict-aware color projection remains in production; stable multi-scanline negative-space channels are protected during Gaussian surface extraction while isolated scanline gaps are rejected. Landmark bundle adjustment and dense depth fusion remain unfinished.
 
 ## Completed — v0.4.8 multi-view color continuity
 
@@ -158,7 +158,16 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Carry detected negative-space constraints into the carved volume and keep protected air cells below the isosurface threshold after Gaussian filtering.
 - [x] Report protected negative-space counts in reconstruction diagnostics.
 - [x] Add deterministic unit and full-reconstruction tests for enclosed channels, exterior-background rejection, wide-gap rejection, scalar-field preservation, and watertight output.
-- [ ] Compare a fresh browser export against v0.4.12 to verify visible arm/torso and leg separation on the maintained character evidence.
+- [x] Capture and review the maintained character evidence. The v0.4.13 screenshot still shows conspicuous surface banding and does not establish a clear arm/torso separation improvement; tighten scanline support in v0.4.14.
+
+## Completed — v0.4.14 stable negative-space detection
+
+- [x] Require a narrow gap run to persist at the same image coordinate across at least three of five neighboring scan lines before protecting it in 3D.
+- [x] Raise the default minimum gap width to three source-mask pixels so one/two-pixel segmentation slits are not promoted to full-depth geometry constraints.
+- [x] Keep horizontal and vertical support checks independent so a run in one orientation cannot validate an isolated run in the other.
+- [x] Report raw candidate, accepted, and rejected negative-space pixel counts in mesh diagnostics.
+- [x] Add deterministic regression tests for isolated single-line seams, two-pixel slits, sustained horizontal/vertical channels, and watertight end-to-end reconstruction.
+- [ ] Compare a fresh browser reconstruction against v0.4.13 and v0.4.12; synthetic tests cannot establish visual improvement on the maintained character.
 
 ## Scope guardrails
 

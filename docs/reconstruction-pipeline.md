@@ -1,4 +1,4 @@
-# Unflatten reconstruction pipeline — v0.4.12
+# Unflatten reconstruction pipeline — v0.4.14
 
 ## Eight-angle directional silhouette visual hull
 
@@ -48,11 +48,11 @@ The app reports feature counts, candidate matches, epipolar inliers, relative-po
 
 ## Surface extraction (v0.4.2–v0.4.5)
 
-The visual hull remains the same intersection of the supplied silhouettes. v0.4.13 adds a protected-air constraint for narrow enclosed silhouette gaps during scalar-field smoothing. Before meshing, its binary occupancy is embedded in a zero-padded scalar field and mildly blurred with a separable Gaussian kernel. Marching tetrahedra extracts an interpolated 0.5-isosurface. The shared edge cache prevents duplicate vertices along tetrahedral edges; face winding uses each tetrahedron's inside-to-outside direction. The app reports boundary-edge, non-manifold-edge, and degenerate-triangle counts, plus surface color coverage. This removes the flat voxel-face presentation and reduces banding, but it does not add depth observations or semantic anatomy.
+The visual hull remains the same intersection of the supplied silhouettes. v0.4.14 adds a protected-air constraint only for stable narrow silhouette gaps during scalar-field smoothing. Before meshing, its binary occupancy is embedded in a zero-padded scalar field and mildly blurred with a separable Gaussian kernel. Marching tetrahedra extracts an interpolated 0.5-isosurface. The shared edge cache prevents duplicate vertices along tetrahedral edges; face winding uses each tetrahedron's inside-to-outside direction. The app reports boundary-edge, non-manifold-edge, and degenerate-triangle counts, plus surface color coverage. This removes the flat voxel-face presentation and reduces banding, but it does not add depth observations or semantic anatomy.
 
-## Feature-preserving negative-space channels (v0.4.13)
+## Stable feature-preserving negative-space channels (v0.4.13–v0.4.14)
 
-Before a silhouette constrains the volume, horizontal and vertical scans find short background runs that have foreground on both sides. Runs that touch the image boundary are exterior background and are ignored; wide gaps are not tagged because the small Gaussian kernel will not normally close them. During volume carving, any excluded voxel that projects into a tagged gap is recorded as protected air. After the Gaussian occupancy filter, those flagged samples are kept just below the 0.5 isosurface threshold. This prevents smoothing from closing narrow negative-space channels that are already present in the photos, such as arm-to-torso or leg-to-leg gaps. It does not enlarge silhouettes, invent unseen separations, or infer depth behind the observed outlines.
+Before a silhouette constrains the volume, horizontal and vertical scans find short background runs that have foreground on both sides. A candidate run must recur at the same image coordinate on at least three of five neighboring rows (horizontal runs) or columns (vertical runs). The default minimum run width is three source-mask pixels; one/two-pixel slits and isolated single-scanline seams are rejected. Runs that touch the image boundary are exterior background and are ignored; wide gaps are not tagged because the small Gaussian kernel will not normally close them. During volume carving, any excluded voxel that projects into an accepted gap is recorded as protected air. After the Gaussian occupancy filter, those flagged samples are kept just below the 0.5 isosurface threshold. This reduces the chance that a one-dimensional segmentation speck becomes a full-depth cut while retaining persistent narrow channels that are visible in the source masks. It does not enlarge silhouettes, invent unseen separations, or infer depth behind the observed outlines.
 
 ## Compact mesh and exports (v0.4.3)
 

@@ -461,6 +461,8 @@ async function createSurfaceMesh(occupancy, views, resolution, dimensions, onPro
       sampledColorVertexCount: sampledVertexCount,
       protectedNegativeSpaceVoxelCount,
       protectedNegativeSpacePixelCount: views.reduce((sum, view) => sum + (view.negativeSpacePixelCount || 0), 0),
+      negativeSpaceCandidatePixelCount: views.reduce((sum, view) => sum + (view.negativeSpaceCandidatePixelCount || 0), 0),
+      rejectedNegativeSpacePixelCount: views.reduce((sum, view) => sum + (view.negativeSpaceRejectedPixelCount || 0), 0),
       colorCoverage: positionArray.length ? sampledVertexCount / (positionArray.length / 3) : 0
     }
   };
@@ -507,6 +509,8 @@ export async function reconstructFromImages(images, options = {}) {
       const negativeSpace = createProtectedNegativeSpaceMask(view.mask, view.width, view.height);
       view.negativeSpaceMask = negativeSpace.mask;
       view.negativeSpacePixelCount = negativeSpace.pixelCount;
+      view.negativeSpaceCandidatePixelCount = negativeSpace.rawCandidatePixelCount;
+      view.negativeSpaceRejectedPixelCount = negativeSpace.rejectedCandidatePixelCount;
       views.push(view);
       const cleanup = view.cleanup;
       const cleanupNote = cleanup.removedPixelCount || cleanup.filledHolePixels
@@ -541,6 +545,8 @@ export async function reconstructFromImages(images, options = {}) {
       const negativeSpace = createProtectedNegativeSpaceMask(view.mask, view.width, view.height);
       view.negativeSpaceMask = negativeSpace.mask;
       view.negativeSpacePixelCount = negativeSpace.pixelCount;
+      view.negativeSpaceCandidatePixelCount = negativeSpace.rawCandidatePixelCount;
+      view.negativeSpaceRejectedPixelCount = negativeSpace.rejectedCandidatePixelCount;
       views.push(view);
       report(options.onProgress, 'segment', (images.length + index + 1) / (images.length + mirrorDescriptors.length),
         ((images.length + index + 1) / (images.length + mirrorDescriptors.length)) * 18,

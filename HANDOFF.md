@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.4.13 · **Current capability:** eight-angle visual-hull reconstruction, camera-pose diagnostics, feature-preserving Gaussian surface extraction that protects narrow silhouette gaps, topology-checked mesh generation, conflict-aware multi-view color projection, and compact/compressed OBJ and GLB export. The unverified v0.4.11 mesh-visibility color gate was withdrawn in v0.4.12 after the archived character comparison showed stronger facial color banding; the standalone helper remains test-only. v0.4.10 uses the strongest-facing color sample as its reference and blends only compatible front-facing samples; contradictory samples fall back to the dominant camera instead of creating obvious color ghosts. This improves color consistency but does not add depth fusion, camera visibility maps, or anatomical reconstruction.
+> **Application baseline:** v0.4.14 · **Current capability:** eight-angle visual-hull reconstruction, camera-pose diagnostics, Gaussian surface extraction that protects stable, multi-scanline negative-space channels, topology-checked mesh generation, conflict-aware multi-view color projection, and compact/compressed OBJ and GLB export. The unverified v0.4.11 mesh-visibility color gate was withdrawn in v0.4.12 after the archived character comparison showed stronger facial color banding; the standalone helper remains test-only. v0.4.10 uses the strongest-facing color sample as its reference and blends only compatible front-facing samples; contradictory samples fall back to the dominant camera instead of creating obvious color ghosts. This improves color consistency but does not add depth fusion, camera visibility maps, or anatomical reconstruction.
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages.
 
 ## Required reading order
@@ -24,7 +24,7 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - Keep mesh color values in source sRGB within reconstruction data. Convert to linear-light RGB only when creating Three.js / GLB vertex attributes; OBJ vertex-color extension values remain sRGB. For multi-view color projection, use the strongest-facing valid camera sample as the anchor; blend other positive-facing samples only when their linear-RGB distance from that anchor is at most 0.22. Reject conflicting samples and retain the dominant sample to avoid ghosted features. The existing front/back fallback remains for vertical faces. This is a color-consistency heuristic, not a geometric occlusion test.
 - If no camera direction points vertically at a top/bottom face, use the nearest real front/back photograph rather than a generic grey fill.
 - The 96³ mobile / 128³ desktop volume and 480 / 512 processing-mask presets are bounded performance settings. Do not increase mobile memory use without testing.
-- The v0.4.2–v0.4.5 surface uses a mildly Gaussian-filtered occupancy field and marching tetrahedra. v0.4.13 additionally protects narrow, foreground-bounded negative-space channels found in source silhouettes so Gaussian smoothing cannot close visible gaps between limbs or clothing layers. Keep tiny nonzero-area triangles: culling them can open seams at narrow silhouette gaps. Reject only float-precision zero-area faces and verify boundary / non-manifold edge counts. This still does not infer anatomy, hidden concavities, facial depth, hair strands, or separations absent from the supplied silhouettes.
+- The v0.4.2–v0.4.5 surface uses a mildly Gaussian-filtered occupancy field and marching tetrahedra. v0.4.14 protects only narrow negative-space channels that persist across at least three neighboring scan lines; isolated one-line candidates and one/two-pixel slits are rejected before they can impose full-depth air constraints. Keep tiny nonzero-area triangles: culling them can open seams at narrow silhouette gaps. Reject only float-precision zero-area faces and verify boundary / non-manifold edge counts. This still does not infer anatomy, hidden concavities, facial depth, hair strands, or separations absent from the supplied silhouettes.
 - Camera matching uses foreground-masked FAST-9/BRIEF features, adaptive mutual descriptor checks, normalized eight-point RANSAC, Sampson error, and essential-matrix decomposition. Every unordered photo pair is checked, not only adjacent angles. Reliable relative poses are reconciled with robust rotation averaging and arbitrary-scale translation-direction graph optimization.
 - The pose graph is a diagnostic and consistency layer only; it does not yet provide metric camera scale, optimize 3D landmarks, create dense depth maps, or modify the visual-hull surface. Always retain the silhouette fallback when feature overlap or camera confidence is weak.
 - OBJ and GLB must represent the same optimized in-memory geometry shown in the viewer.
@@ -48,7 +48,7 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - `src/utils/photo-collection.js` — pure photo/direction helpers and deterministic rules.
 - `src/utils/mesh-exporters.js` — topology-checked export-mesh reduction, compact/chunked plain OBJ serialization, streamed gzip OBJ/GLB archives, GLB serialization, and color-space boundary.
 - `src/utils/view-visibility.js` — experimental orthographic visibility helper retained for isolated tests; not used by production reconstruction.
-- `src/utils/negative-space.js` — detects narrow enclosed background runs in photo masks and keeps their corresponding volume cells below the isosurface threshold during smoothing.
+- `src/utils/negative-space.js` — detects stable narrow background channels, rejects isolated scanline candidates, and keeps verified volume cells below the isosurface threshold during smoothing.
 - `scripts/apply-v048.mjs` — legacy v0.4.8 compatibility patch used by the current audit runner. Its reconstruction-quality test patch recognizes both its original v0.4.8 assertions and the newer v0.4.10 conflict/consensus regression suite; it must preserve newer assertions instead of failing on a changed return marker.
 - `scripts/regenerate-file-index.mjs` — isolated raw URL index generator.
 - `scripts/prepare-audit.mjs` — dynamic package-version cache checks and compatibility cleanup before the audit.
@@ -85,9 +85,18 @@ Before packaging, compare the latest `main` commit/tree, inspect current source 
 - v0.4.12 removes the gate from the production color path. `src/utils/view-visibility.js` and its tests remain as an isolated experiment and must not be reconnected without realistic multi-view image regression evidence.
 
 
-## v0.4.13 feature-preserving negative-space channels
+## v0.4.13 feature-preserving negative-space channels — initial version
 
 - Prepared silhouettes are scanned horizontally and vertically for narrow background runs bounded by foreground on both sides. Open exterior background and wide gaps are not tagged.
 - During visual-hull carving, voxel cells that project into one of those negative-space runs are marked as protected air. After Gaussian filtering, those samples are capped below the 0.5 isosurface threshold so a narrow gap cannot be blurred shut.
 - The source silhouette and occupancy constraints are not expanded; the filter only preserves gaps already observable in a supplied view. This can help keep arm/torso, leg/leg, hair-lock, and clothing gaps open, but cannot create a separation absent from every silhouette or recover concave depth.
 - `tests/negative-space.test.js` covers enclosed horizontal/vertical gaps, exterior background, wide-gap rejection, the post-filter field constraint, and a watertight synthetic reconstruction with protected limb channels.
+
+
+## v0.4.14 stable negative-space detection
+
+- The v0.4.13 screenshot showed additional horizontal surface banding without confirming the desired limb separation, so narrow-gap detection was tightened rather than increased in strength.
+- Gap runs must now persist at the same image coordinate on at least three of five neighboring rows/columns; the default minimum run width is three source-mask pixels. A single scanline or one/two-pixel slit cannot generate a volume-wide air constraint.
+- Reconstruction diagnostics report raw candidate pixels, accepted channel pixels, and rejected unstable candidates separately.
+- `tests/negative-space.test.js` includes isolated-seam rejection, stable horizontal/vertical channel retention, two-pixel slit rejection, and full watertight reconstruction coverage.
+- Visual comparison of a fresh v0.4.14 browser export remains pending; synthetic tests do not prove the maintained character improves.

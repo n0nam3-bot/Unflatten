@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.4.13';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.4.13';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.4.13';
-import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.4.13';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.4.14';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.4.14';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.4.14';
+import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.4.14';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -16,7 +16,7 @@ import {
   hasRequiredDirections,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.4.13';
+} from '../utils/photo-collection.js?v=0.4.14';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -549,8 +549,8 @@ async function runReconstruction() {
     const surfaceMessage = surfaceDiagnostics
       ? ` Surface topology: ${surfaceDiagnostics.watertight ? 'closed' : 'review needed'} (${surfaceDiagnostics.boundaryEdgeCount} boundary edges, ${surfaceDiagnostics.nonManifoldEdgeCount} non-manifold edges); photo color coverage ${Math.round(surfaceDiagnostics.colorCoverage * 100)}%.`
       : '';
-    const negativeSpaceMessage = surfaceDiagnostics?.protectedNegativeSpaceVoxelCount
-      ? ` Preserved ${surfaceDiagnostics.protectedNegativeSpaceVoxelCount.toLocaleString()} narrow negative-space voxels from ${surfaceDiagnostics.protectedNegativeSpacePixelCount.toLocaleString()} silhouette pixels to help keep limbs and clothing gaps open.`
+    const negativeSpaceMessage = surfaceDiagnostics
+      ? ` Negative-space filter: preserved ${(surfaceDiagnostics.protectedNegativeSpaceVoxelCount || 0).toLocaleString()} volume voxels from ${(surfaceDiagnostics.protectedNegativeSpacePixelCount || 0).toLocaleString()} supported image pixels; ignored ${(surfaceDiagnostics.rejectedNegativeSpacePixelCount || 0).toLocaleString()} unstable gap candidates.`
       : '';
     setStatus(`Model ready from ${mesh.effectiveViewCount} directional silhouettes. Drag to inspect and export.${mirrorMessage}${geometryMessage}${graphError}${cameraCoverageWarning}${surfaceMessage}${negativeSpaceMessage}${optimizationMessage} Camera poses are diagnostic only; depth is not yet fused into the surface.`);
   } catch (error) {
