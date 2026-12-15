@@ -1,6 +1,7 @@
 import { createSilhouetteMask, getMaskBounds, mirrorSilhouetteView } from '../utils/image-processing.js';
 import { normalizeViewAngles } from '../utils/photo-collection.js';
 import { blendFacingViewColors } from '../utils/color-projection.js';
+import { createProtectedNegativeSpaceMask, preserveProtectedAirChannels } from '../utils/negative-space.js';
 
 const STAGES = Object.freeze([
   { id: 'segment', label: 'Remove backgrounds' },
@@ -25,7 +26,7 @@ function report(onProgress, stage, stageProgress, overall, message) {
   if (typeof onProgress === 'function') onProgress({ stage, stageProgress, overall, message });
 }
 
-function viewPixel(view, nx, ny, nz, angle) {
+function projectedViewPixel(view, nx, ny, nz, angle) {
   const projectedX = nx * Math.cos(angle) + nz * Math.sin(angle);
   const bounds = view.bounds || {
     centerX: (view.width - 1) * 0.5,
@@ -36,8 +37,7 @@ function viewPixel(view, nx, ny, nz, angle) {
   const u = Math.round(bounds.centerX + projectedX * bounds.halfWidth);
   const v = Math.round(bounds.centerY - ny * bounds.halfHeight);
   if (u < 0 || u >= view.width || v < 0 || v >= view.height) return -1;
-  const index = v * view.width + u;
-  return view.mask[index] ? index : -1;
+  return v * view.width + u;
 }
 
 function viewColorPixel(view, nx, ny, nz) {
@@ -157,7 +157,7 @@ function fieldIndex(x, y, z, size) {
  * A two-voxel zero border ensures the resulting isosurface closes around the
  * complete object instead of being clipped at the reconstruction volume edge.
  */
-function createSmoothedOccupancyField(occupancy, resolution) {
+function createSmoothedOccupancyField(occupancy, resolution, protectedAir = null) {
   const size = resolution + 4;
   const total = size ** 3;
   let field = new Float32Array(total);
@@ -197,7 +197,10 @@ function createSmoothedOccupancyField(occupancy, resolution) {
     }
     field = filtered;
   }
-  return { field, size };
+  const protectedNegativeSpaceVoxelCount = protectedAir
+    ? preserveProtectedAirChannels(field, size, protectedAir, resolution)
+    : 0;
+  return { field, size, protectedNegativeSpaceVoxelCount };
 }
 
 function normalizedFieldCoordinate(index, resolution) {
@@ -258,8 +261,8 @@ function analyzeMeshTopology(indices, vertexCount) {
  * six axis-aligned quads for every occupied voxel. It improves surface shape
  * quality but does not invent anatomy or hidden surface detail.
  */
-async function createSurfaceMesh(occupancy, views, resolution, dimensions, onProgress) {
-  const { field, size: fieldSize } = createSmoothedOccupancyField(occupancy, resolution);
+async function createSurfaceMesh(occupancy, views, resolution, dimensions, onProgress, protectedAir = null) {
+  const { field, size: fieldSize, protectedNegativeSpaceVoxelCount } = createSmoothedOccupancyField(occupancy, resolution, protectedAir);
   const isoLevel = 0.5;
   const positions = [];
   const normalSums = [];
@@ -456,6 +459,8 @@ async function createSurfaceMesh(occupancy, views, resolution, dimensions, onPro
     surfaceDiagnostics: {
       ...topology,
       sampledColorVertexCount: sampledVertexCount,
+      protectedNegativeSpaceVoxelCount,
+      protectedNegativeSpacePixelCount: views.reduce((sum, view) => sum + (view.negativeSpacePixelCount || 0), 0),
       colorCoverage: positionArray.length ? sampledVertexCount / (positionArray.length / 3) : 0
     }
   };
@@ -499,6 +504,9 @@ export async function reconstructFromImages(images, options = {}) {
       if (view.foregroundCount < 24) {
         throw new Error(`Photo ${index + 1} has too little foreground after automatic background removal. Check the framing and lighting around the subject.`);
       }
+      const negativeSpace = createProtectedNegativeSpaceMask(view.mask, view.width, view.height);
+      view.negativeSpaceMask = negativeSpace.mask;
+      view.negativeSpacePixelCount = negativeSpace.pixelCount;
       views.push(view);
       const cleanup = view.cleanup;
       const cleanupNote = cleanup.removedPixelCount || cleanup.filledHolePixels
@@ -530,6 +538,9 @@ export async function reconstructFromImages(images, options = {}) {
         cameraDirection: viewDirection((angleDegrees * Math.PI) / 180)
       };
       if (view.foregroundCount < 24) throw new Error('The mirrored side view could not produce a foreground silhouette.');
+      const negativeSpace = createProtectedNegativeSpaceMask(view.mask, view.width, view.height);
+      view.negativeSpaceMask = negativeSpace.mask;
+      view.negativeSpacePixelCount = negativeSpace.pixelCount;
       views.push(view);
       report(options.onProgress, 'segment', (images.length + index + 1) / (images.length + mirrorDescriptors.length),
         ((images.length + index + 1) / (images.length + mirrorDescriptors.length)) * 18,
@@ -537,7 +548,9 @@ export async function reconstructFromImages(images, options = {}) {
       await yieldToBrowser();
     }
 
-    const occupancy = new Uint8Array(resolution ** 3);
+    const volumeSize = resolution ** 3;
+    const occupancy = new Uint8Array(volumeSize);
+    const protectedAir = new Uint8Array(volumeSize);
     let occupiedCount = 0;
     report(options.onProgress, 'carve', 0, 18, `Carving ${views.length} directional silhouettes into the shared volume…`);
 
@@ -548,15 +561,20 @@ export async function reconstructFromImages(images, options = {}) {
         for (let x = 0; x < resolution; x += 1) {
           const nx = ((x + 0.5) / resolution) * 2 - 1;
           let insideEveryView = true;
+          let constrainedNegativeSpace = false;
           for (const view of views) {
-            if (viewPixel(view, nx, ny, nz, view.angle) < 0) {
+            const pixel = projectedViewPixel(view, nx, ny, nz, view.angle);
+            if (pixel < 0 || !view.mask[pixel]) {
               insideEveryView = false;
-              break;
+              if (pixel >= 0 && view.negativeSpaceMask?.[pixel]) constrainedNegativeSpace = true;
             }
           }
+          const voxel = gridIndex(x, y, z, resolution);
           if (insideEveryView) {
-            occupancy[gridIndex(x, y, z, resolution)] = 1;
+            occupancy[voxel] = 1;
             occupiedCount += 1;
+          } else if (constrainedNegativeSpace) {
+            protectedAir[voxel] = 1;
           }
         }
       }
@@ -572,7 +590,7 @@ export async function reconstructFromImages(images, options = {}) {
     }
 
     const dimensions = estimateModelDimensions(views);
-    const mesh = await createSurfaceMesh(occupancy, views, resolution, dimensions, options.onProgress);
+    const mesh = await createSurfaceMesh(occupancy, views, resolution, dimensions, options.onProgress, protectedAir);
     if (!mesh.indices.length) throw new Error('No visible surface could be generated from these photos.');
     report(options.onProgress, 'complete', 1, 100, 'Model ready. You can orbit and export it now.');
     return {

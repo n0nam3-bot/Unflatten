@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified.
 
-**Current application baseline:** `v0.4.12` — v0.4.10 conflict-aware color projection restored after the v0.4.11 visibility gate showed worse facial color banding in the archived evidence. Landmark bundle adjustment and dense depth fusion remain unfinished.
+**Current application baseline:** `v0.4.13` — v0.4.10 conflict-aware color projection remains in production; narrow silhouette negative-space channels are now protected from Gaussian fill during surface extraction. Landmark bundle adjustment and dense depth fusion remain unfinished.
 
 ## Completed — v0.4.8 multi-view color continuity
 
@@ -149,6 +149,16 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Restore the v0.4.10 strongest-facing color anchor and conflict-aware linear-light blend without the unverified coarse mesh-visibility gate.
 - [x] Keep the experimental visibility helper isolated from the production reconstructor.
 - [x] Synchronize internal JavaScript module cache URLs to `package.json.version` during audit preparation and verify them in the repository audit.
+
+
+## Completed — v0.4.13 feature-preserving silhouette gaps
+
+- [x] Detect narrow, foreground-bounded background runs in each prepared silhouette using horizontal and vertical scans.
+- [x] Ignore open exterior background and gaps wider than the Gaussian filter can reasonably close.
+- [x] Carry detected negative-space constraints into the carved volume and keep protected air cells below the isosurface threshold after Gaussian filtering.
+- [x] Report protected negative-space counts in reconstruction diagnostics.
+- [x] Add deterministic unit and full-reconstruction tests for enclosed channels, exterior-background rejection, wide-gap rejection, scalar-field preservation, and watertight output.
+- [ ] Compare a fresh browser export against v0.4.12 to verify visible arm/torso and leg separation on the maintained character evidence.
 
 ## Scope guardrails
 

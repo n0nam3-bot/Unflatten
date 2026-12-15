@@ -48,7 +48,11 @@ The app reports feature counts, candidate matches, epipolar inliers, relative-po
 
 ## Surface extraction (v0.4.2–v0.4.5)
 
-The visual hull remains the same intersection of the supplied silhouettes. Before meshing, its binary occupancy is embedded in a zero-padded scalar field and mildly blurred with a separable Gaussian kernel. Marching tetrahedra extracts an interpolated 0.5-isosurface. The shared edge cache prevents duplicate vertices along tetrahedral edges; face winding uses each tetrahedron's inside-to-outside direction. The app reports boundary-edge, non-manifold-edge, and degenerate-triangle counts, plus surface color coverage. This removes the flat voxel-face presentation and reduces banding, but it does not add depth observations or semantic anatomy.
+The visual hull remains the same intersection of the supplied silhouettes. v0.4.13 adds a protected-air constraint for narrow enclosed silhouette gaps during scalar-field smoothing. Before meshing, its binary occupancy is embedded in a zero-padded scalar field and mildly blurred with a separable Gaussian kernel. Marching tetrahedra extracts an interpolated 0.5-isosurface. The shared edge cache prevents duplicate vertices along tetrahedral edges; face winding uses each tetrahedron's inside-to-outside direction. The app reports boundary-edge, non-manifold-edge, and degenerate-triangle counts, plus surface color coverage. This removes the flat voxel-face presentation and reduces banding, but it does not add depth observations or semantic anatomy.
+
+## Feature-preserving negative-space channels (v0.4.13)
+
+Before a silhouette constrains the volume, horizontal and vertical scans find short background runs that have foreground on both sides. Runs that touch the image boundary are exterior background and are ignored; wide gaps are not tagged because the small Gaussian kernel will not normally close them. During volume carving, any excluded voxel that projects into a tagged gap is recorded as protected air. After the Gaussian occupancy filter, those flagged samples are kept just below the 0.5 isosurface threshold. This prevents smoothing from closing narrow negative-space channels that are already present in the photos, such as arm-to-torso or leg-to-leg gaps. It does not enlarge silhouettes, invent unseen separations, or infer depth behind the observed outlines.
 
 ## Compact mesh and exports (v0.4.3)
 

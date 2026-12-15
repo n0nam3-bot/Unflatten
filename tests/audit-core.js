@@ -119,6 +119,7 @@ async function validateModuleExports() {
     ['src/utils/photo-collection.js', ['mergePhotoFiles', 'removePhotoAt', 'createNextViewAngle', 'normalizeViewAngles', 'inferViewDirectionFromFilename']],
     ['src/utils/color-projection.js', ['blendFacingViewColors']],
     ['src/utils/view-visibility.js', ['createViewDepthBuffer', 'isPointVisibleInView']],
+    ['src/utils/negative-space.js', ['createProtectedNegativeSpaceMask', 'preserveProtectedAirChannels']],
     ['src/utils/mesh-exporters.js', ['meshToOBJ', 'createBufferGeometry', 'downloadOBJ', 'downloadCompressedOBJ', 'createCompressedOBJBlob', 'createGLBBlob', 'downloadGLB', 'downloadCompressedGLB', 'createQuantizedGLBBlob', 'downloadQuantizedGLB', 'srgbToLinearChannel', 'srgbColorsToLinear', 'optimizeMeshForExport']]
   ];
   for (const [relative, exportsNeeded] of expected) {
@@ -145,6 +146,12 @@ async function runTests() {
     console.log(`✓ Reconstruction quality regressions passed (${Object.keys(result).join(', ')}).`);
   } catch (error) { fail(`Reconstruction quality tests failed: ${error.stack || error.message}`); }
   try {
+    const { runNegativeSpaceTests, runNegativeSpaceIntegrationTests } = await import('./negative-space.test.js');
+    const unit = runNegativeSpaceTests();
+    const integration = await runNegativeSpaceIntegrationTests();
+    console.log(`✓ Feature-preserving negative-space tests passed (${unit.horizontalGapPixels} horizontal pixels, ${unit.verticalGapPixels} vertical pixels, ${integration.protectedVoxels} protected volume voxels; watertight=${integration.watertight}).`);
+  } catch (error) { fail(`Negative-space preservation tests failed: ${error.stack || error.message}`); }
+  try {
     const { runCameraGeometryTests, runCameraGeometryIntegrationTests } = await import('./camera-geometry.test.js');
     const unit = runCameraGeometryTests();
     const integration = await runCameraGeometryIntegrationTests();
@@ -168,8 +175,8 @@ async function main() {
     '.github/workflows/deploy-and-audit.yml', 'uploads/.gitkeep', 'HANDOFF.md', 'README.md', 'ROADMAP.md',
     'FILE_INDEX.md', 'index.html', 'styles.css', 'src/ui/app.js', 'src/core/reconstructor.js',
     'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'src/utils/photo-collection.js', 'src/utils/color-projection.js', 'tests/audit.js',
-    'src/utils/view-visibility.js',
-    'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'
+    'src/utils/view-visibility.js', 'src/utils/negative-space.js',
+    'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/negative-space.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'
   ];
   for (const file of required) if (!fs.existsSync(path.join(ROOT, file))) fail(`Required project file is missing: ${file}`);
   const htmlPath = path.join(ROOT, 'index.html');
