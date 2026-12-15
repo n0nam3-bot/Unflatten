@@ -146,7 +146,8 @@ function updateDocumentationAndVersion() {
   }
 
   let readme = read('README.md');
-  if (!readme.includes('multi-view color blending')) {
+  if (!readme.includes('Uses the strongest-facing valid photo sample as the color-consistency anchor')
+    && !readme.includes('Blends vertex colors from every valid front-facing photo')) {
     readme = readme.replace(
       '- Converts sampled sRGB image colors to linear-light values at the Three.js / GLB boundary, preserves sRGB values for OBJ vertex colors, and avoids the old green-tinted high-exposure viewer lighting.\n',
       '- Blends vertex colors from every valid front-facing photo with smooth view-angle weights in linear light, reducing abrupt seams where the selected camera changes. Top and bottom faces retain the real front/back fallback; this improves color continuity, not missing geometry.\n- Converts sampled sRGB image colors to linear-light values at the Three.js / GLB boundary, preserves sRGB values for OBJ vertex colors, and avoids the old green-tinted high-exposure viewer lighting.\n'

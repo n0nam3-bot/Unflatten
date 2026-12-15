@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.4.11 · **Current capability:** eight-angle visual-hull reconstruction, camera-pose diagnostics, Gaussian-filtered surface extraction, topology-checked mesh generation, conflict-aware multi-view color projection, and compact/compressed OBJ and GLB export. v0.4.10 uses the strongest-facing color sample as its reference and blends only compatible front-facing samples; contradictory samples fall back to the dominant camera instead of creating obvious color ghosts. This improves color consistency but does not add depth fusion, camera visibility maps, or anatomical reconstruction.
+> **Application baseline:** v0.4.12 · **Current capability:** eight-angle visual-hull reconstruction, camera-pose diagnostics, Gaussian-filtered surface extraction, topology-checked mesh generation, conflict-aware multi-view color projection, and compact/compressed OBJ and GLB export. The unverified v0.4.11 mesh-visibility color gate was withdrawn in v0.4.12 after the archived character comparison showed stronger facial color banding; the standalone helper remains test-only. v0.4.10 uses the strongest-facing color sample as its reference and blends only compatible front-facing samples; contradictory samples fall back to the dominant camera instead of creating obvious color ghosts. This improves color consistency but does not add depth fusion, camera visibility maps, or anatomical reconstruction.
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages.
 
 ## Required reading order
@@ -47,6 +47,7 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - `src/utils/image-processing.js` — edge-aware background segmentation, foreground bounds, mask cleanup, and prepared-view mirroring.
 - `src/utils/photo-collection.js` — pure photo/direction helpers and deterministic rules.
 - `src/utils/mesh-exporters.js` — topology-checked export-mesh reduction, compact/chunked plain OBJ serialization, streamed gzip OBJ/GLB archives, GLB serialization, and color-space boundary.
+- `src/utils/view-visibility.js` — experimental orthographic visibility helper retained for isolated tests; not used by production reconstruction.
 - `scripts/apply-v048.mjs` — legacy v0.4.8 compatibility patch used by the current audit runner. Its reconstruction-quality test patch recognizes both its original v0.4.8 assertions and the newer v0.4.10 conflict/consensus regression suite; it must preserve newer assertions instead of failing on a changed return marker.
 - `scripts/regenerate-file-index.mjs` — isolated raw URL index generator.
 - `scripts/prepare-audit.mjs` — dynamic package-version cache checks and compatibility cleanup before the audit.
@@ -76,8 +77,8 @@ Before packaging, compare the latest `main` commit/tree, inspect current source 
 - The first run that installs this workflow still executes the previously active workflow definition, including its old generic commit title. The four-stage graph and ZIP/version/folder commit provenance apply to subsequent runs after this workflow file is committed. Configure `UNFLATTEN_PAT` with contents and workflow-file write access when the bootstrap upload modifies this workflow.
 
 
-## v0.4.11 visibility-aware color projection
+## v0.4.11 visibility prototype — withdrawn from production
 
-- Visibility-aware photo projection builds a compact per-view z-buffer from the current indexed surface mesh and rejects projected color samples hidden behind a nearer surface. It prevents many front/back and overlapping-part color transfers, but it does not estimate new geometry or dense depth.
-- Buffers are capped at 192 × 192 per source view to bound mobile memory. The rasterizer yields between views; color sampling continues to use the existing conflict-aware linear-light blend after visibility filtering.
-- `src/utils/view-visibility.js` provides the pure orthographic depth-buffer and point-visibility helpers; `tests/view-visibility.test.js` covers front/rear and side-camera occlusion.
+- The 192 × 192 per-view depth-buffer gate was added to color projection and passed idealized front/rear and side-plane tests.
+- The archived v0.4.10 and v0.4.11 character screenshots show that the v0.4.11 result has more obvious facial color banding. The geometric vertex/triangle counts and reported dimensions are unchanged, so this regression is in color selection rather than a new depth-reconstructed shape.
+- v0.4.12 removes the gate from the production color path. `src/utils/view-visibility.js` and its tests remain as an isolated experiment and must not be reconnected without realistic multi-view image regression evidence.

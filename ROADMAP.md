@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified.
 
-**Current application baseline:** `v0.4.11` — visibility-filtered, conflict-aware color projection runs on the existing visual-hull surface. Landmark bundle adjustment and dense depth fusion remain unfinished.
+**Current application baseline:** `v0.4.12` — v0.4.10 conflict-aware color projection restored after the v0.4.11 visibility gate showed worse facial color banding in the archived evidence. Landmark bundle adjustment and dense depth fusion remain unfinished.
 
 ## Completed — v0.4.8 multi-view color continuity
 
@@ -135,16 +135,20 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Reject incompatible front-facing samples when their linear-RGB distance from the anchor exceeds 0.22; do not average contradictory features into a ghosted result.
 - [x] Preserve linear-light blending for samples that agree, plus the existing front/back fallback for vertical surfaces.
 - [x] Add deterministic regression tests for conflicting red/blue camera samples, compatible neighboring samples, and back-facing exclusion.
-- [x] Add a geometric view-visibility/depth-buffer check before color sampling; color consensus now runs only on camera-visible mesh points.
 - [x] Re-run the full reconstruction quality and topology suites in the repository audit. Visual comparison of a new browser export remains pending.
 
-## Completed — v0.4.11 visibility-aware photo projection
+## Withdrawn — v0.4.11 visibility-aware photo projection
 
-- [x] Rasterize the current indexed surface mesh into compact per-view orthographic depth buffers.
-- [x] Reject color samples from vertices hidden behind a nearer surface in that source camera.
-- [x] Keep conflict-aware color consensus after visibility filtering and preserve the existing no-depth fallback when a view cannot be rasterized.
-- [x] Add deterministic front/back and side-camera occlusion tests and include the new helper in the repository audit.
-- [ ] Compare a newly exported character model against the v0.4.9 evidence; source-code tests cannot establish visual improvement without a fresh browser reconstruction.
+- [x] Prototype a compact per-view orthographic depth buffer and add idealized front/rear and side-camera plane tests.
+- [x] Review the archived v0.4.10 and v0.4.11 character screenshots. v0.4.11 shows more obvious facial color banding, while both screenshots report the same vertex/triangle counts and dimensions.
+- [x] Withdraw the visibility gate from production color sampling in v0.4.12. The helper and isolated tests remain experimental only.
+- [ ] Re-enable geometric visibility filtering only after it passes realistic multi-view image comparisons and does not reduce facial/clothing detail.
+
+## Completed — v0.4.12 color-projection regression rollback
+
+- [x] Restore the v0.4.10 strongest-facing color anchor and conflict-aware linear-light blend without the unverified coarse mesh-visibility gate.
+- [x] Keep the experimental visibility helper isolated from the production reconstructor.
+- [x] Synchronize internal JavaScript module cache URLs to `package.json.version` during audit preparation and verify them in the repository audit.
 
 ## Scope guardrails
 

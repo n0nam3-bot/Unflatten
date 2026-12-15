@@ -92,6 +92,10 @@ function validateHtml(html, htmlPath) {
   const stylesheetVersion = html.match(/href="styles\.css\?v=([^"]+)"/)?.[1];
   if (appVersion !== expectedVersion) fail('index.html app module cache version must match package.json (' + expectedVersion + ').');
   if (stylesheetVersion !== expectedVersion) fail('index.html stylesheet cache version must match package.json (' + expectedVersion + ').');
+  const appSource = fs.readFileSync(path.join(ROOT, 'src/ui/app.js'), 'utf8');
+  for (const match of appSource.matchAll(/\.\.\/[^'\"]+\.js\?v=([^'\"]+)/g)) {
+    if (match[1] !== expectedVersion) fail('src/ui/app.js internal module cache versions must match package.json (' + expectedVersion + ').');
+  }
   const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
   const tagStack = [];
   for (const match of html.matchAll(/<!--[\s\S]*?-->|<\/?([a-z][a-z0-9-]*)\b[^>]*>/gi)) {

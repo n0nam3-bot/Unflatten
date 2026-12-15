@@ -1,7 +1,6 @@
 import { createSilhouetteMask, getMaskBounds, mirrorSilhouetteView } from '../utils/image-processing.js';
 import { normalizeViewAngles } from '../utils/photo-collection.js';
 import { blendFacingViewColors } from '../utils/color-projection.js';
-import { createViewDepthBuffer, isPointVisibleInView } from '../utils/view-visibility.js';
 
 const STAGES = Object.freeze([
   { id: 'segment', label: 'Remove backgrounds' },
@@ -50,8 +49,6 @@ function viewColorPixel(view, nx, ny, nz) {
   const halfHeight = bounds?.halfHeight ?? (view.height - 1) * 0.5;
   const x = Math.round(centerX + projectedX * halfWidth);
   const y = Math.round(centerY - ny * halfHeight);
-  // Reject camera samples where another surface lies closer to this camera.
-  if (view.visibilityBuffer && !isPointVisibleInView(view.visibilityBuffer, nx, ny, nz)) return -1;
   // Find the nearest in-mask photo pixel instead of accepting the first
   // corner of a square search ring. This avoids a consistent directional
   // color shift at silhouette and voxel boundaries.
@@ -403,18 +400,6 @@ async function createSurfaceMesh(occupancy, views, resolution, dimensions, onPro
   const positionArray = new Float32Array(positions);
   const indexArray = new Uint32Array(indices);
   const normalArray = new Float32Array(normalSums);
-  // Build compact orthographic z-buffers before sampling colors so rear-facing
-  // mesh surfaces cannot borrow pixels from unrelated foreground features.
-  for (let viewIndex = 0; viewIndex < views.length; viewIndex += 1) {
-    const view = views[viewIndex];
-    view.visibilityBuffer = createViewDepthBuffer(
-      positionArray, indexArray, view, dimensions, resolution, 192
-    );
-    report(onProgress, 'mesh', 0.90 + ((viewIndex + 1) / views.length) * 0.04,
-      94 + ((viewIndex + 1) / views.length) * 3,
-      'Checking source-photo visibility ' + (viewIndex + 1) + ' of ' + views.length + '…');
-    await yieldToBrowser();
-  }
   // Release large temporary JavaScript arrays and the edge cache before the
   // topology pass; this matters on mobile browsers with constrained heaps.
   positions.length = 0;
@@ -471,7 +456,6 @@ async function createSurfaceMesh(occupancy, views, resolution, dimensions, onPro
     surfaceDiagnostics: {
       ...topology,
       sampledColorVertexCount: sampledVertexCount,
-      visibilityCheckedViewCount: views.filter((view) => view.visibilityBuffer).length,
       colorCoverage: positionArray.length ? sampledVertexCount / (positionArray.length / 3) : 0
     }
   };

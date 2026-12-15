@@ -1,5 +1,7 @@
 /**
- * Small orthographic z-buffer used to reject hidden photo projections.
+ * Experimental orthographic z-buffer retained for isolated unit tests only.
+ * It is not imported by the production reconstructor after the v0.4.12 visual
+ * comparison found unstable color rejection on the supplied character views.
  *
  * Every surface triangle is rasterized in each source camera's image plane.
  * The buffer retains the greatest camera-space depth at each covered pixel.

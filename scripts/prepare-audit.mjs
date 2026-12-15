@@ -61,6 +61,13 @@ function removeRecoveryWorkflowInjectionFromLegacyPatcher() {
   }
 }
 
+function synchronizeSourceModuleVersions() {
+  const file = 'src/ui/app.js';
+  let source = read(file);
+  source = source.replace(/(\.\.\/[^'\"]+\.js\?v=)\d+\.\d+\.\d+(['\"])/g, `$1${version}$2`);
+  write(file, source);
+}
+
 function synchronizeReleaseLabels() {
   const htmlFile = 'index.html';
   let html = read(htmlFile);
@@ -82,5 +89,6 @@ function synchronizeReleaseLabels() {
 
 updateAuditCore();
 removeRecoveryWorkflowInjectionFromLegacyPatcher();
+synchronizeSourceModuleVersions();
 synchronizeReleaseLabels();
 console.log(`✓ Audit preflight prepared: dynamic v${version} cache checks; deleted recovery workflow is not required.`);
