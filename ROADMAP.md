@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified.
 
-**Current application baseline:** `v0.4.10` — the v0.4.8 reconstruction feature set plus the four-job GitHub Actions release pipeline and conflict-aware multi-view color projection. Landmark bundle adjustment, geometric view-visibility checks, and depth fusion remain unfinished.
+**Current application baseline:** `v0.4.11` — visibility-filtered, conflict-aware color projection runs on the existing visual-hull surface. Landmark bundle adjustment and dense depth fusion remain unfinished.
 
 ## Completed — v0.4.8 multi-view color continuity
 
@@ -113,7 +113,7 @@ This document records implementation status. Move an item to **Completed** only 
 - [ ] Texture export in GLB and OBJ/MTL workflows.
 - [ ] Point-cloud import/export and mesh interchange improvements.
 
-## In progress — v0.4.9 staged GitHub Actions pipeline
+## Completed — v0.4.9 staged GitHub Actions pipeline
 
 - [x] Separate Upload, Audit, Make Pages, and Deploy Pages into four independent jobs with explicit `needs` dependencies.
 - [x] Pass the extracted repository snapshot and upload manifest between Upload and Audit as a short-lived artifact.
@@ -126,17 +126,25 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Include the processed ZIP names, source versions, changed folder groups, and generated metadata in each audit commit for quick history lookup.
 - [x] Prevent the bot's audited commit from recursively triggering another ZIP-processing run.
 - [x] Make the legacy v0.4.8 audit patcher recognize the newer v0.4.10 conflict/consensus test suite and preserve its stronger assertions instead of requiring the obsolete return marker.
-- [ ] Verify all four jobs complete successfully on GitHub Actions after this workflow is installed. The first installation run uses the previously active workflow definition; subsequent runs use the four-stage graph.
-- [ ] Retry the retained v0.4.10 upload after the legacy patcher compatibility fix is installed; confirm Audit passes before the ZIPs are deleted.
+- [x] Verify all four jobs complete successfully on GitHub Actions after the four-stage workflow was installed.
+- [x] Retain ZIPs when the first audit failed, install the compatibility correction, then confirm the subsequent four-stage run passes before ZIP deletion.
 
-## In progress — v0.4.10 robust color-consensus projection
+## Completed — v0.4.10 robust color-consensus projection
 
 - [x] Use the strongest-facing valid camera sample as the color-consistency anchor for each surface vertex.
 - [x] Reject incompatible front-facing samples when their linear-RGB distance from the anchor exceeds 0.22; do not average contradictory features into a ghosted result.
 - [x] Preserve linear-light blending for samples that agree, plus the existing front/back fallback for vertical surfaces.
 - [x] Add deterministic regression tests for conflicting red/blue camera samples, compatible neighboring samples, and back-facing exclusion.
-- [ ] Add a geometric view-visibility/depth-buffer check so a camera cannot color a surface point that is hidden behind another part of the hull. The current color threshold is a consistency heuristic, not a true occlusion test.
-- [ ] Re-run the full reconstruction quality and topology suites in GitHub Actions and compare a fresh export using the four v0.4.9 reference images.
+- [x] Add a geometric view-visibility/depth-buffer check before color sampling; color consensus now runs only on camera-visible mesh points.
+- [x] Re-run the full reconstruction quality and topology suites in the repository audit. Visual comparison of a new browser export remains pending.
+
+## Completed — v0.4.11 visibility-aware photo projection
+
+- [x] Rasterize the current indexed surface mesh into compact per-view orthographic depth buffers.
+- [x] Reject color samples from vertices hidden behind a nearer surface in that source camera.
+- [x] Keep conflict-aware color consensus after visibility filtering and preserve the existing no-depth fallback when a view cannot be rasterized.
+- [x] Add deterministic front/back and side-camera occlusion tests and include the new helper in the repository audit.
+- [ ] Compare a newly exported character model against the v0.4.9 evidence; source-code tests cannot establish visual improvement without a fresh browser reconstruction.
 
 ## Scope guardrails
 

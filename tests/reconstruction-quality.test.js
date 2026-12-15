@@ -3,6 +3,7 @@ import { createBorderBackgroundMask } from '../src/utils/image-processing.js';
 import { selectFacingView } from '../src/core/reconstructor.js';
 import { srgbToLinearChannel, srgbColorsToLinear } from '../src/utils/mesh-exporters.js';
 import { blendFacingViewColors } from '../src/utils/color-projection.js';
+import { runViewVisibilityTests } from './view-visibility.test.js';
 
 export function runReconstructionQualityTests() {
   const width = 48;
@@ -134,10 +135,13 @@ export function runReconstructionQualityTests() {
   assert.equal(blendFacingViewColors([redFront, blueRight], [0, 1, 0], 0, 0, 0, () => 0), null,
     'vertical faces must preserve the reconstructor front/back fallback');
 
+  const visibility = runViewVisibilityTests();
   return {
     automaticMatte: true,
     linearColor: true,
     verticalColorCoverage: true,
-    colorConsensus: true
+    colorConsensus: true,
+    viewVisibility: true,
+    visibilityRasterizedPixels: visibility.rasterizedPixels
   };
 }

@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.4.10 · **Current capability:** eight-angle visual-hull reconstruction, camera-pose diagnostics, Gaussian-filtered surface extraction, topology-checked mesh generation, conflict-aware multi-view color projection, and compact/compressed OBJ and GLB export. v0.4.10 uses the strongest-facing color sample as its reference and blends only compatible front-facing samples; contradictory samples fall back to the dominant camera instead of creating obvious color ghosts. This improves color consistency but does not add depth fusion, camera visibility maps, or anatomical reconstruction.
+> **Application baseline:** v0.4.11 · **Current capability:** eight-angle visual-hull reconstruction, camera-pose diagnostics, Gaussian-filtered surface extraction, topology-checked mesh generation, conflict-aware multi-view color projection, and compact/compressed OBJ and GLB export. v0.4.10 uses the strongest-facing color sample as its reference and blends only compatible front-facing samples; contradictory samples fall back to the dominant camera instead of creating obvious color ghosts. This improves color consistency but does not add depth fusion, camera visibility maps, or anatomical reconstruction.
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages.
 
 ## Required reading order
@@ -74,3 +74,10 @@ Before packaging, compare the latest `main` commit/tree, inspect current source 
 - A successful audit followed by a Make Pages/Deploy failure does not roll back the validated source commit. A manual `workflow_dispatch` can retry the pipeline using current `main` without re-uploading source archives.
 - The deleted `recover-pages-deploy.yml` is intentionally not required. No second workflow should be added as a substitute for these four primary stages.
 - The first run that installs this workflow still executes the previously active workflow definition, including its old generic commit title. The four-stage graph and ZIP/version/folder commit provenance apply to subsequent runs after this workflow file is committed. Configure `UNFLATTEN_PAT` with contents and workflow-file write access when the bootstrap upload modifies this workflow.
+
+
+## v0.4.11 visibility-aware color projection
+
+- Visibility-aware photo projection builds a compact per-view z-buffer from the current indexed surface mesh and rejects projected color samples hidden behind a nearer surface. It prevents many front/back and overlapping-part color transfers, but it does not estimate new geometry or dense depth.
+- Buffers are capped at 192 × 192 per source view to bound mobile memory. The rasterizer yields between views; color sampling continues to use the existing conflict-aware linear-light blend after visibility filtering.
+- `src/utils/view-visibility.js` provides the pure orthographic depth-buffer and point-visibility helpers; `tests/view-visibility.test.js` covers front/rear and side-camera occlusion.

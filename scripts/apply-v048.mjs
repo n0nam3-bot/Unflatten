@@ -164,7 +164,7 @@ function updateDocumentationAndVersion() {
   write('ROADMAP.md', roadmap);
 
   let docs = read('docs/reconstruction-pipeline.md');
-  if (!docs.includes('## Multi-view color blending (v0.4.8)')) {
+  if (!docs.includes('## Multi-view color blending (v0.4.8)') && !docs.includes('## Conflict-aware multi-view color consensus (v0.4.10)')) {
     docs = docs.replace(
       '## Compact and compressed GLB export',
       '## Multi-view color blending (v0.4.8)\n\nFor each surface normal, sample every photograph whose camera direction faces that normal. Weight each color by the fourth power of its positive normal/view dot product, which gives a continuous handoff between adjacent cameras while prioritizing the most face-on image. Blend channels in linear-light RGB and convert the result back to source sRGB for the existing mesh and export color-space boundary. Back-facing views are excluded. Top/bottom faces have no positive horizontal-camera weight and retain the existing front/back fallback. This reduces color seams but does not add geometry, resolve occlusion, or replace a UV texture atlas.\n\n## Compact and compressed GLB export'
@@ -208,3 +208,6 @@ patchQualityTests();
 updateDocumentationAndVersion();
 patchAuditCore();
 console.log('✓ Unflatten v0.4.8 compatibility patch applied or safely recognized as already present.');
+
+const { applyVisibilityProjectionPatch } = await import('./apply-v0411.mjs');
+applyVisibilityProjectionPatch();

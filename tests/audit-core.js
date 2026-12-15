@@ -114,6 +114,7 @@ async function validateModuleExports() {
     ['src/utils/image-processing.js', ['createSilhouetteMask', 'prepareViewSilhouettes', 'cleanSilhouetteMask', 'getMaskBounds', 'mirrorSilhouetteView', 'createBorderBackgroundMask']],
     ['src/utils/photo-collection.js', ['mergePhotoFiles', 'removePhotoAt', 'createNextViewAngle', 'normalizeViewAngles', 'inferViewDirectionFromFilename']],
     ['src/utils/color-projection.js', ['blendFacingViewColors']],
+    ['src/utils/view-visibility.js', ['createViewDepthBuffer', 'isPointVisibleInView']],
     ['src/utils/mesh-exporters.js', ['meshToOBJ', 'createBufferGeometry', 'downloadOBJ', 'downloadCompressedOBJ', 'createCompressedOBJBlob', 'createGLBBlob', 'downloadGLB', 'downloadCompressedGLB', 'createQuantizedGLBBlob', 'downloadQuantizedGLB', 'srgbToLinearChannel', 'srgbColorsToLinear', 'optimizeMeshForExport']]
   ];
   for (const [relative, exportsNeeded] of expected) {
@@ -163,6 +164,7 @@ async function main() {
     '.github/workflows/deploy-and-audit.yml', 'uploads/.gitkeep', 'HANDOFF.md', 'README.md', 'ROADMAP.md',
     'FILE_INDEX.md', 'index.html', 'styles.css', 'src/ui/app.js', 'src/core/reconstructor.js',
     'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'src/utils/photo-collection.js', 'src/utils/color-projection.js', 'tests/audit.js',
+    'src/utils/view-visibility.js',
     'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'
   ];
   for (const file of required) if (!fs.existsSync(path.join(ROOT, file))) fail(`Required project file is missing: ${file}`);
@@ -181,7 +183,7 @@ async function main() {
     if (syntax.status !== 0) fail(`JavaScript syntax error in ${relative}: ${(syntax.stderr || syntax.stdout).trim()}`);
     const source = fs.readFileSync(absolute, 'utf8');
     // The one-use patcher contains import-shaped code samples in template strings, not real imports.
-    if (relative === 'scripts/apply-v048.mjs') continue;
+    if (relative === 'scripts/apply-v048.mjs' || relative === 'scripts/apply-v0411.mjs') continue;
     for (const match of source.matchAll(/(?:\bfrom\s*|\bimport\s*)["']([^"']+)["']/g)) {
       const specifier = match[1];
       if (specifier.startsWith('.') || specifier.startsWith('/')) resolveLocalReference(absolute, specifier);

@@ -1,4 +1,4 @@
-# Unflatten reconstruction pipeline — v0.4.8
+# Unflatten reconstruction pipeline — v0.4.11
 
 ## Eight-angle directional silhouette visual hull
 
@@ -13,12 +13,16 @@ Unflatten builds a solid visual-hull approximation from explicit turntable direc
 7. **Estimate dimensions.** Front/back views estimate width; side views estimate depth; all views share a normalized vertical extent. Dimensions are framing-dependent estimates, not calibrated measurements.
 8. **Build a scalar field.** Pad the binary occupancy grid with a zero border and apply a mild separable Gaussian filter. The filter rounds voxel corners while preserving the broad silhouette envelope.
 9. **Extract the surface.** Run marching tetrahedra over the filtered field at the 0.5 isovalue. Edge intersections are linearly interpolated and shared through an edge cache, producing a continuous triangle mesh instead of exposed axis-aligned voxel quads. Triangle winding is oriented from inside toward outside.
-10. **Check topology and color.** Count boundary edges, non-manifold edges, and degenerate triangles. Estimate vertex normals from the oriented triangles, then choose the best-facing real photo and project its color. A closed topology report is a structural check, not proof of production-ready mesh quality.
+10. **Check topology and color.** Count boundary edges, non-manifold edges, and degenerate triangles. Estimate vertex normals, rasterize the indexed surface into compact per-view depth buffers, reject hidden camera projections, then apply conflict-aware multi-view color consensus to the remaining visible samples. A closed topology report is a structural check, not proof of production-ready mesh quality.
 11. **Export.** Keep source colors in sRGB for OBJ vertex-color extensions and convert to linear-light RGB at the Three.js / GLB boundary.
 
-## Multi-view color blending (v0.4.8)
+## Conflict-aware multi-view color consensus (v0.4.10)
 
-For each surface normal, sample every photograph whose camera direction faces that normal. Weight each color by the fourth power of its positive normal/view dot product, which gives a continuous handoff between adjacent cameras while prioritizing the most face-on image. Blend channels in linear-light RGB and convert the result back to source sRGB for the existing mesh and export color-space boundary. Back-facing views are excluded. Top/bottom faces have no positive horizontal-camera weight and retain the existing front/back fallback. This reduces color seams but does not add geometry, resolve occlusion, or replace a UV texture atlas.
+For each surface normal, sample only cameras with a positive facing weight and a visible foreground projection. The strongest-facing valid sample becomes the consistency anchor. Samples whose linear-RGB distance from that anchor exceeds the configured agreement threshold are rejected; compatible samples retain fourth-power facing weights and blend in linear light before conversion back to source sRGB. Vertical surfaces retain the existing front/back fallback. This reduces contradictory color transfer but does not add geometry or replace a UV texture atlas.
+
+## Visibility-aware photo projection (v0.4.11)
+
+Before vertex colors are sampled, the indexed visual-hull surface is rasterized into one compact orthographic depth buffer per source view. Each buffer stores the nearest surface depth along that camera direction. A vertex is allowed to sample that photo only when its projected depth agrees with the front-most mesh surface within a small voxel-scaled tolerance. Hidden rear surfaces are rejected before the conflict-aware color consensus step, preventing their colors from being borrowed from unrelated foreground details. Buffers are capped at 192 × 192 pixels and rebuilt once per reconstruction. This is mesh self-visibility testing, not dense stereo depth: it cannot add geometry, recover concave detail, or correct inaccurate camera poses.
 
 ## Compact and compressed GLB export (v0.4.6–v0.4.8)
 
