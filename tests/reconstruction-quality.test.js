@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createBorderBackgroundMask } from '../src/utils/image-processing.js';
 import { selectFacingView } from '../src/core/reconstructor.js';
 import { srgbToLinearChannel, srgbColorsToLinear } from '../src/utils/mesh-exporters.js';
+import { blendFacingViewColors } from '../src/utils/color-projection.js';
 
 export function runReconstructionQualityTests() {
   const width = 48;
@@ -86,5 +87,26 @@ export function runReconstructionQualityTests() {
   assert.equal(selectFacingView([front, right, back], [0, -1, 0]), back,
     'bottom faces should prefer the rear view when no vertical camera exists');
 
-  return { automaticMatte: true, linearColor: true, verticalColorCoverage: true };
+  const colorView = (angleDegrees, cameraDirection, rgb) => ({
+    angleDegrees, cameraDirection, pixels: new Uint8ClampedArray([...rgb, 255])
+  });
+  const redFront = colorView(0, [0, 0, 1], [255, 0, 0]);
+  const blueRight = colorView(90, [1, 0, 0], [0, 0, 255]);
+  const greenBack = colorView(180, [0, 0, -1], [0, 255, 0]);
+  const blended = blendFacingViewColors(
+    [redFront, blueRight, greenBack],
+    [Math.SQRT1_2, 0, Math.SQRT1_2], 0, 0, 0,
+    () => 0
+  );
+  assert.ok(blended, 'two front-facing photographs should produce a blended surface color');
+  assert.equal(blended.contributingViewCount, 2, 'back-facing photographs must not bleed into the visible surface');
+  assert.ok(Math.abs(blended.color[0] - blended.color[2]) < 1e-5,
+    'equally facing red and blue views should blend symmetrically');
+  assert.ok(blended.color[0] > 0.70 && blended.color[0] < 0.76,
+    'color blending must happen in linear light, not by averaging sRGB bytes');
+  assert.equal(blended.color[1], 0, 'a back-facing green view must not contaminate the result');
+  assert.equal(blendFacingViewColors([redFront, blueRight], [0, 1, 0], 0, 0, 0, () => 0), null,
+    'vertical faces must preserve the reconstructor front/back fallback');
+
+  return { automaticMatte: true, linearColor: true, verticalColorCoverage: true, colorBlending: true };
 }

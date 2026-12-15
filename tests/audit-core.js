@@ -1,0 +1,201 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { spawnSync } from 'node:child_process';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const OWNER = 'n0nam3-bot';
+const REPOSITORY = 'Unflatten';
+const BRANCH = 'main';
+const INDEX_START = '<!-- RAW_FILE_URL_INDEX:START -->';
+const INDEX_END = '<!-- RAW_FILE_URL_INDEX:END -->';
+const errors = [];
+
+function walk(directory, relative = '') {
+  const entries = fs.readdirSync(directory, { withFileTypes: true });
+  const output = [];
+  for (const entry of entries) {
+    if (entry.name === '.git' || entry.name === '_site' || entry.name === 'node_modules' || entry.name === 'temp') continue;
+    const absolute = path.join(directory, entry.name);
+    const nextRelative = relative ? `${relative}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) output.push(...walk(absolute, nextRelative));
+    else if (entry.isFile() && !(nextRelative.startsWith('uploads/') && entry.name.endsWith('.zip'))) output.push(nextRelative);
+  }
+  return output;
+}
+function fail(message) { errors.push(message); }
+function isExternal(reference) {
+  return /^(?:[a-z]+:)?\/\//i.test(reference) || /^(?:data|blob|mailto|tel):/i.test(reference) || reference.startsWith('#');
+}
+function resolveLocalReference(fromFile, reference) {
+  const cleanReference = reference.split(/[?#]/, 1)[0];
+  if (!cleanReference || isExternal(reference)) return;
+  const resolved = cleanReference.startsWith('/')
+    ? path.join(ROOT, cleanReference.slice(1))
+    : path.resolve(path.dirname(fromFile), cleanReference);
+  if (!fs.existsSync(resolved)) fail(`Broken local reference: ${path.relative(ROOT, fromFile)} -> ${reference}`);
+}
+function validateBalanced(source, file) {
+  let braces = 0, parentheses = 0, brackets = 0, quote = null, escaped = false, lineComment = false, blockComment = false;
+  for (let index = 0; index < source.length; index += 1) {
+    const current = source[index], next = source[index + 1];
+    if (lineComment) { if (current === '\n') lineComment = false; continue; }
+    if (blockComment) { if (current === '*' && next === '/') { blockComment = false; index += 1; } continue; }
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (current === '\\') escaped = true;
+      else if (current === quote) quote = null;
+      continue;
+    }
+    if (current === '/' && next === '/') { lineComment = true; index += 1; continue; }
+    if (current === '/' && next === '*') { blockComment = true; index += 1; continue; }
+    if (current === '"' || current === "'" || current === '`') { quote = current; continue; }
+    if (current === '{') braces += 1;
+    if (current === '}') braces -= 1;
+    if (current === '(') parentheses += 1;
+    if (current === ')') parentheses -= 1;
+    if (current === '[') brackets += 1;
+    if (current === ']') brackets -= 1;
+    if (braces < 0 || parentheses < 0 || brackets < 0) break;
+  }
+  if (braces !== 0 || parentheses !== 0 || brackets !== 0 || quote || blockComment) fail(`Unbalanced syntax delimiters in ${path.relative(ROOT, file)}`);
+}
+function buildFileIndexEntries(allFiles) {
+  return [...allFiles].sort((a, b) => a.localeCompare(b))
+    .map((file) => `- \`${file}\` — https://raw.githubusercontent.com/${OWNER}/${REPOSITORY}/${BRANCH}/${file}`).join('\n');
+}
+function updateFileIndex(allFiles) {
+  const indexPath = path.join(ROOT, 'FILE_INDEX.md');
+  if (!fs.existsSync(indexPath)) { fail('FILE_INDEX.md is missing; cannot regenerate the raw URL index.'); return; }
+  const source = fs.readFileSync(indexPath, 'utf8');
+  const start = source.indexOf(INDEX_START), end = source.indexOf(INDEX_END);
+  if (start < 0 || end < 0 || end <= start) { fail('FILE_INDEX.md raw URL markers are missing or out of order.'); return; }
+  const replacement = `${INDEX_START}\n${buildFileIndexEntries(allFiles)}\n${INDEX_END}`;
+  fs.writeFileSync(indexPath, `${source.slice(0, start)}${replacement}${source.slice(end + INDEX_END.length)}`);
+}
+function validateFileIndex(allFiles) {
+  const indexPath = path.join(ROOT, 'FILE_INDEX.md');
+  if (!fs.existsSync(indexPath)) { fail('FILE_INDEX.md is missing; raw URL index cannot be verified.'); return; }
+  const source = fs.readFileSync(indexPath, 'utf8');
+  const start = source.indexOf(INDEX_START), end = source.indexOf(INDEX_END);
+  if (start < 0 || end < 0 || end <= start) { fail('FILE_INDEX.md raw URL markers are missing or out of order.'); return; }
+  const actual = source.slice(start + INDEX_START.length, end).trim();
+  if (actual !== buildFileIndexEntries(allFiles)) fail('FILE_INDEX.md is stale. Run node tests/audit.js --update-file-index to regenerate it.');
+}
+function validateHtml(html, htmlPath) {
+  for (const match of html.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/gi)) resolveLocalReference(htmlPath, match[1]);
+  const ids = [...html.matchAll(/\bid\s*=\s*["']([^"']+)["']/gi)].map((match) => match[1]);
+  if (new Set(ids).size !== ids.length) fail('index.html contains duplicate element IDs.');
+  if (!/<html\b/i.test(html) || !/<\/html>/i.test(html)) fail('index.html is missing its document boundary.');
+  if (!/src="src\/ui\/app\.js\?v=0\.4\.8"/.test(html)) fail('index.html must version the app module URL to prevent stale GitHub Pages module caching.');
+  if (!/href="styles\.css\?v=0\.4\.8"/.test(html)) fail('index.html must version the stylesheet URL for release cache invalidation.');
+  const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+  const tagStack = [];
+  for (const match of html.matchAll(/<!--[\s\S]*?-->|<\/?([a-z][a-z0-9-]*)\b[^>]*>/gi)) {
+    if (match[0].startsWith('<!--')) continue;
+    const tag = match[1].toLowerCase();
+    if (/^<\//.test(match[0])) {
+      const openTag = tagStack.pop();
+      if (openTag !== tag) fail(`HTML tag mismatch in index.html: expected </${openTag || 'none'}> but found </${tag}>.`);
+    } else if (!/\/>$/.test(match[0]) && !voidTags.has(tag)) tagStack.push(tag);
+  }
+  if (tagStack.length) fail(`index.html has unclosed HTML tags: ${tagStack.join(', ')}.`);
+  const importMap = html.match(/<script\s+type=["']importmap["'][^>]*>([\s\S]*?)<\/script>/i);
+  if (!importMap) fail('index.html is missing its Three.js import map.');
+  else { try { JSON.parse(importMap[1]); } catch (error) { fail(`Invalid import map JSON: ${error.message}`); } }
+}
+async function validateModuleExports() {
+  const expected = [
+    ['src/core/reconstructor.js', ['reconstructFromImages', 'getReconstructionStages', 'estimateModelDimensions', 'selectFacingView']],
+    ['src/core/camera-geometry.js', ['detectBriefFeatures', 'matchBriefFeatures', 'estimateFundamentalMatrixRansac', 'estimateRelativeCameraPose', 'analyzeMultiViewGeometry', 'optimizeCameraPoseGraph']],
+    ['src/utils/image-processing.js', ['createSilhouetteMask', 'prepareViewSilhouettes', 'cleanSilhouetteMask', 'getMaskBounds', 'mirrorSilhouetteView', 'createBorderBackgroundMask']],
+    ['src/utils/photo-collection.js', ['mergePhotoFiles', 'removePhotoAt', 'createNextViewAngle', 'normalizeViewAngles', 'inferViewDirectionFromFilename']],
+    ['src/utils/color-projection.js', ['blendFacingViewColors']],
+    ['src/utils/mesh-exporters.js', ['meshToOBJ', 'createBufferGeometry', 'downloadOBJ', 'downloadCompressedOBJ', 'createCompressedOBJBlob', 'createGLBBlob', 'downloadGLB', 'downloadCompressedGLB', 'createQuantizedGLBBlob', 'downloadQuantizedGLB', 'srgbToLinearChannel', 'srgbColorsToLinear', 'optimizeMeshForExport']]
+  ];
+  for (const [relative, exportsNeeded] of expected) {
+    try {
+      const loaded = await import(pathToFileURL(path.join(ROOT, relative)).href);
+      for (const name of exportsNeeded) if (!(name in loaded)) fail(`${relative} is missing expected export: ${name}`);
+    } catch (error) { fail(`Could not import ${relative}: ${error.message}`); }
+  }
+}
+async function runTests() {
+  try {
+    const { runSilhouetteCleanupTests } = await import('./silhouette-cleanup.test.js');
+    const result = await runSilhouetteCleanupTests();
+    console.log(`✓ Silhouette and reconstruction tests passed (${result.componentCount} components, ${result.removedPixelCount} noise pixels removed, ${result.filledHolePixels} pinhole pixels filled).`);
+  } catch (error) { fail(`Silhouette cleanup tests failed: ${error.stack || error.message}`); }
+  try {
+    const { runPhotoCollectionTests } = await import('./photo-collection.test.js');
+    const result = await runPhotoCollectionTests();
+    console.log(`✓ Photo collection and directional slot tests passed (${result.directions.join(', ')}).`);
+  } catch (error) { fail(`Photo collection unit tests failed: ${error.stack || error.message}`); }
+  try {
+    const { runReconstructionQualityTests } = await import('./reconstruction-quality.test.js');
+    const result = runReconstructionQualityTests();
+    console.log(`✓ Reconstruction quality regressions passed (${Object.keys(result).join(', ')}).`);
+  } catch (error) { fail(`Reconstruction quality tests failed: ${error.stack || error.message}`); }
+  try {
+    const { runCameraGeometryTests, runCameraGeometryIntegrationTests } = await import('./camera-geometry.test.js');
+    const unit = runCameraGeometryTests();
+    const integration = await runCameraGeometryIntegrationTests();
+    console.log(`✓ Camera geometry tests passed (${unit.poseGraphEdges} pose-graph edges, ${integration.pairCount} all-pairs checks).`);
+  } catch (error) { fail(`Camera geometry tests failed: ${error.stack || error.message}`); }
+  try {
+    const { runIsosurfaceTopologyTests } = await import('./isosurface-topology.test.js');
+    const result = await runIsosurfaceTopologyTests();
+    console.log(`✓ High-resolution isosurface topology tests passed (${result.triangles.toLocaleString()} triangles; ${result.boundaryEdges} boundary edges; watertight=true).`);
+  } catch (error) { fail(`Isosurface topology tests failed: ${error.stack || error.message}`); }
+  try {
+    const { runExportOptimizationTests } = await import('./export-optimization.test.js');
+    const result = await runExportOptimizationTests();
+    console.log(`✓ Export optimization and compression round-trip tests passed (${result.originalTriangles} → ${result.optimizedTriangles} triangles; OBJ ${(result.fullResolutionOBJBytes / (1024 * 1024)).toFixed(2)} MiB → ${(result.compressedOBJBytes / (1024 * 1024)).toFixed(2)} MiB gzip; float GLB test ${(result.sourceGLBBytes / (1024 * 1024)).toFixed(2)} MiB → ${(result.compressedGLBBytes / (1024 * 1024)).toFixed(2)} MiB gzip; compact GLB ${(result.compactGLBBytes / (1024 * 1024)).toFixed(2)} MiB (${(result.compactGLBReduction * 100).toFixed(1)}% smaller combined geometry payload) → ${(result.compactGLBGzipBytes / (1024 * 1024)).toFixed(2)} MiB gzip; watertight=${result.watertight}).`);
+  } catch (error) { fail(`Export optimization tests failed: ${error.stack || error.message}`); }
+}
+async function main() {
+  const allFiles = walk(ROOT).sort((a, b) => a.localeCompare(b));
+  const updateIndex = process.argv.includes('--update-file-index') || process.argv.includes('--update-handoff-index');
+  const required = [
+    '.github/workflows/deploy-and-audit.yml', '.github/workflows/recover-pages-deploy.yml', 'uploads/.gitkeep', 'HANDOFF.md', 'README.md', 'ROADMAP.md',
+    'FILE_INDEX.md', 'index.html', 'styles.css', 'src/ui/app.js', 'src/core/reconstructor.js',
+    'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'src/utils/photo-collection.js', 'src/utils/color-projection.js', 'tests/audit.js',
+    'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'
+  ];
+  for (const file of required) if (!fs.existsSync(path.join(ROOT, file))) fail(`Required project file is missing: ${file}`);
+  const htmlPath = path.join(ROOT, 'index.html');
+  if (fs.existsSync(htmlPath)) validateHtml(fs.readFileSync(htmlPath, 'utf8'), htmlPath);
+  const cssPath = path.join(ROOT, 'styles.css');
+  if (fs.existsSync(cssPath)) {
+    const css = fs.readFileSync(cssPath, 'utf8');
+    validateBalanced(css, cssPath);
+    for (const match of css.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/gi)) resolveLocalReference(cssPath, match[1].trim());
+    for (const match of css.matchAll(/@import\s+["']([^"']+)["']/gi)) resolveLocalReference(cssPath, match[1]);
+  }
+  for (const relative of allFiles.filter((file) => file.endsWith('.js') || file.endsWith('.mjs'))) {
+    const absolute = path.join(ROOT, relative);
+    const syntax = spawnSync(process.execPath, ['--check', absolute], { encoding: 'utf8' });
+    if (syntax.status !== 0) fail(`JavaScript syntax error in ${relative}: ${(syntax.stderr || syntax.stdout).trim()}`);
+    const source = fs.readFileSync(absolute, 'utf8');
+    // The one-use patcher contains import-shaped code samples in template strings, not real imports.
+    if (relative === 'scripts/apply-v048.mjs') continue;
+    for (const match of source.matchAll(/(?:\bfrom\s*|\bimport\s*)["']([^"']+)["']/g)) {
+      const specifier = match[1];
+      if (specifier.startsWith('.') || specifier.startsWith('/')) resolveLocalReference(absolute, specifier);
+    }
+  }
+  if (updateIndex) updateFileIndex(allFiles);
+  validateFileIndex(allFiles);
+  await validateModuleExports();
+  await runTests();
+  if (errors.length) {
+    console.error(`\nUNFLATTEN AUDIT FAILED (${errors.length} error(s))`);
+    for (const error of errors) console.error(`- ${error}`);
+    process.exitCode = 1;
+    return;
+  }
+  console.log(`UNFLATTEN AUDIT PASSED — ${allFiles.length} repository files checked.`);
+  console.log('✓ Required files, HTML references, CSS delimiters, JavaScript syntax, relative imports, module exports, and FILE_INDEX.md are valid.');
+  if (updateIndex) console.log('✓ FILE_INDEX.md raw URL index regenerated.');
+}
+main().catch((error) => { console.error(`Audit runner failed: ${error.stack || error.message}`); process.exitCode = 1; });

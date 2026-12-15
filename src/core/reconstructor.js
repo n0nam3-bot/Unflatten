@@ -1,5 +1,6 @@
 import { createSilhouetteMask, getMaskBounds, mirrorSilhouetteView } from '../utils/image-processing.js';
 import { normalizeViewAngles } from '../utils/photo-collection.js';
+import { blendFacingViewColors } from '../utils/color-projection.js';
 
 const STAGES = Object.freeze([
   { id: 'segment', label: 'Remove backgrounds' },
@@ -416,18 +417,28 @@ async function createSurfaceMesh(occupancy, views, resolution, dimensions, onPro
     const nx = positionArray[offset] / (dimensions.width * 0.5);
     const ny = positionArray[offset + 1] / (dimensions.height * 0.5);
     const nz = positionArray[offset + 2] / (dimensions.depth * 0.5);
-    const facingView = selectFacingView(views, normal);
-    const pixel = facingView ? viewColorPixel(facingView, nx, ny, nz) : -1;
-    if (pixel >= 0) {
-      const sourceOffset = pixel * 4;
-      colors[offset] = facingView.pixels[sourceOffset] / 255;
-      colors[offset + 1] = facingView.pixels[sourceOffset + 1] / 255;
-      colors[offset + 2] = facingView.pixels[sourceOffset + 2] / 255;
+    const blended = blendFacingViewColors(views, normal, nx, ny, nz, viewColorPixel);
+    if (blended) {
+      colors[offset] = blended.color[0];
+      colors[offset + 1] = blended.color[1];
+      colors[offset + 2] = blended.color[2];
       sampledVertexCount += 1;
     } else {
-      colors[offset] = 0.62;
-      colors[offset + 1] = 0.66;
-      colors[offset + 2] = 0.72;
+      // Up/down-facing surfaces have no horizontal camera with a positive
+      // facing weight. Preserve the established real front/back fallback.
+      const facingView = selectFacingView(views, normal);
+      const pixel = facingView ? viewColorPixel(facingView, nx, ny, nz) : -1;
+      if (pixel >= 0) {
+        const sourceOffset = pixel * 4;
+        colors[offset] = facingView.pixels[sourceOffset] / 255;
+        colors[offset + 1] = facingView.pixels[sourceOffset + 1] / 255;
+        colors[offset + 2] = facingView.pixels[sourceOffset + 2] / 255;
+        sampledVertexCount += 1;
+      } else {
+        colors[offset] = 0.62;
+        colors[offset + 1] = 0.66;
+        colors[offset + 2] = 0.72;
+      }
     }
   }
   const topology = analyzeMeshTopology(indexArray, positionArray.length / 3);

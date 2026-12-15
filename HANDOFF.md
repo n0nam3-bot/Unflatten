@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.4.7 · **Current capability:** eight-angle visual-hull reconstruction, all-pairs camera-pose diagnostics, Gaussian-filtered marching-tetrahedra surface extraction, topology-checked export mesh clustering, compact OBJ serialization, native streamed gzip OBJ and compact GLB archives, full-precision GLB fallback, compact KHR_mesh_quantization GLB export using normalized 16-bit attributes, robust retention of narrow isosurface sliver triangles, and versioned static-module URLs for release cache invalidation. Dense depth fusion and anatomical reconstruction are not yet active.
+> **Application baseline:** v0.4.8 · **Current capability:** eight-angle visual-hull reconstruction, all-pairs camera-pose diagnostics, Gaussian-filtered marching-tetrahedra surface extraction, topology-checked export mesh clustering, compact OBJ serialization, native streamed gzip OBJ and compact GLB archives, full-precision GLB fallback, compact KHR_mesh_quantization GLB export using normalized 16-bit attributes, robust retention of narrow isosurface sliver triangles, and versioned static-module URLs for release cache invalidation. Dense depth fusion and anatomical reconstruction are not yet active.
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages.
 
 ## Required reading order
@@ -21,7 +21,7 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - Once a user edits a mask, pass those edits into reconstruction without silently regenerating or discarding them, including when the viewport changes quality presets.
 - Register projected coordinates to each mask's tight foreground bounds. Keep cardinal projection scale at 1/2; do not reintroduce the older sqrt(8) divisor.
 - Estimate world width from front/back silhouette aspect ratios and depth from side silhouette aspect ratios. Keep X/Y/Z scales independent.
-- Keep mesh color values in source sRGB within reconstruction data. Convert to linear-light RGB only when creating Three.js / GLB vertex attributes; OBJ vertex-color extension values remain sRGB.
+- Keep mesh color values in source sRGB within reconstruction data. Convert to linear-light RGB only when creating Three.js / GLB vertex attributes; OBJ vertex-color extension values remain sRGB. Multi-view vertex colors are blended from positive-facing camera samples in linear light, with the existing front/back fallback for vertical faces.
 - If no camera direction points vertically at a top/bottom face, use the nearest real front/back photograph rather than a generic grey fill.
 - The 96³ mobile / 128³ desktop volume and 480 / 512 processing-mask presets are bounded performance settings. Do not increase mobile memory use without testing.
 - The v0.4.2–v0.4.5 surface uses a mildly Gaussian-filtered occupancy field and marching tetrahedra. Keep tiny nonzero-area triangles: culling them can open seams at narrow silhouette gaps. Reject only float-precision zero-area faces and verify boundary / non-manifold edge counts. This still does not infer anatomy, hidden concavities, facial depth, hair strands, or separated limbs that are absent from silhouettes.
@@ -46,7 +46,7 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 
 ## ZIP-only delivery protocol
 
-The maintainer uses GitHub Mobile/Web rather than a local code editor or terminal. Deliver one ZIP containing only changed/new files, with exact repo-relative paths and no enclosing folder. Use a URL-safe versioned filename such as `v0.4.7-compact-quantized-glb.zip`. The user uploads it directly to `/uploads/` on `main`; the active workflow extracts it into the repository root, regenerates `FILE_INDEX.md`, audits, commits, and deploys.
+The maintainer uses GitHub Mobile/Web rather than a local code editor or terminal. Deliver one ZIP containing only changed/new files, with exact repo-relative paths and no enclosing folder. Use a URL-safe versioned filename such as `v0.4.8-compact-quantized-glb.zip`. The user uploads it directly to `/uploads/` on `main`; the active workflow extracts it into the repository root, regenerates `FILE_INDEX.md`, audits, commits, and deploys.
 
 Never ask the user to paste source code or manually edit files. Do not change the deployment workflow unless necessary. List obsolete files only when an obsolete path actually exists.
 

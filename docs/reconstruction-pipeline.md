@@ -1,4 +1,4 @@
-# Unflatten reconstruction pipeline — v0.4.7
+# Unflatten reconstruction pipeline — v0.4.8
 
 ## Eight-angle directional silhouette visual hull
 
@@ -16,7 +16,11 @@ Unflatten builds a solid visual-hull approximation from explicit turntable direc
 10. **Check topology and color.** Count boundary edges, non-manifold edges, and degenerate triangles. Estimate vertex normals from the oriented triangles, then choose the best-facing real photo and project its color. A closed topology report is a structural check, not proof of production-ready mesh quality.
 11. **Export.** Keep source colors in sRGB for OBJ vertex-color extensions and convert to linear-light RGB at the Three.js / GLB boundary.
 
-## Compact and compressed GLB export (v0.4.6–v0.4.7)
+## Multi-view color blending (v0.4.8)
+
+For each surface normal, sample every photograph whose camera direction faces that normal. Weight each color by the fourth power of its positive normal/view dot product, which gives a continuous handoff between adjacent cameras while prioritizing the most face-on image. Blend channels in linear-light RGB and convert the result back to source sRGB for the existing mesh and export color-space boundary. Back-facing views are excluded. Top/bottom faces have no positive horizontal-camera weight and retain the existing front/back fallback. This reduces color seams but does not add geometry, resolve occlusion, or replace a UV texture atlas.
+
+## Compact and compressed GLB export (v0.4.6–v0.4.8)
 
 The full-precision `.glb` download remains unchanged for broad importer compatibility. The compact `.glb` and compact `.glb.gz` actions use a self-contained glTF 2.0 serializer with the required `KHR_mesh_quantization` extension. The compact archive is quantized before gzip: decompressing `.glb.gz` restores the exact compact GLB bytes, but those quantized vertex attributes are not byte-identical to the original full-precision float attributes. Applications must support `KHR_mesh_quantization`; use the full-precision `.glb` fallback for older importers. Gzip does not modify the compact GLB payload, and no server, compression service, API, or external library is used.
 
@@ -24,7 +28,7 @@ The full-precision `.glb` download remains unchanged for broad importer compatib
 
 The normal `.obj` download remains readable plain text and retains the per-vertex sRGB color extension. A second export streams the same OBJ text chunks through the browser-native `CompressionStream('gzip')` API and downloads a `.obj.gz` archive. This preserves every vertex, face, and color while greatly reducing the file size for GitHub storage. The app reports both the uncompressed and compressed byte counts. Decompress the archive before importing it into software that expects a plain `.obj` file. No photo data leaves the browser and no compression service or library is used.
 
-## Compact GLB geometry quantization (v0.4.7)
+## Compact GLB geometry quantization (v0.4.8)
 
 The full-precision `.glb` export remains available for importers that do not support mesh quantization. The compact `.glb` and compact `.glb.gz` choices use a small in-app glTF 2.0 serializer with the required `KHR_mesh_quantization` extension. Positions are remapped into normalized signed 16-bit coordinates and restored to the original object-space bounds by a node scale and translation. Smooth normals are stored as normalized signed 16-bit values with an inverse-transpose correction for the non-uniform node scale. Source sRGB colors are converted to linear-light values and stored as normalized unsigned 16-bit channels, avoiding the more visible banding risk of 8-bit linear colors. Triangle indices use 16-bit values when possible and 32-bit values for larger meshes.
 
@@ -71,6 +75,6 @@ Background removal is edge-connected color segmentation, not semantic segmentati
 - Eight silhouettes constrain only an outer visual hull; they cannot infer joints, fingers, facial depth, muscle contours, hidden concavities, or semantic human anatomy. Sparse camera matches are not yet fused into dense depth or the mesh.
 - The v0.4.2 Gaussian isosurface improves surface continuity and topology reporting but does not solve missing depth, merged arms, facial relief, or individual hair geometry.
 - v0.4.3–v0.4.5 export reduction preserves topology when accepted, but its spatial clustering is not a substitute for advanced edge-collapse decimation or depth reconstruction. v0.4.5 retains very small nonzero isosurface triangles because removing them can create boundary-edge cracks at narrow silhouette gaps.
-- v0.4.6 adds lossless GLB gzip transport. v0.4.7 adds an optional compact GLB encoding with 16-bit normalized attributes; unlike gzip, this quantization is not byte-identical to the original float mesh. The `.glb.gz` archive must still be decompressed before import.
+- v0.4.6 adds lossless GLB gzip transport. v0.4.8 adds an optional compact GLB encoding with 16-bit normalized attributes; unlike gzip, this quantization is not byte-identical to the original float mesh. The `.glb.gz` archive must still be decompressed before import.
 - Stylized illustrations from different angles may not be geometrically consistent. Additional views help only when they show the same object at matching scale and alignment.
 - Output scale is normalized, not metric. Mesh manifoldness and production-ready topology are not guaranteed.

@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.4.7';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.4.7';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.4.7';
-import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.4.7';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.4.8';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.4.8';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.4.8';
+import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.4.8';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -16,7 +16,7 @@ import {
   hasRequiredDirections,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.4.7';
+} from '../utils/photo-collection.js?v=0.4.8';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -128,7 +128,8 @@ function showMesh(mesh) {
   scene.add(modelObject);
   currentMesh = mesh;
   elements.placeholder.hidden = true;
-  elements.modelState.textContent = 'MODEL READY';
+  elements.modelState.textContent = 'SILHOUETTE HULL';
+  elements.modelState.title = 'Outer visual hull only. Camera matches are diagnostic; depth maps are not yet fused into the surface.';
   elements.modelState.classList.add('ready');
   const mirrorText = mesh.mirroredViews.length ? ` · ${mesh.mirroredViews.length} mirrored view(s)` : '';
   const dimensions = mesh.dimensions;
