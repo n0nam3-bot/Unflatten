@@ -62,10 +62,20 @@ function removeRecoveryWorkflowInjectionFromLegacyPatcher() {
 }
 
 function synchronizeSourceModuleVersions() {
-  const file = 'src/ui/app.js';
-  let source = read(file);
-  source = source.replace(/(\.\.\/[^'\"]+\.js\?v=)\d+\.\d+\.\d+(['\"])/g, `$1${version}$2`);
-  write(file, source);
+  const visit = (directory) => {
+    for (const entry of fs.readdirSync(path.join(ROOT, directory), { withFileTypes: true })) {
+      const relative = path.posix.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        visit(relative);
+        continue;
+      }
+      if (!entry.isFile() || !/\.(?:js|mjs)$/.test(entry.name)) continue;
+      let source = read(relative);
+      source = source.replace(/((?:\.\.?\/)[^'\"]+\.js\?v=)\d+\.\d+\.\d+(['\"])/g, `$1${version}$2`);
+      write(relative, source);
+    }
+  };
+  visit('src');
 }
 
 function synchronizeReleaseLabels() {

@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified.
 
-**Current application baseline:** `v0.4.15` — exact byte-identical duplicate photos are excluded from reconstruction before they can be treated as separate angles; v0.4.10 conflict-aware color projection remains in production; stable multi-scanline negative-space channels are protected during Gaussian surface extraction while isolated scanline gaps are rejected. Landmark bundle adjustment and dense depth fusion remain unfinished.
+**Current application baseline:** `v0.5.0` — exact byte-identical duplicates are excluded; the v0.4.10 conflict-aware color projection and stable negative-space protection remain in production; an initial confidence-gated semi-dense stereo stage can carve observed surface depth into the visual hull when multiple adjacent views pass strict geometric and texture checks. Unsupported areas retain the silhouette fallback. Landmark bundle adjustment, robust intrinsic calibration, metric scale, and complete dense depth remain unfinished.
 
 ## Completed — v0.4.8 multi-view color continuity
 
@@ -98,13 +98,28 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Add deterministic gzip decompression round-trip coverage that compares every restored GLB byte with the source.
 - [x] Keep raw GLB and OBJ downloads available; document that gzip archives must be decompressed before importing into tools that do not accept gzip-wrapped models.
 
-## Upcoming — v0.5.0: dense depth fusion and more recognizable shape
+## In progress — v0.5.0: confidence-gated multi-view depth fusion
 
-- [ ] Multi-view depth estimation from calibrated view pairs, confidence handling, occlusion checks, and filtering.
-- [ ] Depth-map fusion into a consistent object-space representation.
-- [ ] Marching Cubes or dual contouring surface extraction.
+**Implemented in the initial v0.5.0 stage:**
+
+- [x] Estimate semi-dense foreground stereo matches along epipolar lines for reliable adjacent camera pairs.
+- [x] Use 5×5 census descriptors, uniqueness checks, positive-depth triangulation, a reprojection-error ceiling, and triangulation-angle filtering.
+- [x] Build locally supported per-view depth maps only where multiple nearby samples agree; isolated matches do not become carving planes.
+- [x] Align depth observations to the silhouette model using the pose-graph camera frame and the observed vertical feature span; output remains normalized, not metric.
+- [x] Carve visual-hull voxels that lie behind trusted observed depth samples.
+- [x] Require support from at least three distinct views and a minimum aggregate sample count before activating geometry fusion.
+- [x] Restore the original silhouette occupancy if depth carving removes more than 45% of its voxels, produces an empty surface, or creates non-watertight topology.
+- [x] Keep the silhouette-only fallback when camera confidence, textured overlap, or depth coverage is insufficient.
+- [x] Add deterministic synthetic stereo, occlusion-carving, and weak-pose fallback tests.
+
+**Still upcoming:**
+
+- [ ] Landmark-based global bundle adjustment with shared 3D feature tracks and robust reprojection minimization.
+- [ ] Improve dense matching for rotated, stylized, low-texture, and non-rigid illustration views; add explicit camera-direction consistency checks.
+- [ ] Replace the current approximate focal-length prior and arbitrary baseline scale with stronger calibration and scale recovery.
+- [ ] Marching Cubes or dual contouring surface extraction and depth-aware surface regularization.
 - [ ] Surface cleanup, mesh decimation, and scale calibration support.
-- [ ] Investigate multi-view body-part structure and view-consistent shape constraints; do not imply semantic anatomy is available until it is implemented and tested.
+- [ ] Investigate multi-view body-part structure and view-consistent shape constraints; do not imply semantic anatomy is available until implemented and tested.
 
 ## Upcoming — v0.6.0: textures and richer asset support
 
@@ -172,8 +187,8 @@ This document records implementation status. Move an item to **Completed** only 
 ## Scope guardrails
 
 - A visual hull is not a photogrammetry or semantic body-reconstruction solution and cannot infer unseen concavities.
-- v0.4 camera geometry checks graph consistency and refines relative poses, but translation scale remains arbitrary and shared 3D landmarks are not bundle-adjusted. It does not yet reconstruct facial features, hair strands, or separate arm surfaces.
-- v0.4.2 extracts a smoother closed isosurface from the visual hull. v0.4.3 can reduce its triangle count while preserving closed-manifold edge counts, but it does not add depth observations. Depth fusion is still required to recover visible surface relief and separated anatomy.
+- v0.4 camera geometry checks graph consistency and refines relative poses, but translation scale remains arbitrary and shared 3D landmarks are not bundle-adjusted. The initial v0.5.0 stereo stage now uses only confident semi-dense depth observations to carve some visible surface relief into the hull; it does not yet deliver a complete depth image, reliable facial anatomy, hair strands, or separate arm surfaces.
+- v0.4.2 extracts a smoother closed isosurface from the visual hull. v0.4.3 can reduce its triangle count while preserving closed-manifold edge counts. The v0.5.0 depth stage improves only regions with supported stereo matches; full depth recovery, global bundle adjustment, and stronger calibration are still required for consistent shape detail.
 - v0.4.3 uses spatial vertex clustering rather than full quadric-error edge-collapse simplification. It may retain more geometry when stronger clustering would damage topology. v0.4.4 adds a compressed `.obj.gz` archive to avoid forcing geometry loss just to fit source-hosting upload limits. v0.4.5 fixes a marching-tetrahedra face-culling issue that could leave boundary edges at narrow gaps and versions static assets to prevent stale page code. v0.4.6 added lossless GLB gzip transport. v0.4.8 adds compact 16-bit quantized GLB output while retaining the original full-precision exporter; compact files require `KHR_mesh_quantization` support and are not bit-identical to the source float mesh.
 - A mirrored view assumes bilateral symmetry; it cannot reveal asymmetrical unseen geometry.
 - Background removal is edge-aware color processing, not semantic segmentation; difficult or touching boundaries may still need optional correction.

@@ -1,8 +1,22 @@
-# Unflatten reconstruction pipeline — v0.4.15
+# Unflatten reconstruction pipeline — v0.5.0
 
 ## Exact duplicate-photo guard (v0.4.15)
 
 Before masks are prepared or camera matching begins, the app fingerprints each selected file using five evenly spaced byte samples. Matching sample fingerprints are confirmed by comparing the complete file contents in bounded 256 KiB chunks. The first instance is retained; later byte-identical files are omitted from mask preparation, camera-geometry diagnostics, direction coverage, mirroring, and visual-hull carving. This prevents a copied side profile renamed and assigned to Front-left / Front-right from being projected as a fictitious diagonal camera. The check is local and exact: re-encoded, resized, cropped, or otherwise modified near-duplicates are not detected by this release.
+
+## Confidence-gated semi-dense depth fusion (v0.5.0)
+
+The v0.5.0 first depth stage adds observed surface relief only where adjacent camera pairs contain repeatable, geometrically plausible texture matches. It is deliberately conservative and leaves unsupported hull regions unchanged.
+
+1. Select reliable adjacent camera pairs with a 25°–95° azimuth gap, at least 18 epipolar inliers, an inlier ratio of at least 0.25, and median Sampson error no greater than 2.2 pixels. The pose graph must be connected, with mean rotation residual at most 10° and translation-direction residual at most 22°.
+2. Build foreground-only 5×5 census descriptors. Sample source-mask pixels on a bounded grid and search the corresponding target epipolar line at one-pixel intervals. Accept census distances up to 7 bits only when the second-best candidate is at least 2 bits worse. Require at least 85 triangulated samples for each direction/map candidate.
+3. Triangulate each candidate using the pair's relative rotation, unit translation direction, and existing focal-length prior. Require positive depth in both views, a triangulation angle between 1.2° and 48°, and maximum two-view reprojection error no greater than 1.35 pixels.
+4. Build one depth map per supported source view. Spread observations only into a small neighbourhood where at least two independent samples agree within a 10% depth band. A map needs at least 450 supported pixels and at least 3.5% foreground coverage. Isolated matches do not create a carving plane.
+5. Transform depth observations through the refined pose-graph camera frame. Camera-image Y increases downward while model Y increases upward; the graph-to-model transform flips that axis before depth maps are projected back into image coordinates. Estimate one normalized scale from the robust vertical span of triangulated feature points and align depth maps to the silhouette model's height. This is not metric scale recovery; it inherits the approximate focal prior and arbitrary camera-translation scale.
+6. Require at least three distinct supported views, at least 300 aggregate triangulated samples, and at least 180 spatially retained point-cloud samples. For every visual-hull voxel, project into each eligible camera. If a supported depth sample is in front of the voxel by more than the safety margin (at least 1.8% of model height), classify that voxel as occluded and remove it from the hull.
+7. Extract the same Gaussian-filtered marching-tetrahedra surface and inspect topology. If depth carving removes more than 45% of the original silhouette voxels, produces an empty surface, or introduces boundary/non-manifold edges, restore the original silhouette occupancy and report that fusion was withheld.
+
+The stereo stage is semi-dense, not a complete depth image. Flat colors, repeated patterns, large viewpoint changes, inconsistent character drawings, and non-rigid views may not provide reliable matches. The app reports whether depth fusion activated and how many samples/views contributed. Four cardinal silhouettes without useful adjacent texture overlap commonly remain on the silhouette fallback; genuine diagonal photographs are strongly recommended. Landmark bundle adjustment, stronger intrinsic calibration, metric scale, Marching Cubes/dual contouring, and semantic anatomy remain unfinished.
 
 ## Eight-angle directional silhouette visual hull
 
@@ -48,7 +62,7 @@ After automatic masks are prepared, real views are downsampled and analyzed inde
 
 Pairs with at least eight candidate matches are passed to a normalized eight-point fundamental-matrix fit. Deterministic RANSAC filters correspondences using Sampson error; the matrix is rank-two constrained before refinement. A pinhole intrinsics prior assumes square pixels, a centered principal point, and focal length equal to 1.2 times the longer image dimension. The essential matrix is decomposed into relative rotation / translation-direction hypotheses, and positive-depth triangulation chooses the best two-view solution.
 
-The app reports feature counts, candidate matches, epipolar inliers, relative-pose confidence, and camera-graph connectivity. Reliable edges are reconciled using robust rotation averaging plus a weighted least-squares translation-direction graph with outlier-resistant reweighting. Translation scale is arbitrary and is not a metric reconstruction. This is still a diagnostic / preparation layer: it does not optimize shared 3D landmarks, produce dense depth, or change the visual-hull mesh. Weak geometry never blocks the silhouette fallback.
+The app reports feature counts, candidate matches, epipolar inliers, relative-pose confidence, and camera-graph connectivity. Reliable edges are reconciled using robust rotation averaging plus a weighted least-squares translation-direction graph with outlier-resistant reweighting. Translation scale is arbitrary and is not a metric reconstruction. The v0.5.0 semi-dense stage consumes only high-confidence adjacent pairs from this graph and changes the visual-hull mesh only when multiple depth maps satisfy the support thresholds described above. It does not optimize shared 3D landmarks or provide complete dense depth; weak geometry always retains the silhouette fallback.
 
 ## Surface extraction (v0.4.2–v0.4.5)
 
@@ -84,7 +98,7 @@ Background removal is edge-connected color segmentation, not semantic segmentati
 
 - No landmark-based bundle adjustment, metric translation scale, precise intrinsic calibration, camera elevation, or lens-distortion correction. Current relative poses use an approximate focal-length prior; graph translation coordinates are arbitrary-scale diagnostics.
 - A mirrored view assumes bilateral symmetry.
-- Eight silhouettes constrain only an outer visual hull; they cannot infer joints, fingers, facial depth, muscle contours, hidden concavities, or semantic human anatomy. Sparse camera matches are not yet fused into dense depth or the mesh.
+- Eight silhouettes constrain only an outer visual hull; they cannot infer joints, fingers, facial depth, muscle contours, hidden concavities, or semantic human anatomy. The v0.5.0 semi-dense stage adds geometry only where supported stereo observations pass strict checks; uncovered or ambiguous regions still come from the silhouette hull.
 - The v0.4.2 Gaussian isosurface improves surface continuity and topology reporting but does not solve missing depth, merged arms, facial relief, or individual hair geometry.
 - v0.4.3–v0.4.5 export reduction preserves topology when accepted, but its spatial clustering is not a substitute for advanced edge-collapse decimation or depth reconstruction. v0.4.5 retains very small nonzero isosurface triangles because removing them can create boundary-edge cracks at narrow silhouette gaps.
 - v0.4.6 adds lossless GLB gzip transport. v0.4.8 adds an optional compact GLB encoding with 16-bit normalized attributes; unlike gzip, this quantization is not byte-identical to the original float mesh. The `.glb.gz` archive must still be decompressed before import.

@@ -2,6 +2,7 @@ import { createSilhouetteMask, getMaskBounds, mirrorSilhouetteView } from '../ut
 import { normalizeViewAngles } from '../utils/photo-collection.js';
 import { blendFacingViewColors } from '../utils/color-projection.js';
 import { createProtectedNegativeSpaceMask, preserveProtectedAirChannels } from '../utils/negative-space.js';
+import { estimateDenseDepthFusion, isDepthCarvingWithinSafetyLimit, isVoxelOccludedByDepth } from './depth-fusion.js?v=0.5.0';
 
 const STAGES = Object.freeze([
   { id: 'segment', label: 'Remove backgrounds' },
@@ -554,9 +555,15 @@ export async function reconstructFromImages(images, options = {}) {
       await yieldToBrowser();
     }
 
+    const dimensions = estimateModelDimensions(views);
+    const depthFusion = await estimateDenseDepthFusion(views, options.cameraGeometry, dimensions, {
+      onProgress: ({ overall, message }) => report(options.onProgress, 'carve', overall * 0.08, 18 + overall * 5, message)
+    });
     const volumeSize = resolution ** 3;
     const occupancy = new Uint8Array(volumeSize);
+    const silhouetteOccupancy = depthFusion.active ? new Uint8Array(volumeSize) : null;
     const protectedAir = new Uint8Array(volumeSize);
+    let depthCarvedVoxelCount = 0;
     let occupiedCount = 0;
     report(options.onProgress, 'carve', 0, 18, `Carving ${views.length} directional silhouettes into the shared volume…`);
 
@@ -576,6 +583,18 @@ export async function reconstructFromImages(images, options = {}) {
             }
           }
           const voxel = gridIndex(x, y, z, resolution);
+          if (insideEveryView && silhouetteOccupancy) silhouetteOccupancy[voxel] = 1;
+          if (insideEveryView && depthFusion.active) {
+            const modelPoint = [
+              nx * dimensions.width * 0.5,
+              ny * dimensions.height * 0.5,
+              nz * dimensions.depth * 0.5
+            ];
+            if (isVoxelOccludedByDepth(modelPoint, depthFusion)) {
+              insideEveryView = false;
+              depthCarvedVoxelCount += 1;
+            }
+          }
           if (insideEveryView) {
             occupancy[voxel] = 1;
             occupiedCount += 1;
@@ -591,13 +610,43 @@ export async function reconstructFromImages(images, options = {}) {
       }
     }
 
+    let depthFusionStatus = depthFusion;
+    const silhouetteOccupiedCount = silhouetteOccupancy
+      ? silhouetteOccupancy.reduce((sum, value) => sum + value, 0)
+      : occupiedCount;
+    if (depthFusion.active && silhouetteOccupancy
+      && !isDepthCarvingWithinSafetyLimit(silhouetteOccupiedCount, occupiedCount)) {
+      occupancy.set(silhouetteOccupancy);
+      occupiedCount = silhouetteOccupiedCount;
+      depthFusionStatus = { ...depthFusion, active: false, reason: 'Depth carving removed more than 45% of the original silhouette volume; the original silhouette volume was restored.' };
+    }
     if (occupiedCount < 12) {
       throw new Error('The photos did not produce a usable shared silhouette. Check direction assignments and use consistent framing.');
     }
 
-    const dimensions = estimateModelDimensions(views);
-    const mesh = await createSurfaceMesh(occupancy, views, resolution, dimensions, options.onProgress, protectedAir);
+    let mesh = await createSurfaceMesh(occupancy, views, resolution, dimensions, options.onProgress, protectedAir);
+    if (depthFusionStatus.active && (!mesh.indices.length || !mesh.surfaceDiagnostics.watertight) && silhouetteOccupancy) {
+      occupancy.set(silhouetteOccupancy);
+      occupiedCount = silhouetteOccupancy.reduce((sum, value) => sum + value, 0);
+      depthFusionStatus = { ...depthFusion, active: false, reason: 'Depth carving damaged mesh topology; the original watertight silhouette surface was restored.' };
+      mesh = await createSurfaceMesh(occupancy, views, resolution, dimensions, options.onProgress, protectedAir);
+    }
     if (!mesh.indices.length) throw new Error('No visible surface could be generated from these photos.');
+    mesh.depthFusion = {
+      active: depthFusionStatus.active,
+      reason: depthFusionStatus.reason,
+      sampleCount: depthFusionStatus.sampleCount,
+      densePixelCount: depthFusionStatus.densePixelCount,
+      supportedViewCount: depthFusionStatus.supportedViewCount,
+      acceptedPairCount: depthFusionStatus.acceptedPairCount || 0,
+      candidatePairCount: depthFusionStatus.candidatePairCount || 0,
+      carvedVoxelCount: depthFusionStatus.active ? depthCarvedVoxelCount : 0,
+      poseRotationErrorDegrees: depthFusionStatus.poseRotationErrorDegrees ?? null,
+      poseTranslationErrorDegrees: depthFusionStatus.poseTranslationErrorDegrees ?? null
+    };
+    mesh.surfaceDiagnostics.depthFusionActive = depthFusionStatus.active;
+    mesh.surfaceDiagnostics.depthSampleCount = depthFusionStatus.sampleCount;
+    mesh.surfaceDiagnostics.depthSupportedViewCount = depthFusionStatus.supportedViewCount;
     report(options.onProgress, 'complete', 1, 100, 'Model ready. You can orbit and export it now.');
     return {
       ...mesh,
@@ -609,7 +658,10 @@ export async function reconstructFromImages(images, options = {}) {
         direction: view.direction,
         angleDegrees: view.angleDegrees
       })),
-      reconstructionMethod: 'directional-turntable-visual-hull',
+      reconstructionMethod: depthFusionStatus.active
+        ? 'directional-visual-hull-with-semi-dense-depth-carving'
+        : 'directional-turntable-visual-hull',
+      depthFusion: mesh.depthFusion,
       dimensions,
       silhouetteCleanup: views.map((view, index) => ({
         view: index + 1,
@@ -621,7 +673,10 @@ export async function reconstructFromImages(images, options = {}) {
         'Photos are assigned to explicit Front, Right, Back and Left directions; camera pose, focal length, elevation and perspective are not estimated.',
         'When one side profile is missing, its silhouette is mirrored from the supplied opposite-side photo.',
         'Automatic segmentation is edge-aware color processing, not semantic person recognition or hair matting.',
-        'The visual hull cannot recover concave details hidden from every silhouette or infer anatomy that is not observable in the supplied views.'
+        'The visual hull cannot recover concave details hidden from every silhouette or infer anatomy that is not observable in the supplied views.',
+        depthFusionStatus.active
+          ? 'Semi-dense stereo depth constraints were fused only where multiple adjacent camera pairs passed confidence checks; uncovered regions remain silhouette-hull estimates.'
+          : `Semi-dense stereo depth fusion was withheld: ${depthFusion.reason}`
       ]
     };
   } catch (error) {

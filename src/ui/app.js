@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.4.15';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.4.15';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.4.15';
-import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.4.15';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.5.0';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.5.0';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.5.0';
+import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.5.0';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -17,7 +17,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.4.15';
+} from '../utils/photo-collection.js?v=0.5.0';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -129,8 +129,10 @@ function showMesh(mesh) {
   scene.add(modelObject);
   currentMesh = mesh;
   elements.placeholder.hidden = true;
-  elements.modelState.textContent = 'SILHOUETTE HULL';
-  elements.modelState.title = 'Outer visual hull only. Camera matches are diagnostic; depth maps are not yet fused into the surface.';
+  elements.modelState.textContent = mesh.depthFusion?.active ? 'DEPTH-ASSISTED HULL' : 'SILHOUETTE HULL';
+  elements.modelState.title = mesh.depthFusion?.active
+    ? `Semi-dense depth constrained ${mesh.depthFusion.sampleCount.toLocaleString()} samples across ${mesh.depthFusion.supportedViewCount} views; unsupported regions remain silhouette estimates.`
+    : `Stereo depth was not fused: ${mesh.depthFusion?.reason || 'insufficient reliable overlap'}. The silhouette-hull fallback was preserved.`;
   elements.modelState.classList.add('ready');
   const mirrorText = mesh.mirroredViews.length ? ` · ${mesh.mirroredViews.length} mirrored view(s)` : '';
   const dimensions = mesh.dimensions;
@@ -538,6 +540,7 @@ async function runReconstruction() {
       viewAngles,
       preparedViews,
       mirroredViews,
+      cameraGeometry,
       onProgress: ({ stage, overall, message }) => {
         setProgress(overall);
         setStatus(message);
@@ -571,10 +574,13 @@ async function runReconstruction() {
     const negativeSpaceMessage = surfaceDiagnostics
       ? ` Negative-space filter: preserved ${(surfaceDiagnostics.protectedNegativeSpaceVoxelCount || 0).toLocaleString()} volume voxels from ${(surfaceDiagnostics.protectedNegativeSpacePixelCount || 0).toLocaleString()} supported image pixels; ignored ${(surfaceDiagnostics.rejectedNegativeSpacePixelCount || 0).toLocaleString()} unstable gap candidates.`
       : '';
+    const depthFusionMessage = mesh.depthFusion?.active
+      ? ` Depth fusion ACTIVE: ${(mesh.depthFusion.sampleCount || 0).toLocaleString()} semi-dense points constrained the hull across ${mesh.depthFusion.supportedViewCount} views.`
+      : ` Depth fusion withheld: ${mesh.depthFusion?.reason || 'insufficient reliable overlap'}. The silhouette fallback was preserved.`;
     const duplicateMessage = duplicateScan.duplicates.length
       ? ` Ignored ${duplicateScan.duplicates.length} byte-identical duplicate photo${duplicateScan.duplicates.length === 1 ? '' : 's'}: ${duplicateScan.duplicates.map(({ index, duplicateOf }) => `${selectedPhotos[index].file.name} duplicates ${selectedPhotos[duplicateOf].file.name}`).join('; ')}. A copied image does not create a new camera angle; use genuine diagonal photographs for additional shape coverage.`
       : '';
-    setStatus(`Model ready from ${mesh.effectiveViewCount} unique directional silhouettes. Drag to inspect and export.${duplicateMessage}${mirrorMessage}${geometryMessage}${graphError}${cameraCoverageWarning}${surfaceMessage}${negativeSpaceMessage}${optimizationMessage} Camera poses are diagnostic only; depth is not yet fused into the surface.`);
+    setStatus(`Model ready from ${mesh.effectiveViewCount} unique directional silhouettes. Drag to inspect and export.${duplicateMessage}${mirrorMessage}${geometryMessage}${graphError}${cameraCoverageWarning}${surfaceMessage}${negativeSpaceMessage}${depthFusionMessage}${optimizationMessage} Unobserved regions remain silhouette-hull estimates.`);
   } catch (error) {
     elements.modelState.textContent = 'RECONSTRUCTION FAILED';
     elements.meshStats.textContent = 'No mesh';

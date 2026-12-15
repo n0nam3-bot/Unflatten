@@ -67,6 +67,14 @@ function patchReconstructor() {
 function patchPreviewStatus() {
   const file = 'src/ui/app.js';
   let source = read(file);
+  // v0.5.0 replaces the static silhouette-only label with a dynamic status
+  // that distinguishes a depth-assisted hull from the safe silhouette fallback.
+  // Do not let this legacy patcher overwrite that newer behavior.
+  if (source.includes("elements.modelState.textContent = mesh.depthFusion?.active ? 'DEPTH-ASSISTED HULL' : 'SILHOUETTE HULL';")
+    && source.includes('Stereo depth was not fused:')) {
+    write(file, source);
+    return;
+  }
   source = replaceOnce(
     source,
     "elements.modelState.textContent = 'MODEL READY';",

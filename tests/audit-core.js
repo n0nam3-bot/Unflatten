@@ -92,9 +92,12 @@ function validateHtml(html, htmlPath) {
   const stylesheetVersion = html.match(/href="styles\.css\?v=([^"]+)"/)?.[1];
   if (appVersion !== expectedVersion) fail('index.html app module cache version must match package.json (' + expectedVersion + ').');
   if (stylesheetVersion !== expectedVersion) fail('index.html stylesheet cache version must match package.json (' + expectedVersion + ').');
-  const appSource = fs.readFileSync(path.join(ROOT, 'src/ui/app.js'), 'utf8');
-  for (const match of appSource.matchAll(/\.\.\/[^'\"]+\.js\?v=([^'\"]+)/g)) {
-    if (match[1] !== expectedVersion) fail('src/ui/app.js internal module cache versions must match package.json (' + expectedVersion + ').');
+  for (const relative of walk(ROOT).filter((file) => file.startsWith('src/'))) {
+    if (!relative.endsWith('.js') && !relative.endsWith('.mjs')) continue;
+    const moduleSource = fs.readFileSync(path.join(ROOT, relative), 'utf8');
+    for (const match of moduleSource.matchAll(/(?:from\s*|import\s*)['\"]((?:\.\.?\/)[^'\"]+\.js)\?v=([^'\"]+)['\"]/g)) {
+      if (match[2] !== expectedVersion) fail(`${relative} internal module cache versions must match package.json (${expectedVersion}).`);
+    }
   }
   const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
   const tagStack = [];
@@ -114,6 +117,7 @@ function validateHtml(html, htmlPath) {
 async function validateModuleExports() {
   const expected = [
     ['src/core/reconstructor.js', ['reconstructFromImages', 'getReconstructionStages', 'estimateModelDimensions', 'selectFacingView']],
+    ['src/core/depth-fusion.js', ['estimateDenseDepthFusion', 'isDepthCarvingWithinSafetyLimit', 'isVoxelOccludedByDepth', 'triangulateDepthMatch']],
     ['src/core/camera-geometry.js', ['detectBriefFeatures', 'matchBriefFeatures', 'estimateFundamentalMatrixRansac', 'estimateRelativeCameraPose', 'analyzeMultiViewGeometry', 'optimizeCameraPoseGraph']],
     ['src/utils/image-processing.js', ['createSilhouetteMask', 'prepareViewSilhouettes', 'cleanSilhouetteMask', 'getMaskBounds', 'mirrorSilhouetteView', 'createBorderBackgroundMask']],
     ['src/utils/photo-collection.js', ['mergePhotoFiles', 'removePhotoAt', 'createNextViewAngle', 'normalizeViewAngles', 'inferViewDirectionFromFilename', 'findDuplicatePhotoFiles']],
@@ -152,6 +156,12 @@ async function runTests() {
     console.log(`✓ Feature-preserving negative-space tests passed (${unit.horizontalGapPixels} horizontal pixels, ${unit.verticalGapPixels} vertical pixels, ${integration.protectedVoxels} protected volume voxels; watertight=${integration.watertight}).`);
   } catch (error) { fail(`Negative-space preservation tests failed: ${error.stack || error.message}`); }
   try {
+    const { runDepthFusionTests, runDepthFusionIntegrationTests } = await import('./depth-fusion.test.js');
+    const result = await runDepthFusionTests();
+    const integration = await runDepthFusionIntegrationTests();
+    console.log(`✓ Confidence-gated semi-dense depth fusion tests passed (${result.semiDenseSamples} triangulated samples; ${result.densePixels} supported depth pixels; ${result.supportedViews} views; ${integration.carvedVoxels} production voxels carved; ${integration.triangles.toLocaleString()} triangles; watertight=${integration.watertight}; weak-pose fallback and vertical-axis projection verified).`);
+  } catch (error) { fail(`Depth fusion tests failed: ${error.stack || error.message}`); }
+  try {
     const { runCameraGeometryTests, runCameraGeometryIntegrationTests } = await import('./camera-geometry.test.js');
     const unit = runCameraGeometryTests();
     const integration = await runCameraGeometryIntegrationTests();
@@ -175,8 +185,8 @@ async function main() {
     '.github/workflows/deploy-and-audit.yml', 'uploads/.gitkeep', 'HANDOFF.md', 'README.md', 'ROADMAP.md',
     'FILE_INDEX.md', 'index.html', 'styles.css', 'src/ui/app.js', 'src/core/reconstructor.js',
     'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'src/utils/photo-collection.js', 'src/utils/color-projection.js', 'tests/audit.js',
-    'src/utils/view-visibility.js', 'src/utils/negative-space.js',
-    'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/negative-space.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'
+    'src/utils/view-visibility.js', 'src/utils/negative-space.js', 'src/core/depth-fusion.js',
+    'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/negative-space.test.js', 'tests/depth-fusion.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'
   ];
   for (const file of required) if (!fs.existsSync(path.join(ROOT, file))) fail(`Required project file is missing: ${file}`);
   const htmlPath = path.join(ROOT, 'index.html');
