@@ -17,20 +17,119 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  process-audit-upload:
-    name: Process upload, audit, and upload Pages artifact
+  upload:
+    name: Upload — validate, extract, and hand off source
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
-      contents: write
-      pages: write
+      contents: read
     steps:
       - name: Check out main
         uses: actions/checkout@v7.0.1
         with:
           ref: main
+          fetch-depth: 1
+
+      - name: Validate and extract direct-child upload ZIPs
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(uploads/*.zip)
+          if (( ${#archives[@]} == 0 )); then
+            echo "No upload ZIPs found; continuing with the current main snapshot."
+          else
+            printf 'Upload ZIPs selected:\n'
+            printf ' - %s\n' "${archives[@]}"
+            for archive in "${archives[@]}"; do
+              echo "Validating and extracting: ${archive}"
+              python3 - "$archive" "$GITHUB_WORKSPACE" <<'PY'
+          import os
+          import pathlib
+          import shutil
+          import stat
+          import sys
+          import zipfile
+
+          archive = pathlib.Path(sys.argv[1])
+          root = pathlib.Path(sys.argv[2]).resolve()
+          max_files = 20000
+          max_uncompressed = 512 * 1024 * 1024
+          seen = set()
+          total = 0
+
+          with zipfile.ZipFile(archive) as bundle:
+              members = bundle.infolist()
+              if len(members) > max_files:
+                  raise SystemExit(f"Archive has too many entries: {len(members)}")
+              for member in members:
+                  name = member.filename
+                  if not name or "\\" in name or "\x00" in name:
+                      raise SystemExit(f"Unsafe ZIP path: {name!r}")
+                  relative = pathlib.PurePosixPath(name)
+                  if relative.is_absolute() or any(part in ("", ".", "..") for part in relative.parts):
+                      raise SystemExit(f"Unsafe ZIP path: {name!r}")
+                  if relative.parts and relative.parts[0] == ".git":
+                      raise SystemExit(f"Archive may not modify Git metadata: {name}")
+                  mode = (member.external_attr >> 16) & 0o170000
+                  if mode == stat.S_IFLNK:
+                      raise SystemExit(f"Symbolic links are not permitted in upload ZIPs: {name}")
+                  if name in seen:
+                      raise SystemExit(f"Duplicate ZIP entry: {name}")
+                  seen.add(name)
+                  total += member.file_size
+                  if total > max_uncompressed:
+                      raise SystemExit("Archive exceeds the 512 MiB uncompressed safety limit")
+                  destination = (root / pathlib.Path(*relative.parts)).resolve()
+                  try:
+                      destination.relative_to(root)
+                  except ValueError:
+                      raise SystemExit(f"ZIP path escapes repository root: {name}")
+                  if member.is_dir():
+                      destination.mkdir(parents=True, exist_ok=True)
+                      continue
+                  destination.parent.mkdir(parents=True, exist_ok=True)
+                  with bundle.open(member, "r") as source, destination.open("wb") as target:
+                      shutil.copyfileobj(source, target, length=1024 * 1024)
+          print(f"Extracted {len(seen)} entries ({total:,} uncompressed bytes).")
+          PY
+            done
+          fi
+
+      - name: Package extracted repository snapshot
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -czf "$RUNNER_TEMP/unflatten-source.tar.gz" \
+            --exclude='./.git' \
+            --exclude='./node_modules' \
+            --exclude='./_site' \
+            --exclude='./temp' \
+            -C "$GITHUB_WORKSPACE" .
+          test -s "$RUNNER_TEMP/unflatten-source.tar.gz"
+
+      - name: Upload source snapshot for the audit stage
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: unflatten-source
+          path: ${{ runner.temp }}/unflatten-source.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  audit:
+    name: Audit — prepare, test, and commit validated source
+    needs: upload
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Check out main for the validated commit
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: main
           fetch-depth: 0
-          # A PAT is only needed when a ZIP changes a workflow file.
+          # A PAT with workflow-file write permission is required only when an upload changes this workflow.
           token: ${{ secrets.UNFLATTEN_PAT || github.token }}
 
       - name: Set up Node.js
@@ -38,47 +137,35 @@ jobs:
         with:
           node-version: 24
 
-      - name: Find and extract ZIPs from uploads only
-        shell: bash
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          archives=(uploads/*.zip)
-          if (( ${#archives[@]} == 0 )); then
-            echo "No direct-child ZIP files found in uploads/. No other folders are searched."
-          else
-            printf 'ZIP files selected from uploads/ only:\n'
-            printf ' - %s\n' "${archives[@]}"
-            for archive in "${archives[@]}"; do
-              echo "Validating: ${archive}"
-              unzip -tqq "$archive"
-              while IFS= read -r entry; do
-                case "$entry" in
-                  /*|..|../*|*/../*|*/..|.git|.git/*|*/.git/*)
-                    echo "::error::Unsafe path in archive: $entry" >&2
-                    exit 1
-                    ;;
-                esac
-              done < <(unzip -Z1 "$archive")
-              echo "Extracting ${archive} into repository root"
-              unzip -o "$archive" -d "$GITHUB_WORKSPACE"
-              rm -f -- "$archive"
-              echo "Removed processed archive: ${archive}"
-            done
-          fi
+      - name: Download extracted source snapshot
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: unflatten-source
+          path: ${{ runner.temp }}/unflatten-transfer
 
-      - name: Regenerate dedicated raw file URL index
+      - name: Restore the exact extracted snapshot
         shell: bash
         run: |
           set -euo pipefail
-          test -f FILE_INDEX.md || { echo "::error::FILE_INDEX.md is missing after extraction."; exit 1; }
-          test -f tests/audit.js || { echo "::error::tests/audit.js is missing after extraction."; exit 1; }
+          mkdir -p "$RUNNER_TEMP/unflatten-source"
+          tar -xzf "$RUNNER_TEMP/unflatten-transfer/unflatten-source.tar.gz" -C "$RUNNER_TEMP/unflatten-source"
+          rsync -a --delete --exclude='.git/' --exclude='temp/' "$RUNNER_TEMP/unflatten-source/" "$GITHUB_WORKSPACE/"
+
+      - name: Regenerate file index and run full repository audit
+        shell: bash
+        run: |
+          set -euo pipefail
           node tests/audit.js --update-file-index
 
-      - name: Run repository syntax, path, and module audits
-        run: node tests/audit.js
+      - name: Remove upload ZIPs only after the audit passes
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -d uploads ]]; then
+            find uploads -maxdepth 1 -type f -name '*.zip' -print -delete
+          fi
 
-      - name: Commit extracted files and updated documentation index
+      - name: Commit the audited source and refreshed index
         shell: bash
         run: |
           set -euo pipefail
@@ -88,12 +175,27 @@ jobs:
           if git diff --cached --quiet; then
             echo "No repository changes to commit."
           else
-            git commit -m "chore: process Unflatten upload and update file index"
-            if ! git push origin HEAD:main; then
-              echo "::error::Push failed. Enable Actions Read and write permissions; check branch protection. A ZIP that changes workflow files also needs UNFLATTEN_PAT with Workflows write access."
+            git commit -m "[skip ci] chore: commit audited Unflatten upload"
+            if ! GIT_TERMINAL_PROMPT=0 git push origin HEAD:main; then
+              echo "::error::Validated files could not be pushed. Enable Actions read/write permissions. If the ZIP changes .github/workflows/, configure UNFLATTEN_PAT with workflow-file write access. The remote ZIP remains available for retry."
               exit 1
             fi
           fi
+
+  make-pages:
+    name: Make Pages — assemble and upload the site artifact
+    needs: audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+    steps:
+      - name: Check out the audited main commit
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: main
+          fetch-depth: 1
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v6.0.0
@@ -104,20 +206,24 @@ jobs:
           set -euo pipefail
           test -f index.html
           test -f styles.css
+          test -d src
           rm -rf _site
           mkdir -p _site
           cp index.html styles.css _site/
           cp -R src _site/src
           touch _site/.nojekyll
+          test -s _site/index.html
+          test -s _site/styles.css
+          test -d _site/src
 
-      - name: Upload Pages artifact
+      - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v5.0.0
         with:
           path: _site
 
-  deploy:
-    name: Deploy GitHub Pages
-    needs: process-audit-upload
+  deploy-pages:
+    name: Deploy Pages — publish the audited site
+    needs: make-pages
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -127,6 +233,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Deploy to GitHub Pages
+      - name: Deploy the Pages artifact
         id: deployment
         uses: actions/deploy-pages@v5.0.1

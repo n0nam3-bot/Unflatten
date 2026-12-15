@@ -2,7 +2,7 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable directional visual-hull mesh from reference photos locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current capability:** v0.4.8 supports eight turntable directions, all-pairs FAST/BRIEF matching and pose-graph diagnostics, Gaussian-filtered marching-tetrahedra surface extraction with sliver-triangle retention to prevent open seams, topology-checked mesh reduction shared by the viewport and exports, and versioned asset URLs to prevent stale release code. OBJ and full-precision GLB remain available for direct import. A compact GLB option uses the required `KHR_mesh_quantization` extension with 16-bit positions, normals, and linear colors; its `.glb.gz` archive is smaller still. OBJ remains available as readable text or a lossless streamed gzip archive (`.obj.gz`). The result remains a visual hull, not semantic person recognition or full photogrammetry.
+> **Current capability:** v0.4.9 supports eight turntable directions, all-pairs FAST/BRIEF matching and pose-graph diagnostics, Gaussian-filtered marching-tetrahedra surface extraction with sliver-triangle retention to prevent open seams, topology-checked mesh reduction shared by the viewport and exports, and versioned asset URLs to prevent stale release code. OBJ and full-precision GLB remain available for direct import. A compact GLB option uses the required `KHR_mesh_quantization` extension with 16-bit positions, normals, and linear colors; its `.glb.gz` archive is smaller still. OBJ remains available as readable text or a lossless streamed gzip archive (`.obj.gz`). The result remains a visual hull, not semantic person recognition or full photogrammetry.
 
 ## What it currently does
 
@@ -15,6 +15,8 @@
 - Removes small detached foreground noise and fills only tiny enclosed mask holes.
 - Registers each silhouette to its detected foreground bounds and estimates independent front width, height, and side depth.
 - Accepts up to eight real views at 45° increments and builds a higher-detail occupied visual hull using a 96³ mobile or 128³ desktop grid, subject to browser memory limits. Additional 45° diagonal silhouettes are important: four cardinal views alone leave broad gaps in the shape constraints.
+- Blends vertex colors from every valid front-facing photo with smooth view-angle weights in linear light, reducing abrupt seams where the selected camera changes. Top and bottom faces retain the real front/back fallback; this improves color continuity, not missing geometry.
+- Blends vertex colors from every valid front-facing photo with smooth view-angle weights in linear light, reducing abrupt seams where the selected camera changes. Top and bottom faces retain the real front/back fallback; this improves color continuity, not missing geometry.
 - Blends vertex colors from every valid front-facing photo with smooth view-angle weights in linear light, reducing abrupt seams where the selected camera changes. Top and bottom faces retain the real front/back fallback; this improves color continuity, not missing geometry.
 - Blends vertex colors from every valid front-facing photo with smooth view-angle weights in linear light, reducing abrupt seams where the selected camera changes. Top and bottom faces retain the real front/back fallback; this improves color continuity, not missing geometry.
 - Blends vertex colors from every valid front-facing photo with smooth view-angle weights in linear light, reducing abrupt seams where the selected camera changes. Top and bottom faces retain the real front/back fallback; this improves color continuity, not missing geometry.
@@ -65,9 +67,9 @@ Serve the repository root using any static HTTP server. Do not open `index.html`
 ## Mobile ZIP upload workflow
 
 1. Create a ZIP with repository-relative paths inside it (no wrapper folder).
-2. Use a URL-safe name without spaces, such as `v0.4.8-compact-quantized-glb.zip`.
+2. Use a URL-safe name without spaces, such as `v0.4.9-staged-pages-pipeline.zip`.
 3. Upload the ZIP directly to `/uploads/` on `main` and commit it.
-4. The workflow validates and extracts direct-child `uploads/*.zip` archives into the repository root, removes processed ZIPs, regenerates `FILE_INDEX.md`, audits, commits, and deploys.
+4. The workflow runs four gated stages: Upload extracts ZIPs and passes a repository snapshot; Audit regenerates the index, runs the full test suite, then commits and removes ZIPs only after a successful audit; Make Pages builds and uploads the static site artifact; Deploy Pages publishes that artifact. A failed stage blocks every later stage and leaves uncommitted ZIPs on main.
 5. Review the Actions run before assuming the update is live.
 
 The optional `UNFLATTEN_PAT` repository secret is needed only when an uploaded package changes files under `.github/workflows/` and the default token cannot update workflow files. Never put credentials in an archive.

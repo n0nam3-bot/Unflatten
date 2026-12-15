@@ -1,0 +1,86 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = (relative) => fs.readFileSync(path.join(ROOT, relative), 'utf8');
+const write = (relative, content) => fs.writeFileSync(path.join(ROOT, relative), content);
+const packageInfo = JSON.parse(read('package.json'));
+const version = String(packageInfo.version || '');
+if (!/^\d+\.\d+\.\d+$/.test(version)) {
+  throw new Error(`Invalid package version for audit preparation: ${version || '(missing)'}`);
+}
+
+function updateAuditCore() {
+  const file = 'tests/audit-core.js';
+  const lines = read(file).split(/\r?\n/);
+  const appCheck = lines.findIndex((line) => line.includes('index.html must version the app module URL'));
+  const cssCheck = lines.findIndex((line) => line.includes('index.html must version the stylesheet URL'));
+  if (appCheck >= 0 && cssCheck === appCheck + 1) {
+    lines.splice(appCheck, 2,
+      "  const expectedVersion = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;",
+      "  const appVersion = html.match(/src=\"src\\/ui\\/app\\.js\\?v=([^\"]+)\"/)?.[1];",
+      "  const stylesheetVersion = html.match(/href=\"styles\\.css\\?v=([^\"]+)\"/)?.[1];",
+      "  if (appVersion !== expectedVersion) fail('index.html app module cache version must match package.json (' + expectedVersion + ').');",
+      "  if (stylesheetVersion !== expectedVersion) fail('index.html stylesheet cache version must match package.json (' + expectedVersion + ').');"
+    );
+  } else if (appCheck < 0 && cssCheck < 0
+      && lines.some((line) => line.includes('const expectedVersion ='))
+      && lines.some((line) => line.includes('const appVersion ='))
+      && lines.some((line) => line.includes('const stylesheetVersion ='))) {
+    // Already prepared in this runner: safe to call again.
+  } else {
+    throw new Error('Could not uniquely locate the two cache-version checks in tests/audit-core.js.');
+  }
+
+  const requiredLine = lines.findIndex((line) =>
+    line.includes("'.github/workflows/deploy-and-audit.yml'") && line.includes('recover-pages-deploy.yml')
+  );
+  if (requiredLine >= 0) {
+    lines[requiredLine] = lines[requiredLine].replace("'.github/workflows/recover-pages-deploy.yml', ", '');
+  }
+  if (lines.some((line) => line.includes("'.github/workflows/recover-pages-deploy.yml'"))) {
+    throw new Error('The audit still contains a required reference to the deleted recovery workflow.');
+  }
+  write(file, lines.join('\n'));
+}
+
+function removeRecoveryWorkflowInjectionFromLegacyPatcher() {
+  const file = 'scripts/apply-v048.mjs';
+  let source = read(file);
+  const marker = "'audit required workflow paths'";
+  const markerAt = source.indexOf(marker);
+  if (markerAt >= 0) {
+    const start = source.lastIndexOf('  source = replaceOnce(', markerAt);
+    const close = source.indexOf('\n  );', markerAt);
+    if (start < 0 || close < 0) {
+      throw new Error('Could not safely remove the obsolete recovery-workflow requirement from scripts/apply-v048.mjs.');
+    }
+    source = source.slice(0, start) + source.slice(close + '\n  );'.length);
+    write(file, source);
+  }
+}
+
+function synchronizeReleaseLabels() {
+  const htmlFile = 'index.html';
+  let html = read(htmlFile);
+  html = html.replace(/(href="styles\.css\?v=)[^"]+(" )?/, (match, prefix, suffix = '') => `${prefix}${version}${suffix}`);
+  html = html.replace(/(src="src\/ui\/app\.js\?v=)[^"]+(" )?/, (match, prefix, suffix = '') => `${prefix}${version}${suffix}`);
+  html = html.replace(/(BROWSER PREVIEW · v)\d+\.\d+\.\d+/, `$1${version}`);
+  write(htmlFile, html);
+
+  const readmeFile = 'README.md';
+  let readme = read(readmeFile);
+  readme = readme.replace(/(\*\*Current capability:\*\* v)\d+\.\d+\.\d+/, `$1${version}`);
+  readme = readme.replace(/such as `v\d+\.\d+\.\d+-compact-quantized-glb\.zip`/, `such as ` + '`v' + version + '-staged-pages-pipeline.zip`');
+  readme = readme.replace(
+    /The workflow validates and extracts direct-child `uploads\/\*\.zip` archives into the repository root, removes processed ZIPs, regenerates `FILE_INDEX\.md`, audits, commits, and deploys\./,
+    'The workflow runs four gated stages: Upload extracts ZIPs and passes a repository snapshot; Audit regenerates the index, runs the full test suite, then commits and removes ZIPs only after a successful audit; Make Pages builds and uploads the static site artifact; Deploy Pages publishes that artifact. A failed stage blocks every later stage and leaves uncommitted ZIPs on main.'
+  );
+  write(readmeFile, readme);
+}
+
+updateAuditCore();
+removeRecoveryWorkflowInjectionFromLegacyPatcher();
+synchronizeReleaseLabels();
+console.log(`✓ Audit preflight prepared: dynamic v${version} cache checks; deleted recovery workflow is not required.`);

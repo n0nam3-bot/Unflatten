@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.4.8 · **Current capability:** eight-angle visual-hull reconstruction, all-pairs camera-pose diagnostics, Gaussian-filtered marching-tetrahedra surface extraction, topology-checked export mesh clustering, compact OBJ serialization, native streamed gzip OBJ and compact GLB archives, full-precision GLB fallback, compact KHR_mesh_quantization GLB export using normalized 16-bit attributes, robust retention of narrow isosurface sliver triangles, and versioned static-module URLs for release cache invalidation. Dense depth fusion and anatomical reconstruction are not yet active.
+> **Application baseline:** v0.4.9 · **Current capability:** v0.4.8 reconstruction functionality with versioned static-module URLs, multi-view visual-hull reconstruction, camera-pose diagnostics, topology-checked mesh generation, and compact/compressed OBJ and GLB export. v0.4.9 hardens release automation into four gated GitHub Actions jobs; it does not add depth fusion or anatomical reconstruction.
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages.
 
 ## Required reading order
@@ -30,6 +30,7 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - OBJ and GLB must represent the same optimized in-memory geometry shown in the viewer.
 - Before display/export, attempt conservative spatial vertex clustering. Accept a candidate only when boundary edges, non-manifold edges, and degenerate triangles remain zero; otherwise keep the original mesh. Averaged cluster colors remain source sRGB.
 - OBJ serialization uses compact 3-decimal positions, 3-decimal sRGB colors, one-based indexed faces, and chunked Blob parts. Prioritize the `.obj.gz` and compact `.glb.gz` GitHub archive actions; each must be enabled only when Compression Streams APIs exist. Version static CSS and app/module URLs with the release number (`?v=x.y.z`) to prevent stale GitHub Pages code from leaving new controls disabled. Both archives use native `CompressionStream("gzip")`; decompression restores the exact source archive bytes. The compact GLB serializer uses the required `KHR_mesh_quantization` extension: normalized signed 16-bit positions/normals and normalized unsigned 16-bit linear colors, with node translation/scale restoring the source bounds. Its positions are quantized within half-extent/32767 and colors within half a 16-bit linear step. Keep the full-precision GLB and raw OBJ available for compatibility. Never promise a fixed byte size for arbitrary models.
+- Release automation is a four-job pipeline: Upload → Audit → Make Pages → Deploy Pages. Upload validates and extracts direct-child ZIPs in an isolated job and passes a source snapshot artifact forward. Audit applies release preflight, synchronizes cache versions from `package.json`, regenerates `FILE_INDEX.md`, runs the full audit, and only then commits changes and removes ZIPs. Make Pages builds from the audited `main` commit and uploads the Pages artifact. Deploy Pages publishes only after the build job succeeds. Failed jobs block all dependent jobs; failed audits do not commit or remove uploaded ZIPs.
 
 ## Repository map
 
@@ -40,16 +41,30 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - `src/utils/image-processing.js` — edge-aware background segmentation, foreground bounds, mask cleanup, and prepared-view mirroring.
 - `src/utils/photo-collection.js` — pure photo/direction helpers and deterministic rules.
 - `src/utils/mesh-exporters.js` — topology-checked export-mesh reduction, compact/chunked plain OBJ serialization, streamed gzip OBJ/GLB archives, GLB serialization, and color-space boundary.
+- `scripts/apply-v048.mjs` — idempotent v0.4.8 release patch used by the current audit runner.
+- `scripts/regenerate-file-index.mjs` — isolated raw URL index generator.
+- `scripts/prepare-audit.mjs` — dynamic package-version cache checks and compatibility cleanup before the audit.
 - `docs/reconstruction-pipeline.md` — technical algorithm and assumptions.
 - `tests/` — deterministic unit/integration tests and repository audit.
+- `.github/workflows/` — ZIP extraction, audit, commit, and GitHub Pages deployment.
 - `uploads/` — ZIP dropzone.
 
 ## ZIP-only delivery protocol
 
-The maintainer uses GitHub Mobile/Web rather than a local code editor or terminal. Deliver one ZIP containing only changed/new files, with exact repo-relative paths and no enclosing folder. Use a URL-safe versioned filename such as `v0.4.8-compact-quantized-glb.zip`. The user uploads it directly to `/uploads/` on `main`; the active workflow extracts it into the repository root, regenerates `FILE_INDEX.md`, audits, commits, and deploys.
+The maintainer uses GitHub Mobile/Web rather than a local code editor or terminal. Deliver one ZIP containing only changed/new files, with exact repo-relative paths and no enclosing folder. Use a URL-safe versioned filename such as `v0.4.9-staged-pages-pipeline.zip`. Upload it directly to `/uploads/` on `main`. The four-job pipeline validates/extracts it, audits and commits the source, builds the Pages artifact, then deploys it.
 
-Never ask the user to paste source code or manually edit files. Do not change the deployment workflow unless necessary. List obsolete files only when an obsolete path actually exists.
+Never ask the user to paste source code or manually edit files. Keep the single primary staged deployment workflow; do not reintroduce a recovery workflow as a substitute for the main pipeline. List obsolete files only when an obsolete path actually exists.
 
 ## Required close-out
 
-Before packaging, compare the latest `main` commit/tree, inspect current source and callers, update roadmap/user documentation when behavior changes, run `node tests/audit.js --update-file-index` and `node tests/audit.js` (or clearly document any inability to run the full audit), inspect ZIP paths, and provide a verified downloadable ZIP. Report changed files, test results, API/AI/token usage, configuration changes, and obsolete files.
+Before packaging, compare the latest `main` commit/tree, inspect current source and callers, update roadmap/user documentation when behavior changes, run `node scripts/regenerate-file-index.mjs` followed by `node tests/audit.js` (or clearly document any inability to run the full audit), inspect ZIP paths, and provide a verified downloadable ZIP. Report changed files, test results, API/AI/token usage, configuration changes, and obsolete files.
+
+## Workflow responsibilities and release validation
+
+- `.github/workflows/deploy-and-audit.yml` is the only required deployment workflow. Its four jobs are `upload`, `audit`, `make-pages`, and `deploy-pages`, linked with explicit `needs` dependencies.
+- The Upload job does not commit or delete source ZIPs. It validates safe archive paths, extracts direct-child `uploads/*.zip` entries, and hands the extracted repository snapshot to Audit as a short-lived artifact.
+- The Audit job restores that exact snapshot, prepares version checks, regenerates `FILE_INDEX.md`, and runs `node tests/audit.js --update-file-index`. Only after the audit passes does it delete processed ZIPs in its runner and commit the result to `main`.
+- The Make Pages job checks out the audited commit, assembles `index.html`, `styles.css`, and `src/`, then uploads the `github-pages` artifact. Deploy Pages is a separate job and cannot start unless Make Pages succeeds.
+- A failed job does not pass its artifact/commit to the next stage. In particular, an audit failure leaves the uploaded ZIPs on `main`; a runner-local extraction or deletion is discarded with the failed job.
+- The deleted `recover-pages-deploy.yml` is not required by the pipeline or audit. Do not recreate it unless a separate deployment-recovery requirement is explicitly established.
+- A workflow ZIP that changes `.github/workflows/deploy-and-audit.yml` must be pushed with `UNFLATTEN_PAT` configured with workflow-file write access; ordinary source-only ZIPs can use the repository Actions token when repository permissions allow it.

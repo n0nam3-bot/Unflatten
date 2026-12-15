@@ -87,8 +87,11 @@ function validateHtml(html, htmlPath) {
   const ids = [...html.matchAll(/\bid\s*=\s*["']([^"']+)["']/gi)].map((match) => match[1]);
   if (new Set(ids).size !== ids.length) fail('index.html contains duplicate element IDs.');
   if (!/<html\b/i.test(html) || !/<\/html>/i.test(html)) fail('index.html is missing its document boundary.');
-  if (!/src="src\/ui\/app\.js\?v=0\.4\.8"/.test(html)) fail('index.html must version the app module URL to prevent stale GitHub Pages module caching.');
-  if (!/href="styles\.css\?v=0\.4\.8"/.test(html)) fail('index.html must version the stylesheet URL for release cache invalidation.');
+  const expectedVersion = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+  const appVersion = html.match(/src="src\/ui\/app\.js\?v=([^"]+)"/)?.[1];
+  const stylesheetVersion = html.match(/href="styles\.css\?v=([^"]+)"/)?.[1];
+  if (appVersion !== expectedVersion) fail('index.html app module cache version must match package.json (' + expectedVersion + ').');
+  if (stylesheetVersion !== expectedVersion) fail('index.html stylesheet cache version must match package.json (' + expectedVersion + ').');
   const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
   const tagStack = [];
   for (const match of html.matchAll(/<!--[\s\S]*?-->|<\/?([a-z][a-z0-9-]*)\b[^>]*>/gi)) {
@@ -157,7 +160,7 @@ async function main() {
   const allFiles = walk(ROOT).sort((a, b) => a.localeCompare(b));
   const updateIndex = process.argv.includes('--update-file-index') || process.argv.includes('--update-handoff-index');
   const required = [
-    '.github/workflows/deploy-and-audit.yml', '.github/workflows/recover-pages-deploy.yml', 'uploads/.gitkeep', 'HANDOFF.md', 'README.md', 'ROADMAP.md',
+    '.github/workflows/deploy-and-audit.yml', 'uploads/.gitkeep', 'HANDOFF.md', 'README.md', 'ROADMAP.md',
     'FILE_INDEX.md', 'index.html', 'styles.css', 'src/ui/app.js', 'src/core/reconstructor.js',
     'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'src/utils/photo-collection.js', 'src/utils/color-projection.js', 'tests/audit.js',
     'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'

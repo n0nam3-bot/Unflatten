@@ -2,7 +2,6 @@
 
 <!-- RAW_FILE_URL_INDEX:START -->
 - `.github/workflows/deploy-and-audit.yml` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/.github/workflows/deploy-and-audit.yml
-- `.github/workflows/recover-pages-deploy.yml` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/.github/workflows/recover-pages-deploy.yml
 - `.gitignore` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/.gitignore
 - `docs/reconstruction-pipeline.md` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/docs/reconstruction-pipeline.md
 - `FILE_INDEX.md` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/FILE_INDEX.md
@@ -12,6 +11,8 @@
 - `README.md` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/README.md
 - `ROADMAP.md` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/ROADMAP.md
 - `scripts/apply-v048.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/apply-v048.mjs
+- `scripts/prepare-audit.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/prepare-audit.mjs
+- `scripts/regenerate-file-index.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/regenerate-file-index.mjs
 - `src/core/camera-geometry.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/core/camera-geometry.js
 - `src/core/reconstructor.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/core/reconstructor.js
 - `src/ui/app.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/ui/app.js

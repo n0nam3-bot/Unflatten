@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified.
 
-**Current application baseline:** `v0.4.8` — eight-angle turntable silhouettes, all-pairs camera pose diagnostics, Gaussian-filtered isosurface extraction, topology-checked export mesh clustering, compact OBJ output, native streamed gzip OBJ/GLB archives, and compact 16-bit quantized GLB export. Landmark bundle adjustment and depth fusion remain unfinished.
+**Current application baseline:** `v0.4.9` — the v0.4.8 reconstruction feature set plus a staged GitHub Actions release pipeline. Landmark bundle adjustment and depth fusion remain unfinished.
 
 ## Completed — v0.4.8 multi-view color continuity
 
@@ -87,7 +87,7 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Derive the reported face count from triangles actually emitted after the geometric-zero check.
 - [x] Add a deterministic 96³ stress regression with fragmented silhouette interiors and assert zero boundary / non-manifold edges.
 - [x] Put the full-resolution `.obj.gz` action first in the export panel, clearly labeled for GitHub, and detect browser gzip support before enabling it.
-- [x] Version the app entry module, its source-module imports, and CSS URL so a deployed update cannot silently reuse cached v0.4.4 JavaScript and leave the new gzip button disabled.
+- [x] Version the app entry module, its source-module imports, and CSS URL so a deployed update cannot silently reuse cached JavaScript and leave the new gzip button disabled.
 
 ## Completed — v0.4.6 lossless GLB archive export
 
@@ -112,12 +112,23 @@ This document records implementation status. Move an item to **Completed** only 
 - [ ] Texture export in GLB and OBJ/MTL workflows.
 - [ ] Point-cloud import/export and mesh interchange improvements.
 
+## In progress — v0.4.9 staged GitHub Actions pipeline
+
+- [x] Separate Upload, Audit, Make Pages, and Deploy Pages into four jobs with explicit dependencies.
+- [x] Pass the extracted repository snapshot between Upload and Audit as a short-lived artifact.
+- [x] Keep upload ZIPs on `main` until the complete audit passes and the audited commit succeeds.
+- [x] Synchronize app-module and stylesheet cache checks against `package.json.version` rather than a hard-coded release number.
+- [x] Make file-index regeneration an independent script invoked before the full audit.
+- [x] Remove the audit's dependency on the deleted optional recovery workflow.
+- [x] Prevent the bot's audited commit from recursively triggering another upload run.
+- [ ] Verify all four jobs complete successfully on the first GitHub Actions run after this workflow is installed.
+
 ## Scope guardrails
 
 - A visual hull is not a photogrammetry or semantic body-reconstruction solution and cannot infer unseen concavities.
-- v0.4 camera geometry now checks graph consistency and refines relative poses, but translation scale remains arbitrary and shared 3D landmarks are not bundle-adjusted. It does not yet reconstruct facial features, hair strands, or separate arm surfaces.
+- v0.4 camera geometry checks graph consistency and refines relative poses, but translation scale remains arbitrary and shared 3D landmarks are not bundle-adjusted. It does not yet reconstruct facial features, hair strands, or separate arm surfaces.
 - v0.4.2 extracts a smoother closed isosurface from the visual hull. v0.4.3 can reduce its triangle count while preserving closed-manifold edge counts, but it does not add depth observations. Depth fusion is still required to recover visible surface relief and separated anatomy.
-- v0.4.3 uses spatial vertex clustering rather than full quadric-error edge-collapse simplification. It may retain more geometry when stronger clustering would damage topology. v0.4.4 adds a compressed `.obj.gz` archive to avoid forcing geometry loss just to fit source-hosting upload limits. v0.4.5 also fixes a marching-tetrahedra face-culling issue that could leave boundary edges at narrow gaps and versions static assets to prevent stale page code. v0.4.6 added lossless GLB gzip transport. v0.4.8 adds compact 16-bit quantized GLB output while retaining the original full-precision exporter; compact files require `KHR_mesh_quantization` support and are not bit-identical to the source float mesh.
+- v0.4.3 uses spatial vertex clustering rather than full quadric-error edge-collapse simplification. It may retain more geometry when stronger clustering would damage topology. v0.4.4 adds a compressed `.obj.gz` archive to avoid forcing geometry loss just to fit source-hosting upload limits. v0.4.5 fixes a marching-tetrahedra face-culling issue that could leave boundary edges at narrow gaps and versions static assets to prevent stale page code. v0.4.6 added lossless GLB gzip transport. v0.4.8 adds compact 16-bit quantized GLB output while retaining the original full-precision exporter; compact files require `KHR_mesh_quantization` support and are not bit-identical to the source float mesh.
 - A mirrored view assumes bilateral symmetry; it cannot reveal asymmetrical unseen geometry.
 - Background removal is edge-aware color processing, not semantic segmentation; difficult or touching boundaries may still need optional correction.
 - Gaussian filtering and marching tetrahedra remove block-like voxel faces but do not add real observed detail or anatomical structure.

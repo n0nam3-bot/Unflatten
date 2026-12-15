@@ -176,12 +176,7 @@ function patchAuditCore() {
     "    'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'src/utils/photo-collection.js', 'src/utils/color-projection.js', 'tests/audit.js',\n",
     'audit required source paths'
   );
-  source = replaceOnce(
-    source,
-    "    '.github/workflows/deploy-and-audit.yml', 'uploads/.gitkeep',",
-    "    '.github/workflows/deploy-and-audit.yml', '.github/workflows/recover-pages-deploy.yml', 'uploads/.gitkeep',",
-    'audit required workflow paths'
-  );
+
   write(file, source);
 }
 
