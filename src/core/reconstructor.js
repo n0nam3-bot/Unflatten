@@ -2,7 +2,8 @@ import { createSilhouetteMask, getMaskBounds, mirrorSilhouetteView } from '../ut
 import { normalizeViewAngles } from '../utils/photo-collection.js';
 import { blendFacingViewColors } from '../utils/color-projection.js';
 import { createProtectedNegativeSpaceMask, preserveProtectedAirChannels } from '../utils/negative-space.js';
-import { estimateDenseDepthFusion, isDepthCarvingWithinSafetyLimit, isVoxelOccludedByDepth } from './depth-fusion.js?v=0.5.0';
+import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.5.1';
+import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth } from './turntable-depth.js?v=0.5.1';
 
 const STAGES = Object.freeze([
   { id: 'segment', label: 'Remove backgrounds' },
@@ -556,7 +557,14 @@ export async function reconstructFromImages(images, options = {}) {
     }
 
     const dimensions = estimateModelDimensions(views);
-    const depthFusion = await estimateDenseDepthFusion(views, options.cameraGeometry, dimensions, {
+    const depthFusion = await estimateTurntableDepthFusion(views, dimensions, {
+      featuresByView: options.cameraGeometry?.detectedFeatures,
+      maxFeatures: options.depthFeatureOptions?.maxFeatures ?? 360,
+      featureThreshold: options.depthFeatureOptions?.threshold ?? 12,
+      minimumPairMatches: options.depthFeatureOptions?.minimumPairMatches ?? 24,
+      minimumTotalSamples: options.depthFeatureOptions?.minimumTotalSamples ?? 60,
+      matchOptions: options.depthFeatureOptions?.matchOptions,
+      mapOptions: options.depthFeatureOptions?.mapOptions,
       onProgress: ({ overall, message }) => report(options.onProgress, 'carve', overall * 0.08, 18 + overall * 5, message)
     });
     const volumeSize = resolution ** 3;
@@ -590,7 +598,7 @@ export async function reconstructFromImages(images, options = {}) {
               ny * dimensions.height * 0.5,
               nz * dimensions.depth * 0.5
             ];
-            if (isVoxelOccludedByDepth(modelPoint, depthFusion)) {
+            if (isVoxelOccludedByTurntableDepth(modelPoint, depthFusion)) {
               insideEveryView = false;
               depthCarvedVoxelCount += 1;
             }
@@ -642,7 +650,8 @@ export async function reconstructFromImages(images, options = {}) {
       candidatePairCount: depthFusionStatus.candidatePairCount || 0,
       carvedVoxelCount: depthFusionStatus.active ? depthCarvedVoxelCount : 0,
       poseRotationErrorDegrees: depthFusionStatus.poseRotationErrorDegrees ?? null,
-      poseTranslationErrorDegrees: depthFusionStatus.poseTranslationErrorDegrees ?? null
+      poseTranslationErrorDegrees: depthFusionStatus.poseTranslationErrorDegrees ?? null,
+      pairDiagnostics: depthFusionStatus.pairDiagnostics || []
     };
     mesh.surfaceDiagnostics.depthFusionActive = depthFusionStatus.active;
     mesh.surfaceDiagnostics.depthSampleCount = depthFusionStatus.sampleCount;
@@ -659,7 +668,7 @@ export async function reconstructFromImages(images, options = {}) {
         angleDegrees: view.angleDegrees
       })),
       reconstructionMethod: depthFusionStatus.active
-        ? 'directional-visual-hull-with-semi-dense-depth-carving'
+        ? 'directional-visual-hull-with-orthographic-turntable-depth'
         : 'directional-turntable-visual-hull',
       depthFusion: mesh.depthFusion,
       dimensions,
@@ -670,12 +679,12 @@ export async function reconstructFromImages(images, options = {}) {
         ...view.cleanup
       })),
       limitations: [
-        'Photos are assigned to explicit Front, Right, Back and Left directions; camera pose, focal length, elevation and perspective are not estimated.',
+        'Orthographic turntable depth uses the assigned cardinal azimuths and registered silhouette bounds; perspective/elevation calibration is not estimated.',
         'When one side profile is missing, its silhouette is mirrored from the supplied opposite-side photo.',
         'Automatic segmentation is edge-aware color processing, not semantic person recognition or hair matting.',
         'The visual hull cannot recover concave details hidden from every silhouette or infer anatomy that is not observable in the supplied views.',
         depthFusionStatus.active
-          ? 'Semi-dense stereo depth constraints were fused only where multiple adjacent camera pairs passed confidence checks; uncovered regions remain silhouette-hull estimates.'
+          ? 'Orthographic turntable depth constraints were fused only where multiple real cardinal-view pairs passed same-height landmark checks; uncovered regions remain silhouette-hull estimates.'
           : `Semi-dense stereo depth fusion was withheld: ${depthFusion.reason}`
       ]
     };

@@ -17,6 +17,7 @@
 - `src/core/camera-geometry.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/core/camera-geometry.js
 - `src/core/depth-fusion.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/core/depth-fusion.js
 - `src/core/reconstructor.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/core/reconstructor.js
+- `src/core/turntable-depth.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/core/turntable-depth.js
 - `src/ui/app.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/ui/app.js
 - `src/utils/color-projection.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/utils/color-projection.js
 - `src/utils/image-processing.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/utils/image-processing.js
@@ -35,6 +36,7 @@
 - `tests/photo-collection.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/photo-collection.test.js
 - `tests/reconstruction-quality.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/reconstruction-quality.test.js
 - `tests/silhouette-cleanup.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/silhouette-cleanup.test.js
+- `tests/turntable-depth.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/turntable-depth.test.js
 - `tests/view-visibility.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/view-visibility.test.js
 - `uploads/.gitkeep` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/uploads/.gitkeep
 <!-- RAW_FILE_URL_INDEX:END -->

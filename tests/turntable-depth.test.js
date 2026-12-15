@@ -1,0 +1,232 @@
+import assert from 'node:assert/strict';
+import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth, triangulateTurntableFeatureMatch } from '../src/core/turntable-depth.js';
+import { reconstructFromImages } from '../src/core/reconstructor.js';
+
+const WIDTH = 128;
+const HEIGHT = 96;
+const IDENTITY = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+
+function makeViews(angles = [0, 90, 180]) {
+  return angles.map((angleDegrees, index) => {
+    const mask = new Uint8Array(WIDTH * HEIGHT);
+    const pixels = new Uint8ClampedArray(WIDTH * HEIGHT * 4);
+    for (let y = 2; y < HEIGHT - 2; y += 1) {
+      for (let x = 2; x < WIDTH - 2; x += 1) {
+        const pixel = y * WIDTH + x;
+        mask[pixel] = 1;
+        const value = (x * 19 + y * 31 + index * 13) & 255;
+        pixels[pixel * 4] = value;
+        pixels[pixel * 4 + 1] = value;
+        pixels[pixel * 4 + 2] = value;
+        pixels[pixel * 4 + 3] = 255;
+      }
+    }
+    let minX = WIDTH; let minY = HEIGHT; let maxX = -1; let maxY = -1;
+    for (let y = 0; y < HEIGHT; y += 1) for (let x = 0; x < WIDTH; x += 1) {
+      if (!mask[y * WIDTH + x]) continue;
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+    }
+    return {
+      index, angleDegrees, width: WIDTH, height: HEIGHT, mask, pixels,
+      bounds: {
+        minX, minY, maxX, maxY,
+        width: maxX - minX + 1, height: maxY - minY + 1,
+        centerX: (minX + maxX) * 0.5, centerY: (minY + maxY) * 0.5,
+        halfWidth: (maxX - minX) * 0.5, halfHeight: (maxY - minY) * 0.5
+      },
+      foregroundCount: mask.reduce((sum, value) => sum + value, 0),
+      cleanup: { removedPixelCount: 0, filledHolePixels: 0 }
+    };
+  });
+}
+
+function makeFeatures(views) {
+  const points = [];
+  for (let row = 0; row < 8; row += 1) {
+    for (let column = 0; column < 8; column += 1) {
+      const index = row * 8 + column;
+      points.push({
+        x: -0.63 + column * 0.18,
+        z: -0.63 + row * 0.18,
+        y: -0.63 + ((column * 3 + row * 5) % 8) * 0.18,
+        index
+      });
+    }
+  }
+  let state = 0x1234abcd;
+  const descriptors = points.map(() => {
+    const values = new Uint32Array(4);
+    for (let index = 0; index < 4; index += 1) {
+      state ^= state << 13; state ^= state >>> 17; state ^= state << 5;
+      values[index] = state >>> 0;
+    }
+    return values;
+  });
+  return views.map((view) => {
+    const angle = view.angleDegrees * Math.PI / 180;
+    const bounds = view.bounds;
+    return points.map((point) => {
+      const projectedX = point.x * Math.cos(angle) + point.z * Math.sin(angle);
+      return {
+        x: bounds.centerX + projectedX * bounds.halfWidth,
+        y: bounds.centerY - point.y * bounds.halfHeight,
+        score: 100,
+        descriptor: new Uint32Array(descriptors[point.index])
+      };
+    });
+  });
+}
+
+function makePreparedViews(views) {
+  return views.map((view) => ({
+    width: view.width,
+    height: view.height,
+    mask: new Uint8Array(view.mask),
+    pixels: new Uint8ClampedArray(view.pixels),
+    foregroundCount: view.foregroundCount,
+    bounds: view.bounds,
+    cleanup: view.cleanup
+  }));
+}
+
+export async function runTurntableDepthTests() {
+  const views = makeViews();
+  const features = makeFeatures(views);
+  const first = views[0];
+  const second = views[1];
+  const known = { x: 0.28, y: -0.22, z: 0.46 };
+  const makeFeature = (view, point) => {
+    const angle = view.angleDegrees * Math.PI / 180;
+    const projectedX = point.x * Math.cos(angle) + point.z * Math.sin(angle);
+    return {
+      x: view.bounds.centerX + projectedX * view.bounds.halfWidth,
+      y: view.bounds.centerY - point.y * view.bounds.halfHeight
+    };
+  };
+  const triangulated = triangulateTurntableFeatureMatch(
+    makeFeature(first, known), makeFeature(second, known), first, second
+  );
+  assert.ok(triangulated, 'two non-opposed cardinal views should recover a turntable point');
+  assert.ok(Math.abs(triangulated.point[0] - known.x) < 1e-6);
+  assert.ok(Math.abs(triangulated.point[1] - known.y) < 1e-6);
+  assert.ok(Math.abs(triangulated.point[2] - known.z) < 1e-6);
+
+  const fusion = await estimateTurntableDepthFusion(views, { width: 0.8, height: 1.8, depth: 0.6 }, {
+    featuresByView: features,
+    minimumPairMatches: 20,
+    minimumTotalSamples: 50,
+    matchOptions: { verticalTolerance: 0.04, maxHamming: 128, ratio: 0.995, minimumUniqueness: 0 },
+    mapOptions: { densifyRadius: 8, maximumLocalDepthSpread: 0.24 }
+  });
+  assert.equal(fusion.active, true, `consistent cardinal landmarks should enable turntable depth fusion (${fusion.reason})`);
+  assert.equal(fusion.mode, 'orthographic-turntable');
+  assert.ok(fusion.acceptedPairCount >= 2, 'two adjacent pairs should contribute measured depth');
+  assert.ok(fusion.supportedViewCount >= 3, 'at least three genuine views should receive depth maps');
+  assert.ok(fusion.sampleCount >= 50, 'the point cloud should contain multiple verified correspondences');
+  assert.ok(fusion.densePixelCount > 300, 'supported landmarks should create bounded local depth support');
+
+  const map = fusion.maps.find((item) => item.angleDegrees === 0);
+  assert.ok(map, 'Front view should have a measured depth map');
+  let validPixel = -1;
+  for (let index = 0; index < map.valid.length; index += 1) {
+    if (map.valid[index]) { validPixel = index; break; }
+  }
+  assert.ok(validPixel >= 0);
+  const pixelX = validPixel % map.width;
+  const pixelY = Math.floor(validPixel / map.width);
+  const normalizedX = (pixelX - map.bounds.centerX) / map.bounds.halfWidth;
+  const normalizedY = (map.bounds.centerY - pixelY) / map.bounds.halfHeight;
+  const surfaceDepth = map.depth[validPixel];
+  const dimensions = fusion.dimensions;
+  const surfacePoint = [
+    normalizedX * dimensions.width * 0.5,
+    normalizedY * dimensions.height * 0.5,
+    surfaceDepth * dimensions.depth * 0.5
+  ];
+  const behindPoint = [surfacePoint[0], surfacePoint[1], (surfaceDepth - map.margin * 3) * dimensions.depth * 0.5];
+  assert.equal(isVoxelOccludedByTurntableDepth(surfacePoint, fusion), false,
+    'a point at the measured surface must remain inside the object');
+  assert.equal(isVoxelOccludedByTurntableDepth(behindPoint, fusion), true,
+    'a point behind the front-facing measured surface should be removed');
+
+  // Verify the same toward-camera depth convention for all four cardinal
+  // azimuths. Side views previously used the opposite near/far sign.
+  const fourViews = makeViews([0, 90, 180, 270]);
+  const fourFeatures = makeFeatures(fourViews);
+  const fourFusion = await estimateTurntableDepthFusion(
+    fourViews, { width: 0.8, height: 1.8, depth: 0.6 }, {
+      featuresByView: fourFeatures,
+      minimumPairMatches: 20,
+      minimumTotalSamples: 50,
+      matchOptions: { verticalTolerance: 0.04, maxHamming: 128, ratio: 0.995, minimumUniqueness: 0 },
+      mapOptions: { densifyRadius: 8, maximumLocalDepthSpread: 0.24 }
+    }
+  );
+  assert.equal(fourFusion.active, true, 'all four real cardinal views should support the same orthographic depth convention');
+  assert.deepEqual(fourFusion.maps.map((item) => item.angleDegrees).sort((a, b) => a - b), [0, 90, 180, 270]);
+  for (const cardinalMap of fourFusion.maps) {
+    assert.equal(cardinalMap.nearIsMaximum, true, `${cardinalMap.angleDegrees}° depth must increase toward its camera`);
+    const sampleIndex = cardinalMap.valid.findIndex(Boolean);
+    assert.ok(sampleIndex >= 0, `${cardinalMap.angleDegrees}° must contain a supported depth sample`);
+    const px = sampleIndex % cardinalMap.width;
+    const py = Math.floor(sampleIndex / cardinalMap.width);
+    const projected = (px - cardinalMap.bounds.centerX) / cardinalMap.bounds.halfWidth;
+    const vertical = (cardinalMap.bounds.centerY - py) / cardinalMap.bounds.halfHeight;
+    const surfaceDepth = cardinalMap.depth[sampleIndex];
+    const angle = cardinalMap.angleDegrees * Math.PI / 180;
+    const makePoint = (depth) => [
+      (projected * Math.cos(angle) - depth * Math.sin(angle)) * fourFusion.dimensions.width * 0.5,
+      vertical * fourFusion.dimensions.height * 0.5,
+      (projected * Math.sin(angle) + depth * Math.cos(angle)) * fourFusion.dimensions.depth * 0.5
+    ];
+    const isolatedMapFusion = { ...fourFusion, maps: [cardinalMap] };
+    assert.equal(isVoxelOccludedByTurntableDepth(makePoint(surfaceDepth), isolatedMapFusion), false,
+      `${cardinalMap.angleDegrees}° observed surface must remain`);
+    assert.equal(isVoxelOccludedByTurntableDepth(makePoint(surfaceDepth - cardinalMap.margin * 3), isolatedMapFusion), true,
+      `${cardinalMap.angleDegrees}° points behind the observed surface must be carved`);
+  }
+
+  const fallback = await estimateTurntableDepthFusion(views.slice(0, 2), { width: 0.8, height: 1.8, depth: 0.6 }, {
+    featuresByView: features.slice(0, 2)
+  });
+  assert.equal(fallback.active, false, 'two views cannot activate multi-view turntable depth');
+  assert.equal(isVoxelOccludedByTurntableDepth([0, 0, 0], fallback), false,
+    'inactive fusion must never carve the original hull');
+
+  return {
+    triangulatedPoint: triangulated.point,
+    pairMatches: fusion.acceptedPairCount,
+    depthSamples: fusion.sampleCount,
+    densePixels: fusion.densePixelCount,
+    supportedViews: fusion.supportedViewCount,
+    depthCarving: true,
+    weakViewFallback: true
+  };
+}
+
+export async function runTurntableDepthIntegrationTests() {
+  const views = makeViews();
+  const features = makeFeatures(views);
+  const preparedViews = makePreparedViews(views);
+  const mesh = await reconstructFromImages([{}, {}, {}], {
+    resolution: 32,
+    viewAngles: [0, 90, 180],
+    preparedViews,
+    cameraGeometry: { detectedFeatures: features }
+  });
+  assert.equal(mesh.depthFusion.active, true,
+    `the production reconstructor should fuse supported turntable depth (${mesh.depthFusion.reason})`);
+  assert.ok(mesh.depthFusion.carvedVoxelCount > 0,
+    'the production volume should remove voxels behind measured turntable surfaces');
+  assert.equal(mesh.reconstructionMethod, 'directional-visual-hull-with-orthographic-turntable-depth');
+  assert.equal(mesh.surfaceDiagnostics.watertight, true,
+    'depth-assisted geometry must remain watertight before export');
+  assert.equal(mesh.surfaceDiagnostics.depthFusionActive, true,
+    'depth-fusion diagnostics must survive surface extraction');
+  return {
+    carvedVoxels: mesh.depthFusion.carvedVoxelCount,
+    triangles: mesh.faceCount,
+    watertight: mesh.surfaceDiagnostics.watertight
+  };
+}

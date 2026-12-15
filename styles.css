@@ -170,3 +170,6 @@ h2, p { margin-top: 0; }
 /* Make the full-detail GitHub archive the clearest export action. */
 .export-compressed:not(:disabled) { border-color: #667b42; background: #27321f; color: var(--accent); font-weight: 900; }
 .export-compressed:not(:disabled):hover { border-color: var(--accent); background: #303d24; }
+
+.depth-diagnostics { flex: 0 0 auto; margin: 6px 0 0; padding: 7px 9px; border: 1px solid #303949; border-radius: 7px; background: #111722; color: #9ca8ba; font-size: 9px; line-height: 1.45; overflow-wrap: anywhere; }
+.depth-diagnostics[data-active="true"] { border-color: #586d35; color: #c9e89b; }

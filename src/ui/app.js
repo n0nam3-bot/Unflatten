@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.5.0';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.5.0';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.5.0';
-import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.5.0';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.5.1';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.5.1';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.5.1';
+import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.5.1';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -17,7 +17,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.5.0';
+} from '../utils/photo-collection.js?v=0.5.1';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -46,6 +46,7 @@ const elements = {
   placeholder: document.querySelector('#viewer-placeholder'),
   modelState: document.querySelector('#model-state'),
   meshStats: document.querySelector('#mesh-stats'),
+  depthDiagnostics: document.querySelector('#depth-diagnostics'),
   progressTrack: document.querySelector('#progress-track'),
   progressFill: document.querySelector('#progress-fill'),
   progressNumber: document.querySelector('#progress-number'),
@@ -131,8 +132,14 @@ function showMesh(mesh) {
   elements.placeholder.hidden = true;
   elements.modelState.textContent = mesh.depthFusion?.active ? 'DEPTH-ASSISTED HULL' : 'SILHOUETTE HULL';
   elements.modelState.title = mesh.depthFusion?.active
-    ? `Semi-dense depth constrained ${mesh.depthFusion.sampleCount.toLocaleString()} samples across ${mesh.depthFusion.supportedViewCount} views; unsupported regions remain silhouette estimates.`
-    : `Stereo depth was not fused: ${mesh.depthFusion?.reason || 'insufficient reliable overlap'}. The silhouette-hull fallback was preserved.`;
+    ? `Orthographic turntable depth constrained ${mesh.depthFusion.sampleCount.toLocaleString()} landmarks across ${mesh.depthFusion.supportedViewCount} views; unsupported regions remain silhouette estimates.`
+    : `Turntable depth was not fused: ${mesh.depthFusion?.reason || 'insufficient reliable overlap'}. The silhouette-hull fallback was preserved.`;
+  if (elements.depthDiagnostics) {
+    elements.depthDiagnostics.dataset.active = mesh.depthFusion?.active ? 'true' : 'false';
+    elements.depthDiagnostics.textContent = mesh.depthFusion?.active
+      ? `Depth fusion active · ${mesh.depthFusion.sampleCount.toLocaleString()} landmark matches · ${mesh.depthFusion.supportedViewCount} supported views · ${mesh.depthFusion.carvedVoxelCount.toLocaleString()} voxels refined. Unobserved regions remain silhouette estimates.`
+      : `No depth fusion · ${mesh.depthFusion?.reason || 'insufficient reliable overlap'} The current model is a silhouette hull, not a complete photogrammetry reconstruction.`;
+  }
   elements.modelState.classList.add('ready');
   const mirrorText = mesh.mirroredViews.length ? ` · ${mesh.mirroredViews.length} mirrored view(s)` : '';
   const dimensions = mesh.dimensions;
@@ -219,6 +226,7 @@ function invalidateModelForPhotoChange() {
   elements.modelState.textContent = 'PHOTOS UPDATED';
   elements.modelState.classList.remove('ready');
   elements.meshStats.textContent = 'No mesh';
+  if (elements.depthDiagnostics) { elements.depthDiagnostics.textContent = 'Depth diagnostics will appear after reconstruction.'; elements.depthDiagnostics.dataset.active = 'false'; }
   elements.exportOBJ.disabled = true;
   elements.exportOBJGzip.disabled = true;
   elements.exportGLB.disabled = true;
@@ -562,7 +570,7 @@ async function runReconstruction() {
     const graphError = Number.isFinite(graph?.meanRotationErrorDegrees)
       ? ` Mean pose-graph rotation residual ${graph.meanRotationErrorDegrees.toFixed(1)}°.` : '';
     const cameraCoverageWarning = cameraGeometry && (cameraGeometry.reliablePairCount === 0 || (graph?.connectedComponentCount ?? 1) > 1)
-      ? ' WARNING: the camera graph has no reliable connected multi-view solution. This is a silhouette-only envelope, not depth reconstruction. Add matching diagonal photos at the same scale and camera height for a tighter shape.'
+      ? ' NOTE: the perspective camera-pose graph has no reliable connected solution. The orthographic turntable depth check is independent; see its separate result below. A weak pose graph does not itself prove that turntable depth failed.'
       : '';
     const optimizationMessage = mesh.exportOptimization?.applied
       ? ` Mesh optimization reduced triangles from ${mesh.exportOptimization.originalTriangleCount.toLocaleString()} to ${mesh.faceCount.toLocaleString()} while retaining a closed surface.`
@@ -575,8 +583,8 @@ async function runReconstruction() {
       ? ` Negative-space filter: preserved ${(surfaceDiagnostics.protectedNegativeSpaceVoxelCount || 0).toLocaleString()} volume voxels from ${(surfaceDiagnostics.protectedNegativeSpacePixelCount || 0).toLocaleString()} supported image pixels; ignored ${(surfaceDiagnostics.rejectedNegativeSpacePixelCount || 0).toLocaleString()} unstable gap candidates.`
       : '';
     const depthFusionMessage = mesh.depthFusion?.active
-      ? ` Depth fusion ACTIVE: ${(mesh.depthFusion.sampleCount || 0).toLocaleString()} semi-dense points constrained the hull across ${mesh.depthFusion.supportedViewCount} views.`
-      : ` Depth fusion withheld: ${mesh.depthFusion?.reason || 'insufficient reliable overlap'}. The silhouette fallback was preserved.`;
+      ? ` Orthographic turntable depth fusion ACTIVE: ${(mesh.depthFusion.sampleCount || 0).toLocaleString()} landmarks constrained the hull across ${mesh.depthFusion.supportedViewCount} views.`
+      : ` Orthographic turntable depth fusion withheld: ${mesh.depthFusion?.reason || 'insufficient reliable overlap'}. The silhouette fallback was preserved.`;
     const duplicateMessage = duplicateScan.duplicates.length
       ? ` Ignored ${duplicateScan.duplicates.length} byte-identical duplicate photo${duplicateScan.duplicates.length === 1 ? '' : 's'}: ${duplicateScan.duplicates.map(({ index, duplicateOf }) => `${selectedPhotos[index].file.name} duplicates ${selectedPhotos[duplicateOf].file.name}`).join('; ')}. A copied image does not create a new camera angle; use genuine diagonal photographs for additional shape coverage.`
       : '';

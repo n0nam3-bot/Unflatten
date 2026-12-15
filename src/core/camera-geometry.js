@@ -638,6 +638,7 @@ export async function analyzeMultiViewGeometry(views, options = {}) {
   const poseGraph = optimizeCameraPoseGraph(pairResults, views.length, options.poseGraphOptions);
   return {
     viewCount: views.length,
+    detectedFeatures: detected,
     detectedFeatureCounts: detected.map((features) => features.length),
     pairResults,
     pairCount: pairResults.length,

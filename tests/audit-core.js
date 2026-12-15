@@ -118,6 +118,7 @@ async function validateModuleExports() {
   const expected = [
     ['src/core/reconstructor.js', ['reconstructFromImages', 'getReconstructionStages', 'estimateModelDimensions', 'selectFacingView']],
     ['src/core/depth-fusion.js', ['estimateDenseDepthFusion', 'isDepthCarvingWithinSafetyLimit', 'isVoxelOccludedByDepth', 'triangulateDepthMatch']],
+    ['src/core/turntable-depth.js', ['estimateTurntableDepthFusion', 'isVoxelOccludedByTurntableDepth', 'triangulateTurntableFeatureMatch']],
     ['src/core/camera-geometry.js', ['detectBriefFeatures', 'matchBriefFeatures', 'estimateFundamentalMatrixRansac', 'estimateRelativeCameraPose', 'analyzeMultiViewGeometry', 'optimizeCameraPoseGraph']],
     ['src/utils/image-processing.js', ['createSilhouetteMask', 'prepareViewSilhouettes', 'cleanSilhouetteMask', 'getMaskBounds', 'mirrorSilhouetteView', 'createBorderBackgroundMask']],
     ['src/utils/photo-collection.js', ['mergePhotoFiles', 'removePhotoAt', 'createNextViewAngle', 'normalizeViewAngles', 'inferViewDirectionFromFilename', 'findDuplicatePhotoFiles']],
@@ -156,11 +157,16 @@ async function runTests() {
     console.log(`✓ Feature-preserving negative-space tests passed (${unit.horizontalGapPixels} horizontal pixels, ${unit.verticalGapPixels} vertical pixels, ${integration.protectedVoxels} protected volume voxels; watertight=${integration.watertight}).`);
   } catch (error) { fail(`Negative-space preservation tests failed: ${error.stack || error.message}`); }
   try {
-    const { runDepthFusionTests, runDepthFusionIntegrationTests } = await import('./depth-fusion.test.js');
+    const { runDepthFusionTests } = await import('./depth-fusion.test.js');
     const result = await runDepthFusionTests();
-    const integration = await runDepthFusionIntegrationTests();
-    console.log(`✓ Confidence-gated semi-dense depth fusion tests passed (${result.semiDenseSamples} triangulated samples; ${result.densePixels} supported depth pixels; ${result.supportedViews} views; ${integration.carvedVoxels} production voxels carved; ${integration.triangles.toLocaleString()} triangles; watertight=${integration.watertight}; weak-pose fallback and vertical-axis projection verified).`);
-  } catch (error) { fail(`Depth fusion tests failed: ${error.stack || error.message}`); }
+    console.log(`✓ Legacy perspective-stereo helpers passed (${result.semiDenseSamples} synthetic samples; ${result.densePixels} supported pixels; ${result.supportedViews} views; safety fallback verified).`);
+  } catch (error) { fail(`Legacy depth utility tests failed: ${error.stack || error.message}`); }
+  try {
+    const { runTurntableDepthTests, runTurntableDepthIntegrationTests } = await import('./turntable-depth.test.js');
+    const result = await runTurntableDepthTests();
+    const integration = await runTurntableDepthIntegrationTests();
+    console.log(`✓ Orthographic turntable depth fusion passed (${result.depthSamples} triangulated landmarks; ${result.densePixels} supported pixels; ${result.supportedViews} views; ${integration.carvedVoxels} production voxels carved; ${integration.triangles.toLocaleString()} triangles; watertight=${integration.watertight}; weak-view fallback verified).`);
+  } catch (error) { fail(`Turntable depth fusion tests failed: ${error.stack || error.message}`); }
   try {
     const { runCameraGeometryTests, runCameraGeometryIntegrationTests } = await import('./camera-geometry.test.js');
     const unit = runCameraGeometryTests();
@@ -185,8 +191,8 @@ async function main() {
     '.github/workflows/deploy-and-audit.yml', 'uploads/.gitkeep', 'HANDOFF.md', 'README.md', 'ROADMAP.md',
     'FILE_INDEX.md', 'index.html', 'styles.css', 'src/ui/app.js', 'src/core/reconstructor.js',
     'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'src/utils/photo-collection.js', 'src/utils/color-projection.js', 'tests/audit.js',
-    'src/utils/view-visibility.js', 'src/utils/negative-space.js', 'src/core/depth-fusion.js',
-    'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/negative-space.test.js', 'tests/depth-fusion.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'
+    'src/utils/view-visibility.js', 'src/utils/negative-space.js', 'src/core/depth-fusion.js', 'src/core/turntable-depth.js',
+    'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/negative-space.test.js', 'tests/depth-fusion.test.js', 'tests/turntable-depth.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'
   ];
   for (const file of required) if (!fs.existsSync(path.join(ROOT, file))) fail(`Required project file is missing: ${file}`);
   const htmlPath = path.join(ROOT, 'index.html');
