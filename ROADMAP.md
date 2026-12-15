@@ -18,6 +18,7 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Deterministic silhouette visual-hull carving and mesh export.
 - [x] Three.js orbit/zoom preview with touch controls.
 - [x] ZIP dropzone workflow, safe archive-path checks, audit, commit, and Pages deployment.
+- [x] Preserve the exact uploaded ZIP filename in single-upload commit titles (`upload <archive>.zip`) and list per-archive version, affected folders, and file counts in the commit body.
 - [x] Repository handoff, README, roadmap, file index, and pipeline specification.
 
 ## Completed — v0.2.x reliable photo handling

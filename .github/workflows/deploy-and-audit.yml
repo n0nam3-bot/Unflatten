@@ -222,15 +222,13 @@ jobs:
           versions = sorted({item.get("version", "unversioned") for item in archives})
 
           if len(archives) == 1:
-              item = archives[0]
-              version = item.get("version", "unversioned")
-              slug = item.get("slug", "upload")
-              subject = f"Unflatten v{version} — {slug}"
+              # The commit title is the exact source archive name for quick GitHub history lookup.
+              subject = f"upload {archives[0]['archive']}"
           elif archives:
               version_label = ", ".join(f"v{value}" for value in versions)
-              subject = f"Unflatten uploads — {len(archives)} ZIPs ({version_label})"
+              subject = f"upload {len(archives)} ZIPs ({version_label})"
           else:
-              subject = "Unflatten — audited Pages refresh"
+              subject = "upload — audited Pages refresh"
 
           lines = ["[skip ci]", "", "Source ZIPs and affected repository folders:"]
           if archives:
