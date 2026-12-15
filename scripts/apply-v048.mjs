@@ -85,6 +85,7 @@ function patchQualityTests() {
     "import { srgbToLinearChannel, srgbColorsToLinear } from '../src/utils/mesh-exporters.js';\nimport { blendFacingViewColors } from '../src/utils/color-projection.js';\n",
     'color-projection test import'
   );
+
   const marker = '  return { automaticMatte: true, linearColor: true, verticalColorCoverage: true };';
   const block = `  const colorView = (angleDegrees, cameraDirection, rgb) => ({
     angleDegrees, cameraDirection, pixels: new Uint8ClampedArray([...rgb, 255])
@@ -108,6 +109,27 @@ function patchQualityTests() {
     'vertical faces must preserve the reconstructor front/back fallback');
 
   return { automaticMatte: true, linearColor: true, verticalColorCoverage: true, colorBlending: true };`;
+
+  if (!source.includes(marker)) {
+    // The next release may replace these legacy blend assertions with stronger
+    // conflict/consensus cases. Recognize those complete newer tests and leave
+    // them untouched instead of failing because the old return line is absent.
+    const hasProjectionImport = source.includes("import { blendFacingViewColors } from '../src/utils/color-projection.js';");
+    const hasConsensusCoverage = source.includes('const conflicting = blendFacingViewColors(')
+      && source.includes('rejectedViewCount, 1')
+      && source.includes('const agreeing = blendFacingViewColors(')
+      && source.includes('colorConsensus: true');
+    const hasLegacyProjectionCoverage = source.includes('const blended = blendFacingViewColors(')
+      && source.includes('contributingViewCount, 2')
+      && source.includes('colorBlending: true');
+    if (hasProjectionImport && (hasConsensusCoverage || hasLegacyProjectionCoverage)) {
+      write(file, source);
+      console.log(`✓ Preserved existing ${hasConsensusCoverage ? 'color-consensus' : 'multi-view color'} regression tests.`);
+      return;
+    }
+    throw new Error('v0.4.8 patch could not locate the legacy reconstruction-quality return or a recognized newer color-projection test suite. No test changes were made.');
+  }
+
   source = replaceOnce(source, marker, block, 'reconstruction-quality test return');
   write(file, source);
 }
@@ -185,4 +207,4 @@ patchPreviewStatus();
 patchQualityTests();
 updateDocumentationAndVersion();
 patchAuditCore();
-console.log('✓ Unflatten v0.4.8 patch applied: multi-view color blending, tests, documentation, and cache/version updates.');
+console.log('✓ Unflatten v0.4.8 compatibility patch applied or safely recognized as already present.');

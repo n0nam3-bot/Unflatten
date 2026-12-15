@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified.
 
-**Current application baseline:** `v0.4.9` — the v0.4.8 reconstruction feature set plus a four-job GitHub Actions release pipeline with per-upload commit provenance. Landmark bundle adjustment and depth fusion remain unfinished.
+**Current application baseline:** `v0.4.10` — the v0.4.8 reconstruction feature set plus the four-job GitHub Actions release pipeline and conflict-aware multi-view color projection. Landmark bundle adjustment, geometric view-visibility checks, and depth fusion remain unfinished.
 
 ## Completed — v0.4.8 multi-view color continuity
 
@@ -125,14 +125,18 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Generate commit subjects from the source ZIP name and include a per-ZIP mapping of semantic version to changed repository folders in the commit body.
 - [x] Include the processed ZIP names, source versions, changed folder groups, and generated metadata in each audit commit for quick history lookup.
 - [x] Prevent the bot's audited commit from recursively triggering another ZIP-processing run.
+- [x] Make the legacy v0.4.8 audit patcher recognize the newer v0.4.10 conflict/consensus test suite and preserve its stronger assertions instead of requiring the obsolete return marker.
 - [ ] Verify all four jobs complete successfully on GitHub Actions after this workflow is installed. The first installation run uses the previously active workflow definition; subsequent runs use the four-stage graph.
+- [ ] Retry the retained v0.4.10 upload after the legacy patcher compatibility fix is installed; confirm Audit passes before the ZIPs are deleted.
 
-## Next reconstruction issue — v0.4.10 color projection consistency
+## In progress — v0.4.10 robust color-consensus projection
 
-- [ ] Investigate the v0.4.9 evidence screenshot: visible doubled/ghosted facial details remain despite a closed, watertight mesh.
-- [ ] Add view-visibility/occlusion consistency before blending multi-camera vertex colors; do not blend two camera samples when they project different visible features onto the same surface point.
-- [ ] Add deterministic tests for conflicting front-facing samples and retain a stable single-view fallback when camera samples disagree.
-- [ ] Re-run reconstruction quality and topology tests, then compare the next exported model with the v0.4.9 evidence.
+- [x] Use the strongest-facing valid camera sample as the color-consistency anchor for each surface vertex.
+- [x] Reject incompatible front-facing samples when their linear-RGB distance from the anchor exceeds 0.22; do not average contradictory features into a ghosted result.
+- [x] Preserve linear-light blending for samples that agree, plus the existing front/back fallback for vertical surfaces.
+- [x] Add deterministic regression tests for conflicting red/blue camera samples, compatible neighboring samples, and back-facing exclusion.
+- [ ] Add a geometric view-visibility/depth-buffer check so a camera cannot color a surface point that is hidden behind another part of the hull. The current color threshold is a consistency heuristic, not a true occlusion test.
+- [ ] Re-run the full reconstruction quality and topology suites in GitHub Actions and compare a fresh export using the four v0.4.9 reference images.
 
 ## Scope guardrails
 

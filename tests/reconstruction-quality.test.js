@@ -93,20 +93,51 @@ export function runReconstructionQualityTests() {
   const redFront = colorView(0, [0, 0, 1], [255, 0, 0]);
   const blueRight = colorView(90, [1, 0, 0], [0, 0, 255]);
   const greenBack = colorView(180, [0, 0, -1], [0, 255, 0]);
-  const blended = blendFacingViewColors(
+  const conflicting = blendFacingViewColors(
     [redFront, blueRight, greenBack],
     [Math.SQRT1_2, 0, Math.SQRT1_2], 0, 0, 0,
     () => 0
   );
-  assert.ok(blended, 'two front-facing photographs should produce a blended surface color');
-  assert.equal(blended.contributingViewCount, 2, 'back-facing photographs must not bleed into the visible surface');
-  assert.ok(Math.abs(blended.color[0] - blended.color[2]) < 1e-5,
-    'equally facing red and blue views should blend symmetrically');
-  assert.ok(blended.color[0] > 0.70 && blended.color[0] < 0.76,
-    'color blending must happen in linear light, not by averaging sRGB bytes');
-  assert.equal(blended.color[1], 0, 'a back-facing green view must not contaminate the result');
+  assert.ok(conflicting, 'a valid strongest-facing photo should survive a color conflict');
+  assert.equal(conflicting.contributingViewCount, 1,
+    'a conflicting adjacent view must not be blended into the dominant surface feature');
+  assert.equal(conflicting.rejectedViewCount, 1,
+    'the incompatible front-facing sample should be reported as rejected');
+  assert.equal(conflicting.dominantViewIndex, 0,
+    'equal-facing conflicts should retain stable source order');
+  assert.equal(conflicting.color[0], 1, 'the dominant red sample should remain intact');
+  assert.equal(conflicting.color[2], 0, 'a conflicting blue sample must not create a ghosted color');
+
+  const rightDominant = blendFacingViewColors(
+    [greenBack, redFront, blueRight],
+    [0.8, 0, 0.6], 0, 0, 0,
+    () => 0
+  );
+  assert.equal(rightDominant.dominantViewIndex, 2,
+    'the strongest-facing camera index must remain correct after an opposing view is skipped');
+  assert.equal(rightDominant.color[0], 0, 'a weaker conflicting front sample must not dilute the dominant right sample');
+  assert.equal(rightDominant.color[2], 1);
+
+  const nearRedRight = colorView(90, [1, 0, 0], [240, 32, 12]);
+  const agreeing = blendFacingViewColors(
+    [redFront, nearRedRight, greenBack],
+    [Math.SQRT1_2, 0, Math.SQRT1_2], 0, 0, 0,
+    () => 0
+  );
+  assert.equal(agreeing.contributingViewCount, 2,
+    'nearby samples from compatible cameras should still blend');
+  assert.equal(agreeing.rejectedViewCount, 0,
+    'compatible camera samples should not be discarded');
+  assert.ok(agreeing.color[0] > 0.9 && agreeing.color[1] < 0.09 && agreeing.color[2] < 0.04,
+    'compatible views should retain a smooth linear-light blend');
+
   assert.equal(blendFacingViewColors([redFront, blueRight], [0, 1, 0], 0, 0, 0, () => 0), null,
     'vertical faces must preserve the reconstructor front/back fallback');
 
-  return { automaticMatte: true, linearColor: true, verticalColorCoverage: true, colorBlending: true };
+  return {
+    automaticMatte: true,
+    linearColor: true,
+    verticalColorCoverage: true,
+    colorConsensus: true
+  };
 }
