@@ -146,6 +146,85 @@ function photoIdentity(file) {
   return [file.name || '', file.size ?? '', file.lastModified ?? '', file.type || ''].join('\u0000');
 }
 
+const DUPLICATE_SAMPLE_BYTES = 4096;
+const DUPLICATE_COMPARE_CHUNK_BYTES = 256 * 1024;
+
+/** Build a cheap content fingerprint from five evenly spaced file samples. */
+async function imageFileSampleFingerprint(file) {
+  const size = file.size;
+  const lastStart = Math.max(0, size - DUPLICATE_SAMPLE_BYTES);
+  const starts = [...new Set([
+    0,
+    Math.floor(lastStart * 0.25),
+    Math.floor(lastStart * 0.5),
+    Math.floor(lastStart * 0.75),
+    lastStart
+  ])];
+  let firstHash = 2166136261;
+  let secondHash = 0x9e3779b9;
+  let sampleIndex = 0;
+  for (const start of starts) {
+    const bytes = new Uint8Array(await file.slice(start, Math.min(size, start + DUPLICATE_SAMPLE_BYTES)).arrayBuffer());
+    for (const value of bytes) {
+      firstHash = Math.imul(firstHash ^ value, 16777619) >>> 0;
+      secondHash = Math.imul(secondHash ^ (value + (sampleIndex & 255)), 2246822519) >>> 0;
+      sampleIndex += 1;
+    }
+  }
+  return `${size}:${firstHash.toString(16)}:${secondHash.toString(16)}`;
+}
+
+/** Confirm candidate matches byte-for-byte so a fingerprint collision is harmless. */
+async function imageFilesHaveIdenticalBytes(left, right) {
+  if (left.size !== right.size) return false;
+  for (let offset = 0; offset < left.size; offset += DUPLICATE_COMPARE_CHUNK_BYTES) {
+    const end = Math.min(left.size, offset + DUPLICATE_COMPARE_CHUNK_BYTES);
+    const [leftBuffer, rightBuffer] = await Promise.all([
+      left.slice(offset, end).arrayBuffer(),
+      right.slice(offset, end).arrayBuffer()
+    ]);
+    const leftBytes = new Uint8Array(leftBuffer);
+    const rightBytes = new Uint8Array(rightBuffer);
+    if (leftBytes.length !== rightBytes.length) return false;
+    for (let index = 0; index < leftBytes.length; index += 1) {
+      if (leftBytes[index] !== rightBytes[index]) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Find byte-identical image files even when their names and timestamps differ.
+ * Sampling keeps the normal scan inexpensive; every candidate match is then
+ * compared in bounded chunks before it is reported. The first copy is kept.
+ */
+export async function findDuplicatePhotoFiles(files = []) {
+  if (!Array.isArray(files)) throw new TypeError('Duplicate photo detection requires an array of files.');
+  const buckets = new Map();
+  const duplicates = [];
+  for (let index = 0; index < files.length; index += 1) {
+    const file = files[index];
+    if (!file || !Number.isSafeInteger(file.size) || file.size <= 0
+      || typeof file.slice !== 'function') continue;
+    const fingerprint = await imageFileSampleFingerprint(file);
+    const candidates = buckets.get(fingerprint) || [];
+    let duplicateOf = -1;
+    for (const candidateIndex of candidates) {
+      if (await imageFilesHaveIdenticalBytes(file, files[candidateIndex])) {
+        duplicateOf = candidateIndex;
+        break;
+      }
+    }
+    if (duplicateOf >= 0) {
+      duplicates.push({ index, duplicateOf });
+    } else {
+      candidates.push(index);
+      buckets.set(fingerprint, candidates);
+    }
+  }
+  return { duplicates, uniqueIndices: files.map((_, index) => index).filter((index) => !duplicates.some((item) => item.index === index)) };
+}
+
 /** Merge newly selected files into the existing photo collection. */
 export function mergePhotoFiles(existingFiles = [], incomingFiles = [], limit = 8) {
   const maximum = clampPhotoLimit(limit);

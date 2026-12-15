@@ -1,4 +1,8 @@
-# Unflatten reconstruction pipeline — v0.4.14
+# Unflatten reconstruction pipeline — v0.4.15
+
+## Exact duplicate-photo guard (v0.4.15)
+
+Before masks are prepared or camera matching begins, the app fingerprints each selected file using five evenly spaced byte samples. Matching sample fingerprints are confirmed by comparing the complete file contents in bounded 256 KiB chunks. The first instance is retained; later byte-identical files are omitted from mask preparation, camera-geometry diagnostics, direction coverage, mirroring, and visual-hull carving. This prevents a copied side profile renamed and assigned to Front-left / Front-right from being projected as a fictitious diagonal camera. The check is local and exact: re-encoded, resized, cropped, or otherwise modified near-duplicates are not detected by this release.
 
 ## Eight-angle directional silhouette visual hull
 

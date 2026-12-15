@@ -9,6 +9,7 @@ import {
   getNextViewDirection,
   hasRequiredDirections,
   inferViewDirectionFromFilename,
+  findDuplicatePhotoFiles,
   mergePhotoFiles,
   normalizeViewAngles,
   removePhotoAt
@@ -20,6 +21,61 @@ export async function runPhotoCollectionTests() {
   const third = { name: 'back.webp', size: 3600, lastModified: 30, type: 'image/webp' };
   const duplicate = { ...first };
   const invalid = { name: 'notes.txt', size: 12, lastModified: 1, type: 'text/plain' };
+
+  const makeBlobFile = (name, content, lastModified = 1) => {
+    const blob = new Blob([content], { type: 'image/jpeg' });
+    return {
+      name,
+      size: blob.size,
+      lastModified,
+      type: 'image/jpeg',
+      slice: blob.slice.bind(blob)
+    };
+  };
+  const byteIdenticalA = makeBlobFile('left-facing.jpg', 'same-side-profile-image');
+  const byteIdenticalB = makeBlobFile('front-left-copy.jpg', 'same-side-profile-image', 999);
+  const sameSizeDifferentImage = makeBlobFile('real-diagonal.jpg', 'same-side-profile-imagf');
+  const duplicateScan = await findDuplicatePhotoFiles([byteIdenticalA, sameSizeDifferentImage, byteIdenticalB]);
+  assert.deepEqual(duplicateScan.duplicates, [{ index: 2, duplicateOf: 0 }],
+    'byte-identical photo copies must be detected even when filename and timestamp differ');
+  assert.deepEqual(duplicateScan.uniqueIndices, [0, 1],
+    'a same-sized but different image must remain a real candidate view');
+  const longBytes = Uint8Array.from({ length: 600000 }, (_, index) => (index * 31) & 255);
+  const longCopyA = makeBlobFile('long-a.png', longBytes);
+  const longCopyB = makeBlobFile('long-b.png', longBytes, 1000);
+  const longDifferentBytes = new Uint8Array(longBytes);
+  longDifferentBytes[599999] ^= 1;
+  const longDifferent = makeBlobFile('long-c.png', longDifferentBytes);
+  const chunkedScan = await findDuplicatePhotoFiles([longCopyA, longCopyB, longDifferent]);
+  assert.deepEqual(chunkedScan.duplicates, [{ index: 1, duplicateOf: 0 }],
+    'duplicate confirmation must compare complete files across bounded chunks');
+  assert.deepEqual(await findDuplicatePhotoFiles([]), { duplicates: [], uniqueIndices: [] });
+
+  const originalLeft = makeBlobFile('left-facing.jpg', 'left-profile-bytes');
+  const originalBack = makeBlobFile('back-facing.jpg', 'back-view-bytes');
+  const originalRight = makeBlobFile('right-facing.jpg', 'right-profile-bytes');
+  const originalFront = makeBlobFile('front-facing.jpg', 'front-view-bytes');
+  const copiedLeft = makeBlobFile('left-facing-copy.jpg', 'left-profile-bytes', 200);
+  const copiedRight = makeBlobFile('right-facing-copy.jpg', 'right-profile-bytes', 300);
+  const duplicateAngleExperiment = [
+    { file: originalLeft, direction: 'left' },
+    { file: originalBack, direction: 'back' },
+    { file: originalRight, direction: 'right' },
+    { file: originalFront, direction: 'front' },
+    { file: copiedLeft, direction: 'front-left' },
+    { file: copiedRight, direction: 'front-right' }
+  ];
+  const experimentScan = await findDuplicatePhotoFiles(duplicateAngleExperiment.map((photo) => photo.file));
+  const uniqueExperimentPhotos = duplicateAngleExperiment.filter((_, index) => experimentScan.uniqueIndices.includes(index));
+  assert.deepEqual(experimentScan.duplicates, [{ index: 4, duplicateOf: 0 }, { index: 5, duplicateOf: 2 }],
+    'copied side profiles assigned to diagonal slots must be recognized as duplicate image content');
+  assert.deepEqual(uniqueExperimentPhotos.map((photo) => photo.direction), ['left', 'back', 'right', 'front'],
+    'the duplicate side-profile experiment must reduce to its four genuine directional inputs');
+  assert.equal(hasRequiredDirections(uniqueExperimentPhotos), true);
+  assert.equal(uniqueExperimentPhotos.some((photo) => photo.direction.includes('front-') || photo.direction.includes('back-')), false,
+    'copied files must not create false diagonal coverage');
+  assert.equal(getMissingSideMirror(uniqueExperimentPhotos), null,
+    'the original left/right photographs already cover both real sides');
 
   const firstPick = mergePhotoFiles([], [first]);
   assert.deepEqual(firstPick.files, [first]);
@@ -102,6 +158,7 @@ export async function runPhotoCollectionTests() {
     cameraGeometry,
     cameraIntegration,
     appendedPhotos: secondPick.addedCount,
+    exactDuplicateFiles: duplicateScan.duplicates.length + chunkedScan.duplicates.length,
     directions: VIEW_DIRECTIONS.map((view) => view.id),
     supportedViews: VIEW_DIRECTIONS.length,
     defaultEightViewAngles: normalizeViewAngles(8, null)

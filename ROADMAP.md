@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified.
 
-**Current application baseline:** `v0.4.14` — v0.4.10 conflict-aware color projection remains in production; stable multi-scanline negative-space channels are protected during Gaussian surface extraction while isolated scanline gaps are rejected. Landmark bundle adjustment and dense depth fusion remain unfinished.
+**Current application baseline:** `v0.4.15` — exact byte-identical duplicate photos are excluded from reconstruction before they can be treated as separate angles; v0.4.10 conflict-aware color projection remains in production; stable multi-scanline negative-space channels are protected during Gaussian surface extraction while isolated scanline gaps are rejected. Landmark bundle adjustment and dense depth fusion remain unfinished.
 
 ## Completed — v0.4.8 multi-view color continuity
 
@@ -180,3 +180,13 @@ This document records implementation status. Move an item to **Completed** only 
 - Gaussian filtering and marching tetrahedra remove block-like voxel faces but do not add real observed detail or anatomical structure.
 - Vertex colors are not UV textures. A successful export is not proof of manifold topology.
 - Photos must remain local, and mobile memory/performance constraints remain first-class requirements.
+
+
+## Completed — v0.4.15 exact duplicate-view guard
+
+- [x] Detect byte-identical image files even when filenames and modification timestamps differ, using bounded sample fingerprints plus complete chunked byte comparison.
+- [x] Keep the first occurrence and ignore later copies before masks, camera matching, direction coverage, mirroring, and carving are computed.
+- [x] Show duplicate rows as ignored and report the retained source/ignored copy in the reconstruction status.
+- [x] Add deterministic tests for different names/timestamps, same-size different image content, full-file comparison across chunks, and empty collections.
+- [ ] Add perceptual near-duplicate / same-pose detection for re-encoded or resized copies without rejecting genuinely different views.
+- [ ] Compare a new browser reconstruction against the v0.4.14 six-photo experiment; the expected baseline should now be the four unique original directions, not the invalid six-slot projection.

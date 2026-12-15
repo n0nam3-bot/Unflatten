@@ -116,7 +116,7 @@ async function validateModuleExports() {
     ['src/core/reconstructor.js', ['reconstructFromImages', 'getReconstructionStages', 'estimateModelDimensions', 'selectFacingView']],
     ['src/core/camera-geometry.js', ['detectBriefFeatures', 'matchBriefFeatures', 'estimateFundamentalMatrixRansac', 'estimateRelativeCameraPose', 'analyzeMultiViewGeometry', 'optimizeCameraPoseGraph']],
     ['src/utils/image-processing.js', ['createSilhouetteMask', 'prepareViewSilhouettes', 'cleanSilhouetteMask', 'getMaskBounds', 'mirrorSilhouetteView', 'createBorderBackgroundMask']],
-    ['src/utils/photo-collection.js', ['mergePhotoFiles', 'removePhotoAt', 'createNextViewAngle', 'normalizeViewAngles', 'inferViewDirectionFromFilename']],
+    ['src/utils/photo-collection.js', ['mergePhotoFiles', 'removePhotoAt', 'createNextViewAngle', 'normalizeViewAngles', 'inferViewDirectionFromFilename', 'findDuplicatePhotoFiles']],
     ['src/utils/color-projection.js', ['blendFacingViewColors']],
     ['src/utils/view-visibility.js', ['createViewDepthBuffer', 'isPointVisibleInView']],
     ['src/utils/negative-space.js', ['createProtectedNegativeSpaceMask', 'preserveProtectedAirChannels']],

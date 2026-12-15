@@ -2,13 +2,13 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable directional visual-hull mesh from reference photos locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current capability:** v0.4.14 supports eight turntable directions, all-pairs FAST/BRIEF matching and pose-graph diagnostics, Gaussian-filtered marching-tetrahedra surface extraction with sliver-triangle retention to prevent open seams, topology-checked mesh reduction shared by the viewport and exports, conflict-aware vertex-color projection, negative-space channel protection that rejects isolated scanline gaps before Gaussian surface extraction, and versioned asset URLs to prevent stale release code. OBJ and full-precision GLB remain available for direct import. A compact GLB option uses the required `KHR_mesh_quantization` extension with 16-bit positions, normals, and linear colors; its `.glb.gz` archive is smaller still. OBJ remains available as readable text or a lossless streamed gzip archive (`.obj.gz`). The result remains a visual hull, not semantic person recognition or full photogrammetry.
+> **Current capability:** v0.4.15 supports eight turntable directions, exact duplicate-photo exclusion, all-pairs FAST/BRIEF matching and pose-graph diagnostics, Gaussian-filtered marching-tetrahedra surface extraction with sliver-triangle retention to prevent open seams, topology-checked mesh reduction shared by the viewport and exports, conflict-aware vertex-color projection, negative-space channel protection that rejects isolated scanline gaps before Gaussian surface extraction, and versioned asset URLs to prevent stale release code. OBJ and full-precision GLB remain available for direct import. A compact GLB option uses the required `KHR_mesh_quantization` extension with 16-bit positions, normals, and linear colors; its `.glb.gz` archive is smaller still. OBJ remains available as readable text or a lossless streamed gzip archive (`.obj.gz`). The result remains a visual hull, not semantic person recognition or full photogrammetry.
 
 ## What it currently does
 
 - Accepts up to eight photos of one stationary object. Photos may be added across separate picker selections.
 - Assigns photos to eight explicit directions at 45° increments: **Front**, **Front-right**, **Right**, **Back-right**, **Back**, **Back-left**, **Left**, and **Front-left**. Direction words in filenames are detected automatically.
-- Allows each photo to be removed individually without clearing the remaining photos.
+- Allows each photo to be removed individually without clearing the remaining photos. Byte-identical image copies are detected even when renamed; later copies are visibly marked and excluded from reconstruction so they cannot masquerade as new camera angles.
 - Requires Front, Back, and at least one additional side or diagonal view. Missing opposite-side coverage is mirrored only when no real photo exists in that half of the turntable.
 - Removes edge-connected backgrounds automatically. The flood follows sampled edge colors and local color continuity; a nearby pale subject pixel is not removed solely because its color resembles the backdrop.
 - Provides an optional per-photo mask preview and touch-up brush for exceptional edge cases. Normal reconstruction does not require changing a tolerance slider or painting a mask.
@@ -25,7 +25,7 @@
 
 ## Photo setup
 
-Choose as many of the eight evenly spaced views as possible. The direction names refer to the subject; diagonal views are taken halfway between the cardinal directions. Direction words in filenames are assigned automatically; confirm the direction dropdowns before reconstructing.
+Choose as many of the eight evenly spaced views as possible. The direction names refer to the subject; diagonal views are taken halfway between the cardinal directions. Direction words in filenames are assigned automatically; confirm the direction dropdowns before reconstructing. Do not copy a side photograph into a diagonal slot: an image copy cannot provide a new viewpoint. Exact byte-identical copies are now ignored automatically; genuine diagonal photographs are required for diagonal silhouette constraints.
 
 Use Front + Back + at least one side or diagonal view at minimum. When one half of the turntable has no real view, a mirrored view is added as a symmetry assumption. For a noticeably tighter result, supply all eight angles (Front, Front-right, Right, Back-right, Back, Back-left, Left, Front-left). Four cardinal views alone cannot constrain the shape between those directions.
 
@@ -35,7 +35,7 @@ Keep the subject at a similar scale, centered in the frame, upright, and at a si
 
 - The app does not estimate precise intrinsics, camera elevation, lens distortion, or reliable perspective from every photo set. It reconciles pairwise camera poses with a robust pose graph, but translation scale remains arbitrary and landmark-based bundle adjustment is unfinished.
 - Automatic segmentation is edge-aware color processing, not semantic recognition or fine hair matting. A subject that touches the image edge or blends continuously into the backdrop may still be ambiguous.
-- Even eight silhouettes constrain only an outer envelope. v0.4.14 protects narrow gaps only when they persist across neighboring scan lines, but it still cannot infer anatomical joints, fingers, facial depth, separate arm surfaces, individual hair strands, clothing folds, or hidden concavities that are not visible in the supplied images. Sparse camera matches are not yet fused into the mesh or dense depth.
+- Even eight distinct silhouettes constrain only an outer envelope. v0.4.15 excludes byte-identical image copies so they cannot create false diagonal constraints; re-encoded or resized near-duplicates are not yet detected. v0.4.14 protects narrow gaps only when they persist across neighboring scan lines, but it still cannot infer anatomical joints, fingers, facial depth, separate arm surfaces, individual hair strands, clothing folds, or hidden concavities that are not visible in the supplied images. Sparse camera matches are not yet fused into the mesh or dense depth.
 - A mirrored side view imposes bilateral symmetry. It cannot reproduce genuine left/right asymmetry that is not photographed.
 - Isosurface interpolation and mild Gaussian filtering reduce voxel stair-stepping but do not invent observed geometry. Higher resolution improves sampling; it does not replace additional views or depth information.
 - Sparse feature matches and pose-graph results are currently diagnostics only; they do not yet change the visual-hull mesh or provide dense depth. Intrinsics use a focal-length prior, translation scale is arbitrary, and landmark-based bundle adjustment remains unfinished.
@@ -82,7 +82,7 @@ The optional `UNFLATTEN_PAT` repository secret is needed only when an uploaded p
 | `index.html`, `styles.css` | Static app entry and responsive styling |
 | `src/ui/` | Photo selection, direction assignment, progress, viewer, exports |
 | `src/core/` | Directional silhouette carving and surface meshing |
-| `src/utils/` | Background segmentation, cleanup, photo/direction helpers, optimized mesh exporters |
+| `src/utils/` | Background segmentation, cleanup, photo/direction and duplicate-content helpers, optimized mesh exporters |
 | `docs/reconstruction-pipeline.md` | Reconstruction method, assumptions, and limitations |
 | `tests/` | Syntax, path, module, segmentation, reconstruction, and quality tests |
 | `.github/workflows/` | ZIP extraction, audit, commit, and Pages deployment |

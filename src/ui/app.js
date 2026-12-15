@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.4.14';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.4.14';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.4.14';
-import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.4.14';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.4.15';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.4.15';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.4.15';
+import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.4.15';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -14,9 +14,10 @@ import {
   inferViewDirectionFromFilename,
   getNextViewDirection,
   hasRequiredDirections,
+  findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.4.14';
+} from '../utils/photo-collection.js?v=0.4.15';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -209,6 +210,7 @@ function initializeViewer() {
 }
 
 function invalidateModelForPhotoChange() {
+  selectedPhotos.forEach((photo) => { delete photo.duplicateOfName; });
   currentMesh = null;
   clearModel();
   elements.placeholder.hidden = false;
@@ -359,9 +361,9 @@ function updateInputGuidance() {
     if (!hasSide) missing.push('a side view');
     elements.inputHint.textContent = `Still needed: ${missing.join(' and ')}. The opposite half-view can be mirrored automatically.`;
   } else if (selectedPhotos.length < 8) {
-    elements.inputHint.textContent = 'Ready. Add diagonal views at 45°, 135°, 225° and 315° for a tighter 3D envelope.';
+    elements.inputHint.textContent = 'Ready. Add genuine diagonal photos at 45°, 135°, 225° and 315°. Reusing a side-profile image does not create a new camera view.';
   } else {
-    elements.inputHint.textContent = 'Eight angles assigned. Keep the character scale, height and framing consistent across views.';
+    elements.inputHint.textContent = 'Eight angles assigned. Confirm every slot uses a genuine different viewpoint; exact duplicate files are ignored during reconstruction.';
   }
 }
 
@@ -379,8 +381,12 @@ function renderFileList() {
 
       const name = document.createElement('span');
       name.className = 'file-name';
-      name.textContent = `${String(index + 1).padStart(2, '0')} · ${photo.file.name}`;
-      name.title = photo.file.name;
+      name.textContent = photo.duplicateOfName
+        ? `${String(index + 1).padStart(2, '0')} · Duplicate image (ignored)`
+        : `${String(index + 1).padStart(2, '0')} · ${photo.file.name}`;
+      name.title = photo.duplicateOfName
+        ? `${photo.file.name} is byte-identical to ${photo.duplicateOfName} and is ignored as a separate camera view.`
+        : photo.file.name;
 
       const directionSelect = document.createElement('select');
       directionSelect.className = 'file-direction';
@@ -392,7 +398,7 @@ function renderFileList() {
         option.selected = photo.direction === direction.id;
         directionSelect.append(option);
       }
-      directionSelect.disabled = isProcessing;
+      directionSelect.disabled = isProcessing || Boolean(photo.duplicateOfName);
       directionSelect.addEventListener('change', () => {
         const nextDirection = directionSelect.value;
         const conflictingPhoto = selectedPhotos.find((other, otherIndex) => otherIndex !== index && other.direction === nextDirection);
@@ -411,7 +417,7 @@ function renderFileList() {
       maskButton.textContent = photo.maskManuallyEdited ? 'Adjusted' : 'Refine';
       maskButton.title = 'Optional touch-up. Automatic background removal runs without it.';
       maskButton.setAttribute('aria-label', `Optional mask refinement for ${photo.file.name}`);
-      maskButton.disabled = isProcessing;
+      maskButton.disabled = isProcessing || Boolean(photo.duplicateOfName);
       maskButton.addEventListener('click', () => openMaskEditor(index));
 
       const removeButton = document.createElement('button');
@@ -478,16 +484,29 @@ async function runReconstruction() {
 
   const decoded = [];
   try {
-    for (const photo of selectedPhotos) decoded.push(await decodeImage(photo.file));
-    const directions = selectedPhotos.map((photo) => photo.direction);
+    setStatus('Checking reference photos for exact duplicate image files…');
+    const duplicateScan = await findDuplicatePhotoFiles(selectedPhotos.map((photo) => photo.file));
+    const duplicateIndexSet = new Set(duplicateScan.duplicates.map((item) => item.index));
+    selectedPhotos.forEach((photo) => { delete photo.duplicateOfName; });
+    for (const duplicate of duplicateScan.duplicates) {
+      selectedPhotos[duplicate.index].duplicateOfName = selectedPhotos[duplicate.duplicateOf].file.name;
+    }
+    const activePhotos = selectedPhotos.filter((_, index) => !duplicateIndexSet.has(index));
+    if (!hasRequiredDirections(activePhotos)) {
+      throw new Error('Some selected directions are byte-identical copies of other photos. After ignoring those copies, Front, Back and a genuine side or diagonal view are still required. Add real angle-specific photos instead of assigning a copied profile to another direction.');
+    }
+    if (duplicateScan.duplicates.length) renderFileList();
+    setStatus(`Opening ${activePhotos.length} unique reference photo${activePhotos.length === 1 ? '' : 's'}…`);
+    for (const photo of activePhotos) decoded.push(await decodeImage(photo.file));
+    const directions = activePhotos.map((photo) => photo.direction);
     const viewAngles = directions.map(getDirectionAngle);
     const backgroundThreshold = AUTO_BACKGROUND_THRESHOLD;
-    for (let index = 0; index < selectedPhotos.length; index += 1) {
-      const photo = selectedPhotos[index];
+    for (let index = 0; index < activePhotos.length; index += 1) {
+      const photo = activePhotos[index];
       if (!photo.maskManuallyEdited && photo.maskThreshold !== backgroundThreshold) photo.maskData = null;
       await ensurePhotoMask(photo, false, decoded[index]);
     }
-    const preparedViews = selectedPhotos.map((photo) => photo.maskData);
+    const preparedViews = activePhotos.map((photo) => photo.maskData);
     let cameraGeometry = null;
     try {
       setStatus('Matching foreground features and estimating relative camera geometry…');
@@ -510,7 +529,7 @@ async function runReconstruction() {
       // Keep the visual-hull fallback available on low-memory and low-texture devices.
       setStatus(`Camera geometry check skipped: ${geometryError.message || 'insufficient image data'}. Building the silhouette fallback…`);
     }
-    const mirroredSide = getMissingSideMirror(selectedPhotos);
+    const mirroredSide = getMissingSideMirror(activePhotos);
     const mirroredViews = mirroredSide ? [mirroredSide] : [];
     const { resolution } = getQualitySettings();
     const reconstructedMesh = await reconstructFromImages(decoded, {
@@ -552,7 +571,10 @@ async function runReconstruction() {
     const negativeSpaceMessage = surfaceDiagnostics
       ? ` Negative-space filter: preserved ${(surfaceDiagnostics.protectedNegativeSpaceVoxelCount || 0).toLocaleString()} volume voxels from ${(surfaceDiagnostics.protectedNegativeSpacePixelCount || 0).toLocaleString()} supported image pixels; ignored ${(surfaceDiagnostics.rejectedNegativeSpacePixelCount || 0).toLocaleString()} unstable gap candidates.`
       : '';
-    setStatus(`Model ready from ${mesh.effectiveViewCount} directional silhouettes. Drag to inspect and export.${mirrorMessage}${geometryMessage}${graphError}${cameraCoverageWarning}${surfaceMessage}${negativeSpaceMessage}${optimizationMessage} Camera poses are diagnostic only; depth is not yet fused into the surface.`);
+    const duplicateMessage = duplicateScan.duplicates.length
+      ? ` Ignored ${duplicateScan.duplicates.length} byte-identical duplicate photo${duplicateScan.duplicates.length === 1 ? '' : 's'}: ${duplicateScan.duplicates.map(({ index, duplicateOf }) => `${selectedPhotos[index].file.name} duplicates ${selectedPhotos[duplicateOf].file.name}`).join('; ')}. A copied image does not create a new camera angle; use genuine diagonal photographs for additional shape coverage.`
+      : '';
+    setStatus(`Model ready from ${mesh.effectiveViewCount} unique directional silhouettes. Drag to inspect and export.${duplicateMessage}${mirrorMessage}${geometryMessage}${graphError}${cameraCoverageWarning}${surfaceMessage}${negativeSpaceMessage}${optimizationMessage} Camera poses are diagnostic only; depth is not yet fused into the surface.`);
   } catch (error) {
     elements.modelState.textContent = 'RECONSTRUCTION FAILED';
     elements.meshStats.textContent = 'No mesh';

@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.4.14 · **Current capability:** eight-angle visual-hull reconstruction, camera-pose diagnostics, Gaussian surface extraction that protects stable, multi-scanline negative-space channels, topology-checked mesh generation, conflict-aware multi-view color projection, and compact/compressed OBJ and GLB export. The unverified v0.4.11 mesh-visibility color gate was withdrawn in v0.4.12 after the archived character comparison showed stronger facial color banding; the standalone helper remains test-only. v0.4.10 uses the strongest-facing color sample as its reference and blends only compatible front-facing samples; contradictory samples fall back to the dominant camera instead of creating obvious color ghosts. This improves color consistency but does not add depth fusion, camera visibility maps, or anatomical reconstruction.
+> **Application baseline:** v0.4.15 · **Current capability:** eight-angle visual-hull reconstruction, camera-pose diagnostics, Gaussian surface extraction that protects stable, multi-scanline negative-space channels, exact duplicate-photo detection before reconstruction, topology-checked mesh generation, conflict-aware multi-view color projection, and compact/compressed OBJ and GLB export. The unverified v0.4.11 mesh-visibility color gate was withdrawn in v0.4.12 after the archived character comparison showed stronger facial color banding; the standalone helper remains test-only. v0.4.10 uses the strongest-facing color sample as its reference and blends only compatible front-facing samples; contradictory samples fall back to the dominant camera instead of creating obvious color ghosts. This improves color consistency but does not add depth fusion, camera visibility maps, or anatomical reconstruction.
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages.
 
 ## Required reading order
@@ -14,6 +14,7 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - Three.js handles the viewport and geometry export, not the reconstruction algorithm. It is loaded as a pinned ESM dependency from jsDelivr.
 - Photos remain in memory in the browser and are never transmitted or persisted by the reconstruction pipeline.
 - Preserve responsive mobile controls, accessible progress/errors, and device-aware CPU/memory use. The maintainer-owned `/temp/` evidence folder is excluded from the source index and app audit; do not ship its screenshots as app assets.
+- Exact byte-identical image files must never count as multiple camera directions. Before camera matching, silhouette carving, or mask preparation, compare file content locally; keep the first occurrence and ignore later exact copies while reporting their filename and retained source. A copied side profile assigned to a diagonal slot is not a diagonal observation.
 - Eight view roles map to fixed azimuths: Front 0°, Front-right 45°, Right 90°, Back-right 135°, Back 180°, Back-left 225°, Left 270°, Front-left 315°. Infer direction from filename tokens, then let users verify or change the slot.
 - A usable directional set requires Front, Back, and at least one additional side or diagonal view. If an entire side of the turntable has no real photo, mirror the closest available view and its edited mask/color buffer. This assumes bilateral symmetry.
 - Background extraction must remain edge-connected. Sample the actual source-photo rectangle, not transparent square-canvas margins. Every flood step must satisfy both edge-palette proximity and local color continuity; never globally erase every pixel whose color resembles the backdrop. Preserve enclosed pale hair, skin, highlights, and clothing when they are not edge-connected.
@@ -45,7 +46,7 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - `src/core/reconstructor.js` — silhouette preparation, directional visual-hull carving, Gaussian isosurface extraction, projected vertex color, and topology diagnostics. `src/utils/color-projection.js` anchors color blending to the strongest-facing camera and rejects incompatible view samples.
 - `src/core/camera-geometry.js` — FAST/BRIEF features, adaptive all-pairs matching, epipolar verification, relative camera poses, and pose-graph refinement.
 - `src/utils/image-processing.js` — edge-aware background segmentation, foreground bounds, mask cleanup, and prepared-view mirroring.
-- `src/utils/photo-collection.js` — pure photo/direction helpers and deterministic rules.
+- `src/utils/photo-collection.js` — pure photo/direction helpers, exact file-content duplicate detection, and deterministic collection rules.
 - `src/utils/mesh-exporters.js` — topology-checked export-mesh reduction, compact/chunked plain OBJ serialization, streamed gzip OBJ/GLB archives, GLB serialization, and color-space boundary.
 - `src/utils/view-visibility.js` — experimental orthographic visibility helper retained for isolated tests; not used by production reconstruction.
 - `src/utils/negative-space.js` — detects stable narrow background channels, rejects isolated scanline candidates, and keeps verified volume cells below the isosurface threshold during smoothing.
@@ -100,3 +101,11 @@ Before packaging, compare the latest `main` commit/tree, inspect current source 
 - Reconstruction diagnostics report raw candidate pixels, accepted channel pixels, and rejected unstable candidates separately.
 - `tests/negative-space.test.js` includes isolated-seam rejection, stable horizontal/vertical channel retention, two-pixel slit rejection, and full watertight reconstruction coverage.
 - Visual comparison of a fresh v0.4.14 browser export remains pending; synthetic tests do not prove the maintained character improves.
+
+
+## v0.4.15 exact duplicate-view guard
+
+- The v0.4.14 evidence contains `left facing - Copy.jpg` and `right facing - Copy.jpg`; each Git blob is byte-identical to its original side photo despite a different filename. The second screenshot assigns those copies to Front-left (315°) and Front-right (45°), creating false diagonal silhouette constraints.
+- `findDuplicatePhotoFiles` samples each image file at five evenly spaced offsets to shortlist possible copies, then confirms matches byte-for-byte in bounded 256 KiB chunks. This is entirely local and does not use Web Crypto, a remote service, or an API.
+- Reconstruction keeps the first instance of each byte-identical file and excludes later copies from decoding, masks, camera matching, view-angle assignment, mirroring decisions, and visual-hull carving. The UI labels ignored copies and explains why they cannot add a new viewpoint.
+- Genuine re-encoded or edited images are not classified as exact duplicates; perceptual near-duplicate / same-pose detection remains future work.

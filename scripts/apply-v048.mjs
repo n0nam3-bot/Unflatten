@@ -187,19 +187,17 @@ function patchAuditCore() {
   const file = 'tests/audit-core.js';
   let source = read(file);
   source = source.replaceAll('0.4.7', '0.4.8');
-  source = replaceOnce(
-    source,
-    "    ['src/utils/photo-collection.js', ['mergePhotoFiles', 'removePhotoAt', 'createNextViewAngle', 'normalizeViewAngles', 'inferViewDirectionFromFilename']],\n",
-    "    ['src/utils/photo-collection.js', ['mergePhotoFiles', 'removePhotoAt', 'createNextViewAngle', 'normalizeViewAngles', 'inferViewDirectionFromFilename']],\n    ['src/utils/color-projection.js', ['blendFacingViewColors']],\n",
-    'audit module-export expectation'
-  );
-  source = replaceOnce(
-    source,
-    "    'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'src/utils/photo-collection.js', 'tests/audit.js',\n",
-    "    'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'src/utils/photo-collection.js', 'src/utils/color-projection.js', 'tests/audit.js',\n",
-    'audit required source paths'
-  );
-
+  const colorExport = "    ['src/utils/color-projection.js', ['blendFacingViewColors']],\n";
+  if (!source.includes(colorExport)) {
+    const photoExport = source.match(/^    \['src\/utils\/photo-collection\.js', \[[^\n]+\]\],\n/m)?.[0];
+    if (!photoExport) throw new Error('v0.4.8 patch could not locate the photo-collection module-export expectation.');
+    source = source.replace(photoExport, `${photoExport}${colorExport}`);
+  }
+  if (!source.includes("'src/utils/color-projection.js'")) {
+    const requiredPaths = source.match(/^    'src\/utils\/image-processing\.js'.*'src\/utils\/photo-collection\.js', 'tests\/audit\.js',\n/m)?.[0];
+    if (!requiredPaths) throw new Error('v0.4.8 patch could not locate the required source-path list.');
+    source = source.replace(requiredPaths, requiredPaths.replace("'tests/audit.js'", "'src/utils/color-projection.js', 'tests/audit.js'"));
+  }
   write(file, source);
 }
 
