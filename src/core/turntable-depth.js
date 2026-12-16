@@ -6,7 +6,8 @@
  * near-orthographic turntable views of the same unchanged subject. It refuses
  * uncertain matches and leaves the visual hull untouched when evidence is weak.
  */
-import { detectBriefFeatures } from './camera-geometry.js?v=0.5.2';
+import { detectBriefFeatures } from './camera-geometry.js?v=0.5.3';
+import { imagePixelToHeightNormalizedPoint, projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.5.3';
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const radians = (degrees) => degrees * Math.PI / 180;
@@ -26,11 +27,8 @@ function boundsFor(view) {
 }
 
 function normalizedFeature(feature, view) {
-  const bounds = boundsFor(view);
-  return {
-    p: (feature.x - bounds.centerX) / Math.max(1, bounds.halfWidth),
-    y: (bounds.centerY - feature.y) / Math.max(1, bounds.halfHeight)
-  };
+  const normalized = imagePixelToHeightNormalizedPoint(feature, view);
+  return normalized ? { p: normalized.projected, y: normalized.y } : { p: NaN, y: NaN };
 }
 
 function hamming(first, second) {
@@ -129,14 +127,9 @@ function sampleMaskNear(view, x, y, radius = 3) {
 }
 
 function pointInsideAllSilhouettes(point, views) {
-  const [x, y, z] = point;
   for (const view of views) {
-    const angle = radians(view.angleDegrees);
-    const projectedX = x * Math.cos(angle) + z * Math.sin(angle);
-    const bounds = boundsFor(view);
-    const pixelX = bounds.centerX + projectedX * bounds.halfWidth;
-    const pixelY = bounds.centerY - y * bounds.halfHeight;
-    if (!sampleMaskNear(view, pixelX, pixelY, 4)) return false;
+    const projected = projectHeightNormalizedPoint(point, view);
+    if (!projected || !sampleMaskNear(view, projected.x, projected.y, 4)) return false;
   }
   return true;
 }
@@ -380,24 +373,27 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
 export function isVoxelOccludedByTurntableDepth(point, depthFusion) {
   if (!depthFusion?.active || depthFusion.mode !== 'orthographic-turntable'
     || !Array.isArray(depthFusion.maps) || !depthFusion.dimensions) return false;
-  const dimensions = depthFusion.dimensions;
-  const x = point[0] / Math.max(1e-8, dimensions.width * 0.5);
-  const y = point[1] / Math.max(1e-8, dimensions.height * 0.5);
-  const z = point[2] / Math.max(1e-8, dimensions.depth * 0.5);
+  const halfHeight = Math.max(1e-8, depthFusion.dimensions.height * 0.5);
+  const heightNormalizedPoint = point.map((value) => value / halfHeight);
+  let occlusionVotes = 0;
+  const votingViews = new Set();
   for (const map of depthFusion.maps) {
-    const angle = radians(map.angleDegrees);
-    const projectedX = x * Math.cos(angle) + z * Math.sin(angle);
-    const depth = -x * Math.sin(angle) + z * Math.cos(angle);
-    const pixelX = Math.round(map.bounds.centerX + projectedX * map.bounds.halfWidth);
-    const pixelY = Math.round(map.bounds.centerY - y * map.bounds.halfHeight);
+    if (votingViews.has(map.viewIndex)) continue;
+    const projected = projectHeightNormalizedPoint(heightNormalizedPoint, map);
+    if (!projected) continue;
+    const pixelX = Math.round(projected.x);
+    const pixelY = Math.round(projected.y);
     if (pixelX < 0 || pixelX >= map.width || pixelY < 0 || pixelY >= map.height) continue;
     const index = pixelY * map.width + pixelX;
     if (!map.valid[index]) continue;
-    if (map.nearIsMaximum) {
-      if (depth < map.depth[index] - map.margin) return true;
-    } else if (depth > map.depth[index] + map.margin) {
-      return true;
-    }
+    votingViews.add(map.viewIndex);
+    const behindSurface = map.nearIsMaximum
+      ? projected.depth < map.depth[index] - map.margin
+      : projected.depth > map.depth[index] + map.margin;
+    if (behindSurface) occlusionVotes += 1;
   }
-  return false;
+  // A single sparse landmark patch must not punch a hole through the character.
+  // Require two genuinely independent camera maps to agree that a voxel is behind
+  // their observed surfaces.
+  return occlusionVotes >= 2;
 }

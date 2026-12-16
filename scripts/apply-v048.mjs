@@ -60,7 +60,11 @@ function patchReconstructor() {
         colors[offset + 2] = 0.72;
       }
     }`;
-  source = replaceOnce(source, before, after, 'single-view vertex-color block');
+  const sharedScaleColorProjection = source.includes('const blended = blendFacingViewColors(views, normal, nx, ny, nz, sampleColorPixel);')
+    && source.includes('const sampleColorPixel = (view, x, y, z) => viewColorPixel(view, x, y, z, dimensions);');
+  if (!sharedScaleColorProjection) {
+    source = replaceOnce(source, before, after, 'single-view vertex-color block');
+  }
   write(file, source);
 }
 

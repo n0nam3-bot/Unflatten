@@ -100,21 +100,25 @@ function setWideRects(mask, width, leftStart, top, leftEnd, bottom, rightStart, 
 export async function runNegativeSpaceIntegrationTests() {
   const width = 64;
   const height = 64;
-  const preparedView = () => {
+  const preparedView = (includeChannels = true) => {
     const mask = new Uint8Array(width * height);
     const fill = (left, top, right, bottom) => {
       for (let y = top; y <= bottom; y += 1) {
         for (let x = left; x <= right; x += 1) mask[y * width + x] = 1;
       }
     };
-    // Synthetic character silhouette with two narrow arm-to-torso channels
-    // and a leg gap. The channels are explicit in the source masks.
+    // Synthetic character silhouette with optional narrow arm-to-torso
+    // channels and a leg gap. The channels are explicit in the source masks.
     fill(24, 5, 39, 20);
     fill(21, 21, 42, 50);
-    fill(10, 24, 17, 43);
-    fill(46, 24, 53, 43);
-    fill(24, 51, 29, 61);
-    fill(34, 51, 39, 61);
+    if (includeChannels) {
+      fill(10, 24, 17, 43);
+      fill(46, 24, 53, 43);
+      fill(24, 51, 29, 61);
+      fill(34, 51, 39, 61);
+    } else {
+      fill(10, 24, 53, 61);
+    }
     const pixels = new Uint8ClampedArray(width * height * 4);
     for (let pixel = 0; pixel < width * height; pixel += 1) {
       const offset = pixel * 4;
@@ -144,6 +148,15 @@ export async function runNegativeSpaceIntegrationTests() {
     'preserving narrow negative space must not open the generated mesh topology');
   assert.equal(mesh.surfaceDiagnostics.boundaryEdgeCount, 0);
   assert.equal(mesh.surfaceDiagnostics.nonManifoldEdgeCount, 0);
+
+  const singleViewGapMesh = await reconstructFromImages([{}, {}, {}, {}], {
+    resolution: 32,
+    viewAngles: [0, 90, 180, 270],
+    preparedViews: [preparedView(true), preparedView(false), preparedView(false), preparedView(false)],
+    onProgress: () => {}
+  });
+  assert.equal(singleViewGapMesh.surfaceDiagnostics.protectedNegativeSpaceVoxelCount, 0,
+    'a narrow gap visible in only one view must not be extruded into a through-hole in the reconstructed body');
   return {
     vertices: mesh.vertexCount,
     triangles: mesh.faceCount,

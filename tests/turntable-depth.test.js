@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth, triangulateTurntableFeatureMatch } from '../src/core/turntable-depth.js';
 import { reconstructFromImages } from '../src/core/reconstructor.js';
+import { estimateSilhouetteCenterX, imagePixelToHeightNormalizedPoint, projectHeightNormalizedPoint } from '../src/core/turntable-coordinates.js';
 
 const WIDTH = 128;
 const HEIGHT = 96;
@@ -69,7 +70,7 @@ function makeFeatures(views) {
     return points.map((point) => {
       const projectedX = point.x * Math.cos(angle) + point.z * Math.sin(angle);
       return {
-        x: bounds.centerX + projectedX * bounds.halfWidth,
+        x: bounds.centerX + projectedX * bounds.halfHeight,
         y: bounds.centerY - point.y * bounds.halfHeight,
         score: 100,
         descriptor: new Uint32Array(descriptors[point.index])
@@ -91,16 +92,43 @@ function makePreparedViews(views) {
 }
 
 export async function runTurntableDepthTests() {
+  const frontScaleView = { width: 128, height: 96, angleDegrees: 0,
+    bounds: { centerX: 64, centerY: 48, halfWidth: 18, halfHeight: 40 } };
+  const sideScaleView = { width: 128, height: 96, angleDegrees: 90,
+    bounds: { centerX: 64, centerY: 48, halfWidth: 9, halfHeight: 40 } };
+  const sharedPoint = [0.20, 0.10, 0.15];
+  const frontProjection = projectHeightNormalizedPoint(sharedPoint, frontScaleView);
+  const sideProjection = projectHeightNormalizedPoint(sharedPoint, sideScaleView);
+  assert.equal(frontProjection.x, 72,
+    'front-view horizontal projection must use the shared half-height scale, not the front silhouette half-width');
+  assert.equal(sideProjection.x, 70,
+    'side-view horizontal projection must use the same physical pixel scale as the front view');
+  assert.equal(imagePixelToHeightNormalizedPoint({ x: 72, y: 44 }, frontScaleView).projected, 0.2,
+    'front image landmarks must be expressed in shared height-normalized coordinates');
+  assert.equal(imagePixelToHeightNormalizedPoint({ x: 70, y: 44 }, sideScaleView).projected, 0.15,
+    'side image landmarks must retain their actual depth-to-height proportions');
+
+  const asymmetricMask = new Uint8Array(80 * 100);
+  const fillMaskRect = (left, top, right, bottom) => {
+    for (let y = top; y <= bottom; y += 1) for (let x = left; x <= right; x += 1) asymmetricMask[y * 80 + x] = 1;
+  };
+  fillMaskRect(30, 30, 49, 82); // torso / skirt body axis
+  fillMaskRect(8, 42, 20, 75);  // an outlying arm
+  fillMaskRect(10, 5, 28, 29);  // long hair on one side
+  const bodyCenterX = estimateSilhouetteCenterX(asymmetricMask, 80, 100);
+  assert.ok(Math.abs(bodyCenterX - 39.5) <= 1,
+    'turntable registration must use the central body run instead of the shifted full-silhouette bounding-box center');
+
   const views = makeViews();
   const features = makeFeatures(views);
   const first = views[0];
   const second = views[1];
-  const known = { x: 0.28, y: -0.22, z: 0.46 };
+  const known = { x: 0.28, y: -0.22, z: 0.24 };
   const makeFeature = (view, point) => {
     const angle = view.angleDegrees * Math.PI / 180;
     const projectedX = point.x * Math.cos(angle) + point.z * Math.sin(angle);
     return {
-      x: view.bounds.centerX + projectedX * view.bounds.halfWidth,
+      x: view.bounds.centerX + projectedX * view.bounds.halfHeight,
       y: view.bounds.centerY - point.y * view.bounds.halfHeight
     };
   };
@@ -159,20 +187,32 @@ export async function runTurntableDepthTests() {
   assert.ok(validPixel >= 0);
   const pixelX = validPixel % map.width;
   const pixelY = Math.floor(validPixel / map.width);
-  const normalizedX = (pixelX - map.bounds.centerX) / map.bounds.halfWidth;
+  const normalizedX = (pixelX - map.bounds.centerX) / map.bounds.halfHeight;
   const normalizedY = (map.bounds.centerY - pixelY) / map.bounds.halfHeight;
   const surfaceDepth = map.depth[validPixel];
   const dimensions = fusion.dimensions;
-  const surfacePoint = [
-    normalizedX * dimensions.width * 0.5,
-    normalizedY * dimensions.height * 0.5,
-    surfaceDepth * dimensions.depth * 0.5
-  ];
-  const behindPoint = [surfacePoint[0], surfacePoint[1], (surfaceDepth - map.margin * 3) * dimensions.depth * 0.5];
-  assert.equal(isVoxelOccludedByTurntableDepth(surfacePoint, fusion), false,
-    'a point at the measured surface must remain inside the object');
-  assert.equal(isVoxelOccludedByTurntableDepth(behindPoint, fusion), true,
-    'a point behind the front-facing measured surface should be removed');
+  const surfacePoint = [normalizedX, normalizedY, surfaceDepth].map((value) => value * dimensions.height * 0.5);
+  const behindPoint = [normalizedX, normalizedY, surfaceDepth - map.margin * 3].map((value) => value * dimensions.height * 0.5);
+  const supportMap = {
+    ...map,
+    viewIndex: 99,
+    angleDegrees: 90,
+    depth: new Float32Array(map.depth.length),
+    valid: new Uint8Array(map.valid.length)
+  };
+  const supportProjection = projectHeightNormalizedPoint(behindPoint.map((value) => value / (dimensions.height * 0.5)), supportMap);
+  const supportX = Math.round(supportProjection.x);
+  const supportY = Math.round(supportProjection.y);
+  const supportIndex = supportY * supportMap.width + supportX;
+  supportMap.valid[supportIndex] = 1;
+  supportMap.depth[supportIndex] = supportProjection.depth + supportMap.margin * 3;
+  const corroboratedFusion = { ...fusion, maps: [map, supportMap] };
+  assert.equal(isVoxelOccludedByTurntableDepth(surfacePoint, corroboratedFusion), false,
+    'a point at the measured surfaces must remain inside the object');
+  assert.equal(isVoxelOccludedByTurntableDepth(behindPoint, { ...fusion, maps: [map] }), false,
+    'a single sparse depth patch must not punch a hole through the model');
+  assert.equal(isVoxelOccludedByTurntableDepth(behindPoint, corroboratedFusion), true,
+    'a point behind two independent measured surfaces should be removed');
 
   // Verify the same toward-camera depth convention for all four cardinal
   // azimuths. Side views previously used the opposite near/far sign.
@@ -195,20 +235,39 @@ export async function runTurntableDepthTests() {
     assert.ok(sampleIndex >= 0, `${cardinalMap.angleDegrees}° must contain a supported depth sample`);
     const px = sampleIndex % cardinalMap.width;
     const py = Math.floor(sampleIndex / cardinalMap.width);
-    const projected = (px - cardinalMap.bounds.centerX) / cardinalMap.bounds.halfWidth;
+    const projected = (px - cardinalMap.bounds.centerX) / cardinalMap.bounds.halfHeight;
     const vertical = (cardinalMap.bounds.centerY - py) / cardinalMap.bounds.halfHeight;
     const surfaceDepth = cardinalMap.depth[sampleIndex];
     const angle = cardinalMap.angleDegrees * Math.PI / 180;
     const makePoint = (depth) => [
-      (projected * Math.cos(angle) - depth * Math.sin(angle)) * fourFusion.dimensions.width * 0.5,
-      vertical * fourFusion.dimensions.height * 0.5,
-      (projected * Math.sin(angle) + depth * Math.cos(angle)) * fourFusion.dimensions.depth * 0.5
-    ];
-    const isolatedMapFusion = { ...fourFusion, maps: [cardinalMap] };
-    assert.equal(isVoxelOccludedByTurntableDepth(makePoint(surfaceDepth), isolatedMapFusion), false,
+      projected * Math.cos(angle) - depth * Math.sin(angle),
+      vertical,
+      projected * Math.sin(angle) + depth * Math.cos(angle)
+    ].map((value) => value * fourFusion.dimensions.height * 0.5);
+    const surfaceModelPoint = makePoint(surfaceDepth);
+    const behindModelPoint = makePoint(surfaceDepth - cardinalMap.margin * 3);
+    const corroboratingMap = {
+      ...cardinalMap,
+      viewIndex: cardinalMap.viewIndex + 100,
+      angleDegrees: (cardinalMap.angleDegrees + 90) % 360,
+      depth: new Float32Array(cardinalMap.depth.length),
+      valid: new Uint8Array(cardinalMap.valid.length)
+    };
+    const projectedBehind = projectHeightNormalizedPoint(
+      behindModelPoint.map((value) => value / (fourFusion.dimensions.height * 0.5)), corroboratingMap
+    );
+    const supportX = Math.round(projectedBehind.x);
+    const supportY = Math.round(projectedBehind.y);
+    const supportIndex = supportY * corroboratingMap.width + supportX;
+    corroboratingMap.valid[supportIndex] = 1;
+    corroboratingMap.depth[supportIndex] = projectedBehind.depth + corroboratingMap.margin * 3;
+    const supportedFusion = { ...fourFusion, maps: [cardinalMap, corroboratingMap] };
+    assert.equal(isVoxelOccludedByTurntableDepth(surfaceModelPoint, supportedFusion), false,
       `${cardinalMap.angleDegrees}° observed surface must remain`);
-    assert.equal(isVoxelOccludedByTurntableDepth(makePoint(surfaceDepth - cardinalMap.margin * 3), isolatedMapFusion), true,
-      `${cardinalMap.angleDegrees}° points behind the observed surface must be carved`);
+    assert.equal(isVoxelOccludedByTurntableDepth(behindModelPoint, { ...fourFusion, maps: [cardinalMap] }), false,
+      `${cardinalMap.angleDegrees}° depth alone must not create a hole`);
+    assert.equal(isVoxelOccludedByTurntableDepth(behindModelPoint, supportedFusion), true,
+      `${cardinalMap.angleDegrees}° depth corroborated by another camera must be carved`);
   }
 
   const fallback = await estimateTurntableDepthFusion(views.slice(0, 2), { width: 0.8, height: 1.8, depth: 0.6 }, {

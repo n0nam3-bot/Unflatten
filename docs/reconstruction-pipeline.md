@@ -1,8 +1,16 @@
-# Unflatten reconstruction pipeline — v0.5.2
+# Unflatten reconstruction pipeline — v0.5.3
 
 ## Exact duplicate-photo guard (v0.4.15)
 
 Before masks are prepared or camera matching begins, the app fingerprints each selected file using five evenly spaced byte samples. Matching sample fingerprints are confirmed by comparing the complete file contents in bounded 256 KiB chunks. The first instance is retained; later byte-identical files are omitted from mask preparation, camera-geometry diagnostics, direction coverage, mirroring, and visual-hull carving. This prevents a copied side profile renamed and assigned to Front-left / Front-right from being projected as a fictitious diagonal camera. The check is local and exact: re-encoded, resized, cropped, or otherwise modified near-duplicates are not detected by this release.
+
+## Shared-scale turntable registration and two-view depth consensus (v0.5.3)
+
+The earlier v0.5.1/v0.5.2 landmark triangulation normalized front-view image X by each front photo's foreground half-width and side-view X by each side photo's foreground half-width. Those units are not physically interchangeable when character width and depth differ. v0.5.3 expresses all horizontal coordinates in units of half the estimated character height: image landmark projection is `(pixelX - centerX) / halfHeight`, and the shared model point projects with `p = (X cos(theta) + Z sin(theta)) / (height / 2)`. The view's pixel X is `centerX + p * halfHeight`. Thus front width and side depth retain their relative proportions during orthographic ray intersection, volume carving, and color projection.
+
+Each view's horizontal origin is estimated from the median center of the widest foreground run across mid-body rows. This is more stable than the full silhouette bounding-box center when hair, skirt, or an outlying arm extends farther on one side. Bounding extents and per-view vertical normalization are retained; only the horizontal registration origin changes.
+
+A sparse depth observation can no longer remove a voxel by itself. The voxel must project into valid depth samples from at least two distinct view indices, and both views must classify it as behind their measured surface. Likewise, a narrow negative-space channel is extended into the volume only when at least two independent silhouettes support it. The existing 45% occupancy-loss limit and watertight-mesh rollback remain in force. These are conservative registration and consistency improvements, not semantic anatomy or a complete dense surface solution.
 
 ## Sparse orthographic landmark patches (v0.5.2)
 

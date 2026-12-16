@@ -17,6 +17,7 @@
 - `src/core/camera-geometry.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/core/camera-geometry.js
 - `src/core/depth-fusion.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/core/depth-fusion.js
 - `src/core/reconstructor.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/core/reconstructor.js
+- `src/core/turntable-coordinates.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/core/turntable-coordinates.js
 - `src/core/turntable-depth.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/core/turntable-depth.js
 - `src/ui/app.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/ui/app.js
 - `src/utils/color-projection.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/utils/color-projection.js

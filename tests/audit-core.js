@@ -119,6 +119,7 @@ async function validateModuleExports() {
     ['src/core/reconstructor.js', ['reconstructFromImages', 'getReconstructionStages', 'estimateModelDimensions', 'selectFacingView']],
     ['src/core/depth-fusion.js', ['estimateDenseDepthFusion', 'isDepthCarvingWithinSafetyLimit', 'isVoxelOccludedByDepth', 'triangulateDepthMatch']],
     ['src/core/turntable-depth.js', ['estimateTurntableDepthFusion', 'isVoxelOccludedByTurntableDepth', 'triangulateTurntableFeatureMatch']],
+    ['src/core/turntable-coordinates.js', ['estimateSilhouetteCenterX', 'imagePixelToHeightNormalizedPoint', 'projectHeightNormalizedPoint', 'normalizedVolumePointToHeightUnits']],
     ['src/core/camera-geometry.js', ['detectBriefFeatures', 'matchBriefFeatures', 'estimateFundamentalMatrixRansac', 'estimateRelativeCameraPose', 'analyzeMultiViewGeometry', 'optimizeCameraPoseGraph']],
     ['src/utils/image-processing.js', ['createSilhouetteMask', 'prepareViewSilhouettes', 'cleanSilhouetteMask', 'getMaskBounds', 'mirrorSilhouetteView', 'createBorderBackgroundMask']],
     ['src/utils/photo-collection.js', ['mergePhotoFiles', 'removePhotoAt', 'createNextViewAngle', 'normalizeViewAngles', 'inferViewDirectionFromFilename', 'findDuplicatePhotoFiles']],
@@ -192,7 +193,7 @@ async function main() {
     '.github/workflows/deploy-and-audit.yml', 'uploads/.gitkeep', 'HANDOFF.md', 'README.md', 'ROADMAP.md',
     'FILE_INDEX.md', 'index.html', 'styles.css', 'src/ui/app.js', 'src/core/reconstructor.js',
     'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'src/utils/photo-collection.js', 'src/utils/color-projection.js', 'tests/audit.js',
-    'src/utils/view-visibility.js', 'src/utils/negative-space.js', 'src/core/depth-fusion.js', 'src/core/turntable-depth.js',
+    'src/utils/view-visibility.js', 'src/utils/negative-space.js', 'src/core/depth-fusion.js', 'src/core/turntable-depth.js', 'src/core/turntable-coordinates.js',
     'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/negative-space.test.js', 'tests/depth-fusion.test.js', 'tests/turntable-depth.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'
   ];
   for (const file of required) if (!fs.existsSync(path.join(ROOT, file))) fail(`Required project file is missing: ${file}`);

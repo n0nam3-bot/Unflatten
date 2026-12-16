@@ -2,8 +2,9 @@ import { createSilhouetteMask, getMaskBounds, mirrorSilhouetteView } from '../ut
 import { normalizeViewAngles } from '../utils/photo-collection.js';
 import { blendFacingViewColors } from '../utils/color-projection.js';
 import { createProtectedNegativeSpaceMask, preserveProtectedAirChannels } from '../utils/negative-space.js';
-import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.5.2';
-import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth } from './turntable-depth.js?v=0.5.2';
+import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.5.3';
+import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth } from './turntable-depth.js?v=0.5.3';
+import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.5.3';
 
 const STAGES = Object.freeze([
   { id: 'segment', label: 'Remove backgrounds' },
@@ -28,29 +29,22 @@ function report(onProgress, stage, stageProgress, overall, message) {
   if (typeof onProgress === 'function') onProgress({ stage, stageProgress, overall, message });
 }
 
-function projectedViewPixel(view, nx, ny, nz, angle) {
-  const projectedX = nx * Math.cos(angle) + nz * Math.sin(angle);
-  const bounds = view.bounds || {
-    centerX: (view.width - 1) * 0.5,
-    centerY: (view.height - 1) * 0.5,
-    halfWidth: (view.width - 1) * 0.5,
-    halfHeight: (view.height - 1) * 0.5
-  };
-  const u = Math.round(bounds.centerX + projectedX * bounds.halfWidth);
-  const v = Math.round(bounds.centerY - ny * bounds.halfHeight);
+function projectedViewPixel(view, nx, ny, nz, dimensions) {
+  const point = normalizedVolumePointToHeightUnits(nx, ny, nz, dimensions);
+  const projected = point ? projectHeightNormalizedPoint(point, view) : null;
+  if (!projected) return -1;
+  const u = Math.round(projected.x);
+  const v = Math.round(projected.y);
   if (u < 0 || u >= view.width || v < 0 || v >= view.height) return -1;
   return v * view.width + u;
 }
 
-function viewColorPixel(view, nx, ny, nz) {
-  const projectedX = nx * Math.cos(view.angle) + nz * Math.sin(view.angle);
-  const bounds = view.bounds;
-  const centerX = bounds?.centerX ?? (view.width - 1) * 0.5;
-  const centerY = bounds?.centerY ?? (view.height - 1) * 0.5;
-  const halfWidth = bounds?.halfWidth ?? (view.width - 1) * 0.5;
-  const halfHeight = bounds?.halfHeight ?? (view.height - 1) * 0.5;
-  const x = Math.round(centerX + projectedX * halfWidth);
-  const y = Math.round(centerY - ny * halfHeight);
+function viewColorPixel(view, nx, ny, nz, dimensions) {
+  const point = normalizedVolumePointToHeightUnits(nx, ny, nz, dimensions);
+  const projected = point ? projectHeightNormalizedPoint(point, view) : null;
+  if (!projected) return -1;
+  const x = Math.round(projected.x);
+  const y = Math.round(projected.y);
   // Find the nearest in-mask photo pixel instead of accepting the first
   // corner of a square search ring. This avoids a consistent directional
   // color shift at silhouette and voxel boundaries.
@@ -74,6 +68,14 @@ function viewColorPixel(view, nx, ny, nz) {
 
 function viewDirection(angle) {
   return [Math.sin(angle), 0, Math.cos(angle)];
+}
+
+function registerViewBodyCenterline(view) {
+  const centerX = estimateSilhouetteCenterX(view.mask, view.width, view.height, view.bounds);
+  if (Number.isFinite(centerX) && view.bounds) {
+    view.bounds = { ...view.bounds, centerX };
+  }
+  return view;
 }
 
 function clonePreparedSilhouette(prepared) {
@@ -422,7 +424,8 @@ async function createSurfaceMesh(occupancy, views, resolution, dimensions, onPro
     const nx = positionArray[offset] / (dimensions.width * 0.5);
     const ny = positionArray[offset + 1] / (dimensions.height * 0.5);
     const nz = positionArray[offset + 2] / (dimensions.depth * 0.5);
-    const blended = blendFacingViewColors(views, normal, nx, ny, nz, viewColorPixel);
+    const sampleColorPixel = (view, x, y, z) => viewColorPixel(view, x, y, z, dimensions);
+    const blended = blendFacingViewColors(views, normal, nx, ny, nz, sampleColorPixel);
     if (blended) {
       colors[offset] = blended.color[0];
       colors[offset + 1] = blended.color[1];
@@ -432,7 +435,7 @@ async function createSurfaceMesh(occupancy, views, resolution, dimensions, onPro
       // Up/down-facing surfaces have no horizontal camera with a positive
       // facing weight. Preserve the established real front/back fallback.
       const facingView = selectFacingView(views, normal);
-      const pixel = facingView ? viewColorPixel(facingView, nx, ny, nz) : -1;
+      const pixel = facingView ? viewColorPixel(facingView, nx, ny, nz, dimensions) : -1;
       if (pixel >= 0) {
         const sourceOffset = pixel * 4;
         colors[offset] = facingView.pixels[sourceOffset] / 255;
@@ -505,6 +508,7 @@ export async function reconstructFromImages(images, options = {}) {
         cameraDirection: viewDirection((viewAngles[index] * Math.PI) / 180),
         ...silhouette
       };
+      registerViewBodyCenterline(view);
       if (view.foregroundCount < 24) {
         throw new Error(`Photo ${index + 1} has too little foreground after automatic background removal. Check the framing and lighting around the subject.`);
       }
@@ -543,6 +547,7 @@ export async function reconstructFromImages(images, options = {}) {
         angleDegrees,
         cameraDirection: viewDirection((angleDegrees * Math.PI) / 180)
       };
+      registerViewBodyCenterline(view);
       if (view.foregroundCount < 24) throw new Error('The mirrored side view could not produce a foreground silhouette.');
       const negativeSpace = createProtectedNegativeSpaceMask(view.mask, view.width, view.height);
       view.negativeSpaceMask = negativeSpace.mask;
@@ -582,12 +587,12 @@ export async function reconstructFromImages(images, options = {}) {
         for (let x = 0; x < resolution; x += 1) {
           const nx = ((x + 0.5) / resolution) * 2 - 1;
           let insideEveryView = true;
-          let constrainedNegativeSpace = false;
+          let negativeSpaceVotes = 0;
           for (const view of views) {
-            const pixel = projectedViewPixel(view, nx, ny, nz, view.angle);
+            const pixel = projectedViewPixel(view, nx, ny, nz, dimensions);
             if (pixel < 0 || !view.mask[pixel]) {
               insideEveryView = false;
-              if (pixel >= 0 && view.negativeSpaceMask?.[pixel]) constrainedNegativeSpace = true;
+              if (!view.mirrored && pixel >= 0 && view.negativeSpaceMask?.[pixel]) negativeSpaceVotes += 1;
             }
           }
           const voxel = gridIndex(x, y, z, resolution);
@@ -606,7 +611,10 @@ export async function reconstructFromImages(images, options = {}) {
           if (insideEveryView) {
             occupancy[voxel] = 1;
             occupiedCount += 1;
-          } else if (constrainedNegativeSpace) {
+          } else if (negativeSpaceVotes >= 2) {
+            // A single silhouette's narrow gap may be a matte seam or a 2D
+            // illustration artifact. Require a second independent view before
+            // extending it through the volume as a protected air channel.
             protectedAir[voxel] = 1;
           }
         }
