@@ -6,7 +6,7 @@
  * near-orthographic turntable views of the same unchanged subject. It refuses
  * uncertain matches and leaves the visual hull untouched when evidence is weak.
  */
-import { detectBriefFeatures } from './camera-geometry.js?v=0.5.1';
+import { detectBriefFeatures } from './camera-geometry.js?v=0.5.2';
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const radians = (degrees) => degrees * Math.PI / 180;
@@ -151,7 +151,7 @@ function cardinalAngle(angleDegrees) {
 function buildTurntableDepthMap(view, samples, options = {}) {
   const { width, height, mask } = view;
   const length = width * height;
-  const radius = clamp(Math.floor(options.densifyRadius ?? 7), 3, 14);
+  const radius = clamp(Math.floor(options.densifyRadius ?? 8), 3, 14);
   const weightedDepth = new Float32Array(length);
   const totalWeight = new Float32Array(length);
   const counts = new Uint8Array(length);
@@ -189,7 +189,7 @@ function buildTurntableDepthMap(view, samples, options = {}) {
   const maximumSpread = Number(options.maximumLocalDepthSpread ?? 0.20);
   let densePixelCount = 0;
   for (let index = 0; index < length; index += 1) {
-    if (counts[index] < 2 || totalWeight[index] < 0.22) continue;
+    if (counts[index] < 1 || totalWeight[index] < 0.10) continue;
     const value = weightedDepth[index] / totalWeight[index];
     const spread = maximum[index] - minimum[index];
     if (!Number.isFinite(value) || spread > Math.max(maximumSpread, Math.abs(value) * 0.18)) continue;
@@ -283,7 +283,11 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
   const pairDiagnostics = [];
   let totalSamples = 0;
   let acceptedPairCount = 0;
-  const minimumPairMatches = clamp(Math.floor(options.minimumPairMatches ?? 24), 8, 120);
+  // Real illustrated turntable views often produce only 7–12 reliable
+  // same-height correspondences per adjacent pair. Each point is independently
+  // triangulated and silhouette-validated, so 6 well-separated samples are a
+  // useful local constraint; larger counts remain preferable.
+  const minimumPairMatches = clamp(Math.floor(options.minimumPairMatches ?? 6), 5, 120);
   for (let pairIndex = 0; pairIndex < pairs.length; pairIndex += 1) {
     const { a, b, gap } = pairs[pairIndex];
     const firstFeatures = featureSets[a.index] || [];
@@ -337,7 +341,7 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
     if (map) maps.push(map);
   }
   const densePixelCount = maps.reduce((sum, map) => sum + map.densePixelCount, 0);
-  const minimumTotalSamples = clamp(Math.floor(options.minimumTotalSamples ?? 60), 24, 400);
+  const minimumTotalSamples = clamp(Math.floor(options.minimumTotalSamples ?? 24), 12, 400);
   if (acceptedPairCount < 2 || maps.length < 3 || totalSamples < minimumTotalSamples) {
     const bestPairs = pairDiagnostics.map((pair) =>
       `${pair.fromAngle}°→${pair.toAngle}°: ${pair.acceptedDepthSamples} usable matches`
@@ -366,7 +370,9 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
     supportedViewCount: maps.length,
     candidatePairCount: pairs.length,
     acceptedPairCount,
-    pairDiagnostics
+    pairDiagnostics,
+    supportMode: 'localized-triangulated-landmark-patches',
+    minimumPairMatches
   };
 }
 

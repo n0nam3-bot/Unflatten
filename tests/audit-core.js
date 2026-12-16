@@ -162,10 +162,11 @@ async function runTests() {
     console.log(`✓ Legacy perspective-stereo helpers passed (${result.semiDenseSamples} synthetic samples; ${result.densePixels} supported pixels; ${result.supportedViews} views; safety fallback verified).`);
   } catch (error) { fail(`Legacy depth utility tests failed: ${error.stack || error.message}`); }
   try {
-    const { runTurntableDepthTests, runTurntableDepthIntegrationTests } = await import('./turntable-depth.test.js');
+    const { runTurntableDepthTests, runTurntableDepthIntegrationTests, runSparseTurntableDepthIntegrationTests } = await import('./turntable-depth.test.js');
     const result = await runTurntableDepthTests();
     const integration = await runTurntableDepthIntegrationTests();
-    console.log(`✓ Orthographic turntable depth fusion passed (${result.depthSamples} triangulated landmarks; ${result.densePixels} supported pixels; ${result.supportedViews} views; ${integration.carvedVoxels} production voxels carved; ${integration.triangles.toLocaleString()} triangles; watertight=${integration.watertight}; weak-view fallback verified).`);
+    const sparseIntegration = await runSparseTurntableDepthIntegrationTests();
+    console.log(`✓ Orthographic turntable depth fusion passed (${result.depthSamples} standard landmarks; sparse case ${result.sparseDepthSamples} landmarks / ${result.sparsePairCount} pairs / ${result.sparseDensePixels} local pixels; ${result.sparseSupportedViews} views; ${integration.carvedVoxels} standard production voxels carved; sparse production ${sparseIntegration.carvedVoxels} voxels carved; ${sparseIntegration.triangles.toLocaleString()} triangles; watertight=${sparseIntegration.watertight}; weak-view fallback verified).`);
   } catch (error) { fail(`Turntable depth fusion tests failed: ${error.stack || error.message}`); }
   try {
     const { runCameraGeometryTests, runCameraGeometryIntegrationTests } = await import('./camera-geometry.test.js');

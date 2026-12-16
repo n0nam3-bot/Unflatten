@@ -2,8 +2,8 @@ import { createSilhouetteMask, getMaskBounds, mirrorSilhouetteView } from '../ut
 import { normalizeViewAngles } from '../utils/photo-collection.js';
 import { blendFacingViewColors } from '../utils/color-projection.js';
 import { createProtectedNegativeSpaceMask, preserveProtectedAirChannels } from '../utils/negative-space.js';
-import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.5.1';
-import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth } from './turntable-depth.js?v=0.5.1';
+import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.5.2';
+import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth } from './turntable-depth.js?v=0.5.2';
 
 const STAGES = Object.freeze([
   { id: 'segment', label: 'Remove backgrounds' },
@@ -561,8 +561,8 @@ export async function reconstructFromImages(images, options = {}) {
       featuresByView: options.cameraGeometry?.detectedFeatures,
       maxFeatures: options.depthFeatureOptions?.maxFeatures ?? 360,
       featureThreshold: options.depthFeatureOptions?.threshold ?? 12,
-      minimumPairMatches: options.depthFeatureOptions?.minimumPairMatches ?? 24,
-      minimumTotalSamples: options.depthFeatureOptions?.minimumTotalSamples ?? 60,
+      minimumPairMatches: options.depthFeatureOptions?.minimumPairMatches ?? 6,
+      minimumTotalSamples: options.depthFeatureOptions?.minimumTotalSamples ?? 24,
       matchOptions: options.depthFeatureOptions?.matchOptions,
       mapOptions: options.depthFeatureOptions?.mapOptions,
       onProgress: ({ overall, message }) => report(options.onProgress, 'carve', overall * 0.08, 18 + overall * 5, message)

@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified.
 
-**Current application baseline:** `v0.5.1` — exact byte-identical duplicates are excluded; the v0.4.10 conflict-aware color projection and stable negative-space protection remain in production; known-angle orthographic landmark triangulation can carve locally supported depth from genuine cardinal turntable views. Unsupported or weakly matched regions retain the silhouette fallback. Perspective calibration, global landmark bundle adjustment, metric scale, semantic anatomy, and complete dense depth remain unfinished.
+**Current application baseline:** `v0.5.2` — exact byte-identical duplicates are excluded; known-angle orthographic turntable landmarks can create bounded local depth patches from sparse but consistent cardinal-view matches (6 per pair, 24 total), while requiring multiple independent pairs and three supported real views. Conflicting neighborhoods are rejected, and the 45% occupancy-loss / watertight rollback remains mandatory. The v0.5.1 character result showed that 7–11 matches per pair were discarded by the former 24-per-pair threshold, so the v0.5.2 production change targets that measured failure. Actual browser visual verification is still pending. Perspective calibration, global landmark bundle adjustment, metric scale, semantic anatomy, and complete dense depth remain unfinished.
 
 ## Completed — v0.4.8 multi-view color continuity
 
@@ -105,7 +105,7 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Retain its deterministic synthetic tests and helper module for future calibrated perspective capture.
 - [x] Keep the perspective stage out of production after the maintained orthographic character set remained on the silhouette fallback; do not treat synthetic success as evidence that the user's images fused.
 
-## In progress — v0.5.1: known-angle orthographic turntable depth
+## Completed implementation — v0.5.1: known-angle orthographic turntable depth
 
 - [x] Reuse foreground-only oriented BRIEF landmarks from camera analysis, then match them with mutual-nearest, descriptor-uniqueness, and normalized-height constraints.
 - [x] Triangulate normalized 3D points directly from assigned cardinal turntable azimuths and registered foreground bounds, without the pinhole focal-length prior.
@@ -124,6 +124,15 @@ This document records implementation status. Move an item to **Completed** only 
 - [ ] Marching Cubes or dual contouring surface extraction and depth-aware surface regularization.
 - [ ] Surface cleanup, mesh decimation, and scale calibration support.
 - [ ] Investigate multi-view body-part structure and view-consistent shape constraints; do not imply semantic anatomy is available until implemented and tested.
+
+## Completed implementation — v0.5.2: sparse orthographic landmark support
+
+- [x] Lower the production per-pair minimum from 24 to 6 only after each match passes mutual descriptor checks, normalized-height tolerance, orthographic triangulation, and every real silhouette constraint.
+- [x] Lower the multi-pair aggregate minimum to 24, while still requiring at least two independent cardinal pairs and depth maps for at least three genuine views.
+- [x] Let each accepted two-view triangulation support a small local image neighborhood; when neighborhoods overlap, reject conflicting depths using the existing local spread test rather than averaging them into a false surface.
+- [x] Keep local depth support bounded, retain the 45% maximum occupancy-loss guard, and restore the original silhouette volume if mesh topology is not watertight.
+- [x] Add a sparse seven-landmark-per-pair regression and production reconstructor integration test proving that the volume changes and the result remains watertight; retain a fallback test below the minimum support.
+- [ ] Verify the next browser export from the maintained character images actually activates depth carving and visibly improves the model. Synthetic tests do not establish visual improvement.
 
 ## Upcoming — v0.6.0: textures and richer asset support
 
@@ -191,8 +200,8 @@ This document records implementation status. Move an item to **Completed** only 
 ## Scope guardrails
 
 - A visual hull is not a photogrammetry or semantic body-reconstruction solution and cannot infer unseen concavities.
-- v0.4 camera geometry still provides a diagnostic pinhole pose graph with arbitrary translation scale and no shared-landmark bundle adjustment. Production v0.5.1 uses registered cardinal turntable angles for orthographic point triangulation, but only textured regions with consistent same-height landmarks gain depth; it does not yet deliver complete depth, reliable facial anatomy, hair strands, or separate arm surfaces.
-- v0.4.2 extracts a smoother closed isosurface from the visual hull. v0.4.3 can reduce its triangle count while preserving closed-manifold edge counts. The v0.5.1 depth stage improves only regions with supported orthographic landmark matches; full depth recovery, global bundle adjustment, stronger perspective calibration, and shape priors are still required for consistent shape detail.
+- v0.4 camera geometry still provides a diagnostic pinhole pose graph with arbitrary translation scale and no shared-landmark bundle adjustment. Production v0.5.2 uses registered cardinal turntable angles for orthographic point triangulation. Sparse same-height matches now create bounded local depth patches instead of being discarded by an overly high match threshold; this still does not deliver complete depth, reliable facial anatomy, hair strands, or separate arm surfaces.
+- v0.4.2 extracts a smoother closed isosurface from the visual hull. v0.4.3 can reduce its triangle count while preserving closed-manifold edge counts. The v0.5.2 depth stage improves only local neighborhoods around supported orthographic landmark matches; full depth recovery, global bundle adjustment, stronger perspective calibration, and view-consistent shape priors are still required for consistent shape detail.
 - v0.4.3 uses spatial vertex clustering rather than full quadric-error edge-collapse simplification. It may retain more geometry when stronger clustering would damage topology. v0.4.4 adds a compressed `.obj.gz` archive to avoid forcing geometry loss just to fit source-hosting upload limits. v0.4.5 fixes a marching-tetrahedra face-culling issue that could leave boundary edges at narrow gaps and versions static assets to prevent stale page code. v0.4.6 added lossless GLB gzip transport. v0.4.8 adds compact 16-bit quantized GLB output while retaining the original full-precision exporter; compact files require `KHR_mesh_quantization` support and are not bit-identical to the source float mesh.
 - A mirrored view assumes bilateral symmetry; it cannot reveal asymmetrical unseen geometry.
 - Background removal is edge-aware color processing, not semantic segmentation; difficult or touching boundaries may still need optional correction.

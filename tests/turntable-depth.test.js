@@ -126,6 +126,30 @@ export async function runTurntableDepthTests() {
   assert.ok(fusion.sampleCount >= 50, 'the point cloud should contain multiple verified correspondences');
   assert.ok(fusion.densePixelCount > 300, 'supported landmarks should create bounded local depth support');
 
+  // Sparse but spatially distributed evidence models the user's character
+  // screenshot: only 7–11 usable matches per genuine cardinal pair. The former
+  // 24-match threshold and two-landmark pixel overlap rule incorrectly forced
+  // an unchanged silhouette hull in that situation.
+  const sparseIndices = [0, 10, 20, 30, 40, 50, 63];
+  const sparseViews = makeViews([0, 90, 180, 270]);
+  const sparseAllFeatures = makeFeatures(sparseViews);
+  const sparseFeatures = sparseAllFeatures.map((items) => sparseIndices.map((index) => items[index]));
+  const sparseFusion = await estimateTurntableDepthFusion(
+    sparseViews, { width: 0.8, height: 1.8, depth: 0.6 }, { featuresByView: sparseFeatures }
+  );
+  assert.equal(sparseFusion.active, true,
+    `7 distributed real-view landmarks should activate local depth patches (${sparseFusion.reason})`);
+  assert.equal(sparseFusion.acceptedPairCount, 4, 'all four cardinal pairs with seven matches should be accepted');
+  assert.ok(sparseFusion.supportedViewCount >= 3, 'sparse fusion must still support at least three genuine views');
+  assert.ok(sparseFusion.densePixelCount >= 300, 'single triangulated landmarks should create only bounded local depth support');
+  assert.equal(sparseFusion.supportMode, 'localized-triangulated-landmark-patches');
+
+  const tooSparseFeatures = sparseAllFeatures.map((items) => sparseIndices.slice(0, 4).map((index) => items[index]));
+  const tooSparseFusion = await estimateTurntableDepthFusion(
+    sparseViews, { width: 0.8, height: 1.8, depth: 0.6 }, { featuresByView: tooSparseFeatures }
+  );
+  assert.equal(tooSparseFusion.active, false, 'fewer than five same-height landmarks must still fall back safely');
+
   const map = fusion.maps.find((item) => item.angleDegrees === 0);
   assert.ok(map, 'Front view should have a measured depth map');
   let validPixel = -1;
@@ -200,8 +224,40 @@ export async function runTurntableDepthTests() {
     depthSamples: fusion.sampleCount,
     densePixels: fusion.densePixelCount,
     supportedViews: fusion.supportedViewCount,
+    sparsePairCount: sparseFusion.acceptedPairCount,
+    sparseDepthSamples: sparseFusion.sampleCount,
+    sparseDensePixels: sparseFusion.densePixelCount,
+    sparseSupportedViews: sparseFusion.supportedViewCount,
     depthCarving: true,
     weakViewFallback: true
+  };
+}
+
+export async function runSparseTurntableDepthIntegrationTests() {
+  const views = makeViews([0, 90, 180, 270]);
+  const allFeatures = makeFeatures(views);
+  const sparseIndices = [0, 10, 20, 30, 40, 50, 63];
+  const sparseFeatures = allFeatures.map((items) => sparseIndices.map((index) => items[index]));
+  const mesh = await reconstructFromImages([{}, {}, {}, {}], {
+    resolution: 32,
+    viewAngles: [0, 90, 180, 270],
+    preparedViews: makePreparedViews(views),
+    cameraGeometry: { detectedFeatures: sparseFeatures }
+  });
+  assert.equal(mesh.depthFusion.active, true,
+    `the production reconstructor should accept seven consistent landmarks per cardinal pair (${mesh.depthFusion.reason})`);
+  assert.ok(mesh.depthFusion.acceptedPairCount >= 2);
+  assert.ok(mesh.depthFusion.supportedViewCount >= 3);
+  assert.ok(mesh.depthFusion.carvedVoxelCount > 0,
+    'sparse measured depth must alter the shared volume rather than only change a status label');
+  assert.equal(mesh.surfaceDiagnostics.watertight, true);
+  return {
+    pairCount: mesh.depthFusion.acceptedPairCount,
+    landmarks: mesh.depthFusion.sampleCount,
+    supportedViews: mesh.depthFusion.supportedViewCount,
+    carvedVoxels: mesh.depthFusion.carvedVoxelCount,
+    triangles: mesh.faceCount,
+    watertight: mesh.surfaceDiagnostics.watertight
   };
 }
 
