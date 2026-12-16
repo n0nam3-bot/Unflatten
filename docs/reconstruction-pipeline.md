@@ -1,4 +1,4 @@
-# Unflatten reconstruction pipeline — v0.5.5
+# Unflatten reconstruction pipeline — v0.5.6
 
 ## Exact duplicate-photo guard (v0.4.15)
 
@@ -24,18 +24,19 @@ The v0.5.1 character evidence reported only 7–11 usable correspondences for ea
 
 A deterministic regression uses seven spatially distributed matches per cardinal pair and runs through the production reconstructor. It verifies that the sparse case changes the voxel volume and remains watertight, while fewer than five matches per pair still fall back. This proves the code path, not that independently illustrated character views have correct real-world correspondences; the next browser result must confirm activation and visual improvement.
 
-## Height-varying elliptical cross-section fusion (v0.5.5)
+## Guarded head-only cross-section shaping (v0.5.6)
 
-The v0.5.4 smooth-min experiment passed an idealized synthetic test but did not change the maintained character export: its OBJ/GLB hashes matched v0.5.3 and the runtime diagnostic counted zero reshaped voxels. v0.5.5 replaces that ineffective pixel-scale corner trim with a direct cross-section construction.
+The v0.5.5 global cross-section operation changed the maintained character geometry too aggressively. The result had a bulbous head and visibly distorted shoulders, torso, skirt, and limbs. A high-resolution watertight mesh did not make that shape acceptable, so the global operation is withdrawn.
 
-1. For each cardinal photo and each image row, collect horizontal foreground runs. Transform each run's endpoints into the shared half-character-height coordinate frame. Front (0°) and Back (180°) intervals define model X; Right (90°) and Left (270°) intervals define model Z, including the sign reversal for opposite cameras.
-2. Select the run containing the registered mid-body centerline. If the centerline falls in a small asymmetric offset, accept only the nearest run within a strict offset limit. If two runs lie on opposite sides of the centerline with a narrow gap (for example, two legs), do not select either as a central body run.
-3. Intersect available Front/Back intervals and available Right/Left intervals at the same normalized height. If opposing profiles contradict one another or either axis has no stable central run at that row, disable ellipse shaping for that row and keep the exact silhouette hull.
-4. For a supported row, use the combined X and Z intervals as the radii of one ellipse: `((x-cx)/rx)^2 + ((z-cz)/rz)^2 <= 1`. At the front-view width boundary (`z=cz`) and side-view depth boundary (`x=cx`), the ellipse meets the measured silhouettes. Away from those axes, it trims the false rectangular corner, making the front and side profile contours part of one continuous surface.
-5. Apply the ellipse only to voxels already inside all supplied silhouettes and within the central paired interval rectangle. It never expands the visual hull. Disconnected foreground runs outside the central section and genuine diagonal views continue to constrain the exact hull.
-6. Count only occupied voxels actually removed by the ellipse. If the count is zero, mark the pass as withheld instead of advertising a geometry change. If the result has insufficient volume or non-watertight topology, restore the original silhouette intersection. Existing orthographic depth carving remains subordinate to the same occupancy and topology safeguards.
+v0.5.6 confines the experiment to the upper head/face band:
 
-This directly enforces the intended front/side relationship: the front image controls face width, the side image controls forehead/nose/chin depth, and together they define a single cross-sectional head surface. It similarly shapes the central torso. It does not infer eyes, nose landmarks, hidden anatomy, or a semantically separated arm skeleton. Rows whose foreground topology is ambiguous (especially connected arms or skirt/hand transitions) remain conservative; genuine diagonal views and a later multi-part shape model are still needed to improve those regions. The next browser export must verify the maintained character before this is considered visually successful.
+1. Extract central horizontal foreground intervals from Front/Back views for head width and Right/Left views for head depth, in the shared height-normalized coordinate frame.
+2. Use the intersections of opposite views at each supported row, but only when both axes provide stable intervals.
+3. Apply a rounded-square superellipse with exponent 2.8 to the central head cross-section. At the front width and side depth axes, the measured silhouette boundaries are retained; only the false rectangular corner is trimmed.
+4. Do not apply this operation below modelY 0.42. The torso, shoulders, arms, skirt, and legs remain on the earlier silhouette/depth hull. Diagonal silhouettes remain hard constraints.
+5. Never expand the original hull. Limit trimmed voxels to 10% of the raw silhouette occupancy. If that cap is exceeded, restore the exact silhouette hull and disable depth carving for the run. If the final mesh is not watertight, restore the exact hull as well.
+
+This is a conservative geometric prior, not a semantic face model. It does not identify eyes, nose, cheeks, mouth, ears, hair, or anatomical regions. The v0.5.5 global result is a withdrawn experiment and must not be described as successful continuous-body fusion. The v0.5.6 head result still requires visual verification on the maintained character images.
 
 ## Known-angle orthographic turntable depth fusion (v0.5.1)
 

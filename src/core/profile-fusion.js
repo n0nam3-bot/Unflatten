@@ -1,21 +1,17 @@
 /**
- * Height-varying elliptical cross-sections from orthographic turntable views.
+ * Guarded head-only superellipse cross-sections from orthographic turntable views.
  *
- * Front/back masks define the X extent of each vertical slice; right/left masks
- * define its Z extent. Instead of intersecting two extruded masks (a rectangle
- * in X/Z) or shaving a tiny smooth-min corner, this module turns the measured
- * pair of intervals into one elliptical cross-section. The front and side
- * contours therefore become orthogonal boundaries of the SAME surface.
+ * Front/back masks define the head's X extent; right/left masks define its Z
+ * extent. A conservative superellipse trims only the false rectangular corner
+ * where these measured profiles overlap. It is deliberately restricted to the
+ * upper head/face band; torso, shoulders, arms, skirt, and legs stay on the
+ * silhouette/depth hull until component-aware cross-view tracking exists.
  *
- * Only the central foreground run is used for this body cross-section. Rows
- * without a central run (for example, two separated legs) are left to the exact
- * silhouette intersection so the operation cannot bridge those gaps. Diagonal
- * silhouettes remain hard constraints in the production voxel loop.
- *
- * This is a geometric cross-section prior, not semantic anatomy or inferred
- * facial landmarks. It deliberately does not fill unsupported silhouette gaps.
+ * This does not infer facial landmarks or semantic anatomy. The reconstructor
+ * applies a 10% raw-volume trim cap and restores the exact hull on safety or
+ * topology failure.
  */
-import { projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.5.5';
+import { projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.5.6';
 
 const wrapDegrees = (value) => ((Number(value) % 360) + 360) % 360;
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
@@ -210,6 +206,16 @@ export function smoothCrossViewIntersection(first, second, radius) {
   return Math.min(first, second) - (blend * blend * k * 0.25);
 }
 
+
+/** Keep experimental head shaping from becoming another broad model rewrite. */
+export function isHeadProfileWithinSafetyLimit(rawHullVoxelCount, trimmedVoxelCount, maximumFraction = 0.10) {
+  const raw = Number(rawHullVoxelCount);
+  const trimmed = Number(trimmedVoxelCount);
+  const fraction = clamp(Number(maximumFraction), 0, 0.25);
+  return Number.isFinite(raw) && Number.isFinite(trimmed)
+    && raw > 0 && trimmed >= 0 && trimmed <= raw * fraction;
+}
+
 /**
  * Create the production shared cross-section evaluator.
  * `evaluateInto` returns NaN outside the central front/side profile rectangle;
@@ -254,6 +260,9 @@ export function createCrossViewProfileField(views, dimensions, resolution, optio
     return { active: false, reason: 'Too few stable central profile rows were found; the exact silhouette intersection was retained.' };
   }
 
+  const headMinimumModelY = clamp(Number(options.headMinimumModelY ?? 0.42), 0.20, 0.85);
+  const headMaximumModelY = clamp(Number(options.headMaximumModelY ?? 0.995), headMinimumModelY + 0.05, 1);
+  const shapePower = clamp(Number(options.shapePower ?? 2.8), 2.2, 4.0);
   const minimumRadius = clamp(Number(options.minimumHalfRadius ?? 0.018), 0.006, 0.08);
   // The voxel loop repeats the same model Y for every X/Z cell in a volume
   // layer. Precompute the paired intervals once per layer to keep mobile CPU
@@ -285,16 +294,24 @@ export function createCrossViewProfileField(views, dimensions, resolution, optio
     }
 
     const rowIndex = clamp(Math.floor((modelY + 1) * 0.5 * resolution), 0, resolution - 1);
+    // Do not apply a global ellipse to every horizontal row. That previous
+    // experiment distorted shoulders, torso, skirt, and limbs because unrelated
+    // components share image rows. Restrict this conservative cross-section prior
+    // to the head/face band; the rest of the character stays on the measured hull.
+    if (modelY < headMinimumModelY || modelY > headMaximumModelY) return Number.NaN;
     const section = crossSections[rowIndex];
     if (!section) return Number.NaN;
     const { xInterval, zInterval } = section;
-    // Only shape the paired central body region. Disconnected limb/leg runs and
+    // Only shape the paired central head region. Disconnected limb/leg runs and
     // rows where the central run is absent retain the exact silhouette hull.
     if (modelX < xInterval.low || modelX > xInterval.high
       || modelZ < zInterval.low || modelZ > zInterval.high) return Number.NaN;
     const normalizedX = (modelX - xInterval.center) / xInterval.radius;
     const normalizedZ = (modelZ - zInterval.center) / zInterval.radius;
-    return 1 - normalizedX * normalizedX - normalizedZ * normalizedZ;
+    // A rounded-square superellipse keeps the measured front and side contours
+    // while trimming only the false rectangular corner. Exponent > 2 is less
+    // aggressive than a true ellipse and preserves more of the source silhouette.
+    return 1 - Math.pow(Math.abs(normalizedX), shapePower) - Math.pow(Math.abs(normalizedZ), shapePower);
   };
 
   const evaluate = (point) => {
@@ -319,7 +336,10 @@ export function createCrossViewProfileField(views, dimensions, resolution, optio
 
   return {
     active: true,
-    mode: 'height-varying-elliptical-cross-sections',
+    mode: 'head-only-superellipse-cross-sections',
+    headMinimumModelY,
+    headMaximumModelY,
+    shapePower,
     viewCount: profiles.length,
     frontBackViewCount: frontBack.length,
     leftRightViewCount: leftRight.length,

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   createCrossViewProfileField,
   createHorizontalProfileDistanceMap,
+  isHeadProfileWithinSafetyLimit,
   smoothCrossViewIntersection
 } from '../src/core/profile-fusion.js';
 import { reconstructFromImages } from '../src/core/reconstructor.js';
@@ -131,7 +132,8 @@ export function runProfileFusionTests() {
   assert.equal(field.active, true, 'four cardinal silhouettes should create a shared cross-section field');
   assert.equal(field.frontBackViewCount, 2);
   assert.equal(field.leftRightViewCount, 2);
-  assert.equal(field.mode, 'height-varying-elliptical-cross-sections');
+  assert.equal(field.mode, 'head-only-superellipse-cross-sections');
+  assert.ok(field.headMinimumModelY >= 0.40, 'head-only profile shaping must stay above the neck/torso band');
 
   const faceY = 0.70;
   const frontRadius = (153 - 103) * 0.5 / HALF_HEIGHT;
@@ -152,7 +154,9 @@ export function runProfileFusionTests() {
     'the unified elliptical face cross-section must remove the artificial slab corner');
 
   const torso = field.evaluate([0, 0.05, 0]);
-  assert.equal(torso.inside, true, 'front width and side depth must share one continuous torso centre');
+  assert.equal(torso.profileApplied, false, 'the torso must remain on the original silhouette/depth hull');
+  const shoulder = field.evaluate([0.10, 0.30, 0.10]);
+  assert.equal(shoulder.profileApplied, false, 'the shoulder and arm region must not receive global cross-section shaping');
   const legsY = -0.84;
   const legCenter = field.evaluate([0, legsY, 0]);
   assert.equal(legCenter.profileApplied, false,
@@ -169,13 +173,15 @@ export function runProfileFusionTests() {
     productionViews, { width: 0.64, height: 1.8, depth: 0.38 }, 128
   );
   assert.equal(productionField.active, true,
-    'production-size foreground masks must produce a cross-section field');
+    'production-size foreground masks must produce a head-only cross-section field');
   const productionFaceY = (256 - 130) / 220;
   const productionCorner = productionField.evaluate([0.20, productionFaceY, 0.145]);
   assert.equal(productionCorner.exactInside, true,
     'the production-scale front/side corner must lie inside the raw orthographic masks');
   assert.equal(productionCorner.trimmed, true,
-    'the production-scale ellipse must reshape the face volume instead of rounding zero voxels');
+    'the production-scale head superellipse must reshape the face volume instead of rounding zero voxels');
+  assert.equal(productionField.evaluate([0, 0.10, 0]).profileApplied, false,
+    'production torso rows must not be shaped by the head-only operation');
   return {
     cardinalViews: 4,
     faceCrossSection: true,
@@ -200,12 +206,16 @@ export async function runProfileFusionIntegrationTests() {
     'the production cross-section pass must alter actual occupied voxels');
   assert.ok(mesh.profileFusion.validFrontProfileRows > 0);
   assert.ok(mesh.profileFusion.validSideProfileRows > 0);
-  assert.equal(mesh.profileFusion.mode, 'height-varying-elliptical-cross-sections');
+  assert.equal(mesh.profileFusion.mode, 'head-only-superellipse-cross-sections');
+  assert.equal(mesh.profileFusion.region, 'head-and-face-only');
+  assert.ok(mesh.profileFusion.shapedVoxelCount <= mesh.profileFusion.rawHullVoxelCount * 0.10,
+    'head profile shaping must never exceed the 10% total-volume safety limit');
   assert.equal(mesh.surfaceDiagnostics.watertight, true,
-    'elliptical cross-sections must not introduce holes or open boundaries');
+    'head-only cross-sections must not introduce holes or open boundaries');
   assert.equal(mesh.surfaceDiagnostics.profileFusionActive, true);
   assert.equal(mesh.depthFusion.active, false,
     'empty feature sets in this fixture must retain the explicit depth fallback');
+
   return {
     shapedVoxels: mesh.profileFusion.shapedVoxelCount,
     frontRows: mesh.profileFusion.validFrontProfileRows,

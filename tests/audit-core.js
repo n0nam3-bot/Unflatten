@@ -120,7 +120,7 @@ async function validateModuleExports() {
     ['src/core/depth-fusion.js', ['estimateDenseDepthFusion', 'isDepthCarvingWithinSafetyLimit', 'isVoxelOccludedByDepth', 'triangulateDepthMatch']],
     ['src/core/turntable-depth.js', ['estimateTurntableDepthFusion', 'isVoxelOccludedByTurntableDepth', 'triangulateTurntableFeatureMatch']],
     ['src/core/turntable-coordinates.js', ['estimateSilhouetteCenterX', 'imagePixelToHeightNormalizedPoint', 'projectHeightNormalizedPoint', 'normalizedVolumePointToHeightUnits']],
-    ['src/core/profile-fusion.js', ['createHorizontalProfileDistanceMap', 'createCrossViewProfileField', 'smoothCrossViewIntersection']],
+    ['src/core/profile-fusion.js', ['createHorizontalProfileDistanceMap', 'createCrossViewProfileField', 'isHeadProfileWithinSafetyLimit', 'smoothCrossViewIntersection']],
     ['src/core/camera-geometry.js', ['detectBriefFeatures', 'matchBriefFeatures', 'estimateFundamentalMatrixRansac', 'estimateRelativeCameraPose', 'analyzeMultiViewGeometry', 'optimizeCameraPoseGraph']],
     ['src/utils/image-processing.js', ['createSilhouetteMask', 'prepareViewSilhouettes', 'cleanSilhouetteMask', 'getMaskBounds', 'mirrorSilhouetteView', 'createBorderBackgroundMask']],
     ['src/utils/photo-collection.js', ['mergePhotoFiles', 'removePhotoAt', 'createNextViewAngle', 'normalizeViewAngles', 'inferViewDirectionFromFilename', 'findDuplicatePhotoFiles']],
@@ -174,7 +174,7 @@ async function runTests() {
     const { runProfileFusionTests, runProfileFusionIntegrationTests } = await import('./profile-fusion.test.js');
     const unit = runProfileFusionTests();
     const integration = await runProfileFusionIntegrationTests();
-    console.log(`✓ Elliptical cross-section fusion passed (${unit.cardinalViews} cardinal views; ${integration.shapedVoxels.toLocaleString()} occupied voxels reshaped; ${integration.triangles.toLocaleString()} triangles; watertight=${integration.watertight}).`);
+    console.log(`✓ Head-only superellipse profile fusion passed (${unit.cardinalViews} cardinal views; ${integration.shapedVoxels.toLocaleString()} occupied voxels reshaped; ${integration.triangles.toLocaleString()} triangles; watertight=${integration.watertight}).`);
   } catch (error) { fail(`Cross-view profile fusion tests failed: ${error.stack || error.message}`); }
   try {
     const { runCameraGeometryTests, runCameraGeometryIntegrationTests } = await import('./camera-geometry.test.js');

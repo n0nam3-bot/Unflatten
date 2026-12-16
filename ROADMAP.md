@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified.
 
-**Current application baseline:** `v0.5.5` — exact duplicate views are excluded; front/back and side profiles now define height-varying elliptical cross-sections in one shared coordinate frame. The maintained v0.5.4 export was unchanged from v0.5.3, so its smooth-min pass is withdrawn. The new v0.5.5 synthetic integration reshapes real occupied voxels and stays watertight, but its visual effect on the maintained character is still pending. Sparse orthographic depth remains local and requires two independent maps to agree; global landmark bundle adjustment, component-aware limb continuity, perspective/elevation calibration, metric scale, semantic anatomy, and complete dense depth remain unfinished.
+**Current application baseline:** `v0.5.6` — the v0.5.5 global elliptical-profile operation is withdrawn after the maintained character result became visibly bulbous and blocky. v0.5.6 limits a conservative superellipse trim to the upper head/face band only; torso, shoulders, arms, skirt, and legs stay on the prior silhouette/depth hull. The pass cannot expand the hull, has a 10% raw-volume trim cap, and rolls back on topology failure. Actual visual improvement of the head is still unverified. Sparse orthographic depth remains local and requires two independent maps to agree; global landmark bundle adjustment, component-aware limb continuity, perspective/elevation calibration, metric scale, semantic anatomy, and complete dense depth remain unfinished.
 
 ## Completed — v0.4.8 multi-view color continuity
 
@@ -150,17 +150,20 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] The maintained v0.5.4 browser result was compared against v0.5.3. Both compressed OBJ and GLB exports had identical Git blob hashes, and the viewer reported `0 slab-corner voxels rounded across 4 views`.
 - [x] The experiment therefore did not change the maintained character geometry. It is superseded; do not describe it as successful continuous profile fusion.
 
-## Implemented — v0.5.5 height-varying elliptical cross-sections
+## Withdrawn — v0.5.5 global elliptical cross-sections
 
-- [x] Extract the central foreground run independently for each row of Front/Back and Right/Left views, converting endpoints into shared height-normalized model coordinates.
-- [x] Intersect opposite-camera intervals conservatively, then use their X and Z radii to form one elliptical cross-section at each supported height. The front and side contours become boundaries of the same surface rather than orthogonal slabs with a tiny rounded corner.
-- [x] Apply the ellipse only inside the central paired profile region and only to voxels already inside every raw silhouette; the operation never expands the visual hull.
-- [x] Keep rows with no central foreground run (including separated leg runs) on the exact silhouette intersection, and keep diagonal silhouettes as additional hard constraints.
-- [x] Report the actual number of occupied voxels reshaped; report the profile pass as withheld when no geometry changes at the selected resolution.
-- [x] Preserve depth-consensus, occupancy-loss, negative-space, and watertight-topology fallbacks.
-- [x] Add face-profile regressions proving the front width and side depth define one continuous head cross-section, including both measured boundary directions and false rectangular-corner removal; verify separated leg runs are not fused.
-- [x] Add a full production reconstructor integration test proving that the new field changes occupied voxels and retains a watertight mesh.
-- [ ] Compare the next browser export against the v0.5.4 character result; synthetic geometry tests do not prove the actual face, torso, or arm proportions are correct.
+- [x] The global Front/Back × Right/Left elliptical cross-section operation was enabled and produced a substantial geometry change in synthetic integration tests.
+- [x] The maintained character screenshot then showed severe bulbous-head, shoulder, torso, skirt, and limb distortion. The global operation is not an acceptable production result and must not be re-enabled by simply changing its radius.
+- [x] The failure was caused by applying a single central-run cross-section prior across unrelated body regions that share image rows; a watertight mesh did not make the shape anatomically or visually correct.
+
+## Implemented — v0.5.6 guarded head-only profile shaping
+
+- [x] Withdraw the global v0.5.5 shaping effect from torso, shoulders, arms, skirt, and legs; those regions return to the v0.5.3 shared-scale silhouette/depth hull behavior.
+- [x] Restrict the experimental superellipse to the upper head/face band (`modelY >= 0.42`) where the Front/Back width and Right/Left depth profiles can constrain one head cross-section.
+- [x] Use a conservative superellipse exponent of 2.8, preserving the measured front and side profile boundaries while trimming only their false rectangular corner.
+- [x] Cap head-profile trimming at 10% of the raw silhouette volume. If the cap is exceeded, restore the exact raw hull and disable depth carving for that reconstruction.
+- [x] Retain watertight-topology rollback and add tests proving torso/shoulder/leg rows bypass head shaping, head-profile boundaries are retained, and production-scale head voxels are measurably affected.
+- [ ] Verify a new browser export from the maintained character images. Automated synthetic tests do not prove the head looks correct; do not mark the face unified until the screenshot demonstrates it.
 
 ## Upcoming — v0.6.0: part-aware shape reconstruction and global alignment
 
@@ -233,7 +236,7 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Add deterministic regression tests for isolated single-line seams, two-pixel slits, sustained horizontal/vertical channels, and watertight end-to-end reconstruction.
 - [ ] Compare a fresh browser reconstruction against v0.4.13 and v0.4.12; synthetic tests cannot establish visual improvement on the maintained character.
 
-## Still upcoming after v0.5.5
+## Still upcoming after v0.5.6
 
 - [ ] Global shared-landmark bundle adjustment and view-consistent feature tracks.
 - [ ] Stronger part-aware continuity constraints for shoulders, arms, hands, legs, face, hair, and clothing, using only evidence visible in the photos.
@@ -244,7 +247,7 @@ This document records implementation status. Move an item to **Completed** only 
 
 - A visual hull is not a photogrammetry or semantic body-reconstruction solution and cannot infer unseen concavities.
 - v0.4 camera geometry still provides a diagnostic pinhole pose graph with arbitrary translation scale and no shared-landmark bundle adjustment. Production v0.5.3 uses registered cardinal turntable angles, a shared height-normalized coordinate frame, and a robust mid-body origin for orthographic point triangulation. Sparse same-height matches create bounded local depth patches, but only two-view-consistent depth can remove volume; this still does not deliver complete depth, reliable facial anatomy, hair strands, or separate arm surfaces.
-- v0.4.2 extracts a smoother closed isosurface from the visual hull. v0.4.3 can reduce its triangle count while preserving closed-manifold edge counts. The v0.5.3 stage corrects cross-view physical scale and body-center registration, v0.5.5 uses height-varying elliptical cross-sections for the central body profile, and two-view agreement still governs sparse depth carving; it improves local neighborhoods around supported orthographic landmark matches; full depth recovery, global bundle adjustment, stronger perspective calibration, and view-consistent shape priors are still required for consistent shape detail.
+- v0.4.2 extracts a smoother closed isosurface from the visual hull. v0.4.3 can reduce its triangle count while preserving closed-manifold edge counts. The v0.5.3 stage corrects cross-view physical scale and body-center registration, v0.5.5 global cross-sections are withdrawn; v0.5.6 only experiments with a capped head/face superellipse while the rest of the body remains on the prior hull, and two-view agreement still governs sparse depth carving; it improves local neighborhoods around supported orthographic landmark matches; full depth recovery, global bundle adjustment, stronger perspective calibration, and view-consistent shape priors are still required for consistent shape detail.
 - v0.4.3 uses spatial vertex clustering rather than full quadric-error edge-collapse simplification. It may retain more geometry when stronger clustering would damage topology. v0.4.4 adds a compressed `.obj.gz` archive to avoid forcing geometry loss just to fit source-hosting upload limits. v0.4.5 fixes a marching-tetrahedra face-culling issue that could leave boundary edges at narrow gaps and versions static assets to prevent stale page code. v0.4.6 added lossless GLB gzip transport. v0.4.8 adds compact 16-bit quantized GLB output while retaining the original full-precision exporter; compact files require `KHR_mesh_quantization` support and are not bit-identical to the source float mesh.
 - A mirrored view assumes bilateral symmetry; it cannot reveal asymmetrical unseen geometry.
 - Background removal is edge-aware color processing, not semantic segmentation; difficult or touching boundaries may still need optional correction.

@@ -77,7 +77,7 @@ function patchPreviewStatus() {
   const modernDepthStatus = source.includes("elements.modelState.textContent = mesh.depthFusion?.active ? 'DEPTH-ASSISTED HULL' : 'SILHOUETTE HULL';")
     && (source.includes('Stereo depth was not fused:') || source.includes('Turntable depth was not fused:'));
   const modernProfileStatus = source.includes('elements.modelState.textContent = mesh.profileFusion?.active')
-    && source.includes('Elliptical profile fusion ACTIVE:')
+    && (source.includes('Elliptical profile fusion ACTIVE:') || source.includes('Head-only profile shaping ACTIVE:'))
     && source.includes('mesh.profileFusion.shapedVoxelCount');
   if (modernDepthStatus || modernProfileStatus) {
     write(file, source);
