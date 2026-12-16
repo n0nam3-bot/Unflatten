@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified.
 
-**Current application baseline:** `v0.5.3` — exact byte-identical duplicates are excluded; orthographic landmarks use one shared height-normalized physical scale and a robust mid-body centerline across views. Sparse local depth carving now requires two independent depth maps to agree, and negative-space channels require two real silhouettes. The 45% occupancy-loss / watertight rollback remains mandatory. Actual visual verification of the new alignment and hole-prevention behavior is still pending. Perspective calibration, global landmark bundle adjustment, metric scale, semantic anatomy, and complete dense depth remain unfinished.
+**Current application baseline:** `v0.5.5` — exact duplicate views are excluded; front/back and side profiles now define height-varying elliptical cross-sections in one shared coordinate frame. The maintained v0.5.4 export was unchanged from v0.5.3, so its smooth-min pass is withdrawn. The new v0.5.5 synthetic integration reshapes real occupied voxels and stays watertight, but its visual effect on the maintained character is still pending. Sparse orthographic depth remains local and requires two independent maps to agree; global landmark bundle adjustment, component-aware limb continuity, perspective/elevation calibration, metric scale, semantic anatomy, and complete dense depth remain unfinished.
 
 ## Completed — v0.4.8 multi-view color continuity
 
@@ -144,17 +144,33 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Add regression tests for front/side scale agreement, torso-centerline registration, four cardinal projection consistency, single-view hole rejection, and multi-view depth agreement.
 - [ ] Verify the next browser export visually improves the face, torso, and arm placement; synthetic geometry tests cannot prove anatomy or proportions for the maintained character set.
 
-## Completed implementation — v0.5.4: continuous cross-view profile fusion
+## Withdrawn experiment — v0.5.4 smooth-min cross-view profile fusion
 
-- [x] Build signed horizontal foreground-run profiles for every row of each registered silhouette, preserving multiple disjoint runs rather than collapsing arms and torso into one bounding rectangle.
-- [x] Fuse Front/Back width profiles with Right/Left depth profiles using a bounded smooth-min cross-section, rounding the artificial corners where two orthographic silhouette extrusions previously met as separate slabs.
-- [x] Keep diagonal silhouettes as additional hard constraints and use the shared height-normalized coordinate frame introduced in v0.5.3.
-- [x] Apply the same continuous cross-section rule to the head/face, torso, and limbs without claiming semantic anatomy or inventing unseen concavities.
-- [x] Report the number of rounded-corner voxels in the viewer and retain the existing depth-carving, negative-space, 45% occupancy, and watertight-topology safeguards.
-- [x] Add row-profile, symmetric smooth-intersection, four-cardinal-view, missing-axis fallback, and full-production watertight integration tests.
-- [ ] Verify that the maintained character's yellow side-face and blue front-face regions now form one continuous head surface in a fresh browser export.
+- [x] The smooth-min profile pass was integrated and its synthetic test passed.
+- [x] The maintained v0.5.4 browser result was compared against v0.5.3. Both compressed OBJ and GLB exports had identical Git blob hashes, and the viewer reported `0 slab-corner voxels rounded across 4 views`.
+- [x] The experiment therefore did not change the maintained character geometry. It is superseded; do not describe it as successful continuous profile fusion.
 
-## Upcoming — v0.6.0: textures and richer asset support
+## Implemented — v0.5.5 height-varying elliptical cross-sections
+
+- [x] Extract the central foreground run independently for each row of Front/Back and Right/Left views, converting endpoints into shared height-normalized model coordinates.
+- [x] Intersect opposite-camera intervals conservatively, then use their X and Z radii to form one elliptical cross-section at each supported height. The front and side contours become boundaries of the same surface rather than orthogonal slabs with a tiny rounded corner.
+- [x] Apply the ellipse only inside the central paired profile region and only to voxels already inside every raw silhouette; the operation never expands the visual hull.
+- [x] Keep rows with no central foreground run (including separated leg runs) on the exact silhouette intersection, and keep diagonal silhouettes as additional hard constraints.
+- [x] Report the actual number of occupied voxels reshaped; report the profile pass as withheld when no geometry changes at the selected resolution.
+- [x] Preserve depth-consensus, occupancy-loss, negative-space, and watertight-topology fallbacks.
+- [x] Add face-profile regressions proving the front width and side depth define one continuous head cross-section, including both measured boundary directions and false rectangular-corner removal; verify separated leg runs are not fused.
+- [x] Add a full production reconstructor integration test proving that the new field changes occupied voxels and retains a watertight mesh.
+- [ ] Compare the next browser export against the v0.5.4 character result; synthetic geometry tests do not prove the actual face, torso, or arm proportions are correct.
+
+## Upcoming — v0.6.0: part-aware shape reconstruction and global alignment
+
+- [ ] Build shared landmark tracks across all views and refine camera poses / 3D points with robust global bundle adjustment.
+- [ ] Track multiple foreground runs vertically and across cameras so shoulders, arms, hands, legs, hair, and clothing can receive separate but connected cross-section constraints.
+- [ ] Add view-consistent part-aware profile lofting; preserve gaps only when multiple views support them, and join surfaces where the front and side contours describe the same part.
+- [ ] Select orthographic versus perspective camera models and estimate elevation / scale only when supported by image evidence.
+- [ ] Replace local depth patches with globally regularized depth surfaces and evaluate Marching Cubes / dual contouring against the current topology tests.
+
+## Deferred — v0.7.0: textures and richer asset support
 
 - [ ] Camera-aware photo projection and color blending.
 - [ ] UV unwrapping and texture atlas generation.
@@ -217,7 +233,7 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Add deterministic regression tests for isolated single-line seams, two-pixel slits, sustained horizontal/vertical channels, and watertight end-to-end reconstruction.
 - [ ] Compare a fresh browser reconstruction against v0.4.13 and v0.4.12; synthetic tests cannot establish visual improvement on the maintained character.
 
-## Still upcoming after v0.5.4
+## Still upcoming after v0.5.5
 
 - [ ] Global shared-landmark bundle adjustment and view-consistent feature tracks.
 - [ ] Stronger part-aware continuity constraints for shoulders, arms, hands, legs, face, hair, and clothing, using only evidence visible in the photos.
@@ -228,7 +244,7 @@ This document records implementation status. Move an item to **Completed** only 
 
 - A visual hull is not a photogrammetry or semantic body-reconstruction solution and cannot infer unseen concavities.
 - v0.4 camera geometry still provides a diagnostic pinhole pose graph with arbitrary translation scale and no shared-landmark bundle adjustment. Production v0.5.3 uses registered cardinal turntable angles, a shared height-normalized coordinate frame, and a robust mid-body origin for orthographic point triangulation. Sparse same-height matches create bounded local depth patches, but only two-view-consistent depth can remove volume; this still does not deliver complete depth, reliable facial anatomy, hair strands, or separate arm surfaces.
-- v0.4.2 extracts a smoother closed isosurface from the visual hull. v0.4.3 can reduce its triangle count while preserving closed-manifold edge counts. The v0.5.3 stage corrects cross-view physical scale and body-center registration, and requires two-view agreement for depth/negative-space carving; it improves local neighborhoods around supported orthographic landmark matches; full depth recovery, global bundle adjustment, stronger perspective calibration, and view-consistent shape priors are still required for consistent shape detail.
+- v0.4.2 extracts a smoother closed isosurface from the visual hull. v0.4.3 can reduce its triangle count while preserving closed-manifold edge counts. The v0.5.3 stage corrects cross-view physical scale and body-center registration, v0.5.5 uses height-varying elliptical cross-sections for the central body profile, and two-view agreement still governs sparse depth carving; it improves local neighborhoods around supported orthographic landmark matches; full depth recovery, global bundle adjustment, stronger perspective calibration, and view-consistent shape priors are still required for consistent shape detail.
 - v0.4.3 uses spatial vertex clustering rather than full quadric-error edge-collapse simplification. It may retain more geometry when stronger clustering would damage topology. v0.4.4 adds a compressed `.obj.gz` archive to avoid forcing geometry loss just to fit source-hosting upload limits. v0.4.5 fixes a marching-tetrahedra face-culling issue that could leave boundary edges at narrow gaps and versions static assets to prevent stale page code. v0.4.6 added lossless GLB gzip transport. v0.4.8 adds compact 16-bit quantized GLB output while retaining the original full-precision exporter; compact files require `KHR_mesh_quantization` support and are not bit-identical to the source float mesh.
 - A mirrored view assumes bilateral symmetry; it cannot reveal asymmetrical unseen geometry.
 - Background removal is edge-aware color processing, not semantic segmentation; difficult or touching boundaries may still need optional correction.

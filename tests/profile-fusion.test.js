@@ -6,69 +6,100 @@ import {
 } from '../src/core/profile-fusion.js';
 import { reconstructFromImages } from '../src/core/reconstructor.js';
 
-function makeViews() {
-  const width = 256;
-  const height = 256;
-  return [0, 90, 180, 270].map((angleDegrees, index) => {
-    const mask = new Uint8Array(width * height);
-    const pixels = new Uint8ClampedArray(width * height * 4);
-    const start = angleDegrees % 180 === 0 ? 68 : 88;
-    const end = angleDegrees % 180 === 0 ? 188 : 168;
-    for (let y = 12; y <= 244; y += 1) {
-      for (let x = start; x <= end; x += 1) {
-        const pixel = y * width + x;
-        mask[pixel] = 1;
-        const tone = (x * 13 + y * 7 + index * 19) & 255;
-        pixels[pixel * 4] = tone;
-        pixels[pixel * 4 + 1] = tone;
-        pixels[pixel * 4 + 2] = tone;
-        pixels[pixel * 4 + 3] = 255;
+const WIDTH = 256;
+const HEIGHT = 256;
+const CENTER = 128;
+const MIN_Y = 12;
+const MAX_Y = 244;
+const HALF_HEIGHT = (MAX_Y - MIN_Y) * 0.5;
+
+function intervalsForRow(angleDegrees, y) {
+  const front = angleDegrees % 180 === 0;
+  if (y < 65) return front ? [[103, 153]] : [[106, 150]]; // head / face
+  if (y < 90) return front ? [[112, 144]] : [[115, 141]]; // neck
+  if (y < 170) return front ? [[80, 176]] : [[93, 163]]; // torso
+  if (y < 205) return front ? [[68, 188]] : [[78, 178]]; // skirt
+  // Two front-view leg runs deliberately leave a center gap. They must not be
+  // mistaken for one central body section; the exact silhouette hull handles them.
+  return front ? [[98, 118], [138, 158]] : [[118, 138]];
+}
+
+function makeViews(angles = [0, 90, 180, 270]) {
+  return angles.map((angleDegrees, index) => {
+    const mask = new Uint8Array(WIDTH * HEIGHT);
+    const pixels = new Uint8ClampedArray(WIDTH * HEIGHT * 4);
+    for (let y = MIN_Y; y <= MAX_Y; y += 1) {
+      for (const [start, end] of intervalsForRow(angleDegrees, y)) {
+        for (let x = start; x <= end; x += 1) {
+          const pixel = y * WIDTH + x;
+          mask[pixel] = 1;
+          const tone = (x * 13 + y * 7 + index * 19) & 255;
+          pixels[pixel * 4] = tone;
+          pixels[pixel * 4 + 1] = tone;
+          pixels[pixel * 4 + 2] = tone;
+          pixels[pixel * 4 + 3] = 255;
+        }
       }
     }
+    let minX = WIDTH; let minY = HEIGHT; let maxX = -1; let maxY = -1;
+    for (let y = 0; y < HEIGHT; y += 1) for (let x = 0; x < WIDTH; x += 1) {
+      if (!mask[y * WIDTH + x]) continue;
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+    }
     const bounds = {
-      minX: start, maxX: end, minY: 12, maxY: 244,
-      width: end - start + 1, height: 233,
-      centerX: 128, centerY: 128, halfWidth: (end - start) * 0.5, halfHeight: 100
+      minX, minY, maxX, maxY,
+      width: maxX - minX + 1, height: maxY - minY + 1,
+      centerX: CENTER, centerY: (MIN_Y + MAX_Y) * 0.5,
+      halfWidth: (maxX - minX) * 0.5,
+      halfHeight: HALF_HEIGHT
     };
     return {
-      index, angleDegrees, width, height, mask, pixels, bounds,
+      index, angleDegrees, width: WIDTH, height: HEIGHT, mask, pixels, bounds,
       foregroundCount: mask.reduce((sum, value) => sum + value, 0),
       cleanup: { removedPixelCount: 0, filledHolePixels: 0 }
     };
   });
 }
 
-function makeFeatures(views) {
-  const points = [];
-  for (let row = 0; row < 8; row += 1) {
-    for (let column = 0; column < 8; column += 1) {
-      points.push({
-        x: -0.54 + column * 0.15,
-        z: -0.34 + row * 0.095,
-        y: -0.65 + ((column * 3 + row * 5) % 8) * 0.18,
-        index: row * 8 + column
-      });
+function makeProductionScaleViews() {
+  const width = 512;
+  const height = 512;
+  const minY = 36;
+  const maxY = 476;
+  return [0, 90, 180, 270].map((angleDegrees, index) => {
+    const mask = new Uint8Array(width * height);
+    const front = angleDegrees % 180 === 0;
+    for (let y = minY; y <= maxY; y += 1) {
+      let start; let end;
+      if (y < 160) {
+        start = front ? 201 : 216;
+        end = front ? 311 : 296;
+      } else if (y < 340) {
+        start = front ? 156 : 190;
+        end = front ? 356 : 322;
+      } else if (y < 390) {
+        start = front ? 146 : 176;
+        end = front ? 366 : 336;
+      } else if (front) {
+        for (const [left, right] of [[204, 238], [274, 308]]) {
+          for (let x = left; x <= right; x += 1) mask[y * width + x] = 1;
+        }
+        continue;
+      } else {
+        start = 236;
+        end = 276;
+      }
+      for (let x = start; x <= end; x += 1) mask[y * width + x] = 1;
     }
-  }
-  let state = 0x4d595df4;
-  const descriptors = points.map(() => {
-    const values = new Uint32Array(4);
-    for (let index = 0; index < 4; index += 1) {
-      state ^= state << 13; state ^= state >>> 17; state ^= state << 5;
-      values[index] = state >>> 0;
-    }
-    return values;
-  });
-  return views.map((view) => points.map((point) => {
-    const angle = view.angleDegrees * Math.PI / 180;
-    const projectedX = point.x * Math.cos(angle) + point.z * Math.sin(angle);
-    return {
-      x: view.bounds.centerX + projectedX * view.bounds.halfHeight,
-      y: view.bounds.centerY - point.y * view.bounds.halfHeight,
-      score: 100,
-      descriptor: new Uint32Array(descriptors[point.index])
+    const bounds = {
+      minX: 146, maxX: 366, minY, maxY,
+      width: 221, height: maxY - minY + 1,
+      centerX: 256, centerY: (minY + maxY) * 0.5,
+      halfWidth: 110, halfHeight: (maxY - minY) * 0.5
     };
-  }));
+    return { index, angleDegrees, width, height, mask, bounds };
+  });
 }
 
 function preparedViews(views) {
@@ -91,67 +122,94 @@ export function runProfileFusionTests() {
   assert.ok(distance[1 * 12 + 5] > distance[1 * 12 + 3], 'profile distance must increase toward the run centre');
   assert.ok(distance[1 * 12 + 2] < 0, 'background immediately outside the profile must be negative');
   assert.ok(distance[1 * 12 + 0] < distance[1 * 12 + 2], 'outside distance must grow away from the subject');
-  const splitMask = new Uint8Array(12 * 3);
-  for (let y = 0; y < 3; y += 1) {
-    for (let x = 1; x <= 3; x += 1) splitMask[y * 12 + x] = 1;
-    for (let x = 8; x <= 10; x += 1) splitMask[y * 12 + x] = 1;
-  }
-  const splitDistance = createHorizontalProfileDistanceMap(splitMask, 12, 3);
-  assert.ok(splitDistance[12 + 5] < 0 && splitDistance[12 + 6] < 0,
-    'separate foreground runs must keep their background channel instead of becoming one filled profile');
-
-  const rounded = smoothCrossViewIntersection(0.01, 0.01, 0.05);
-  assert.ok(rounded < 0.01, 'the intersection of two near-edge profiles must round inward');
-  assert.equal(smoothCrossViewIntersection(0.02, 0.2, 0.05), 0.02,
-    'a point far from the second profile edge must not be shifted');
-  assert.equal(smoothCrossViewIntersection(0.03, 0.01, 0.05), smoothCrossViewIntersection(0.01, 0.03, 0.05),
-    'profile fusion must be symmetric between front and side views');
+  assert.ok(smoothCrossViewIntersection(0.01, 0.01, 0.05) < 0.01,
+    'the legacy smooth-min helper remains deterministic for its isolated tests');
 
   const views = makeViews();
-  const field = createCrossViewProfileField(views, { width: 1.2, height: 2, depth: 0.8 }, 64);
-  assert.equal(field.active, true, 'four cardinal silhouettes should create a shared rounded cross-section field');
+  const dimensions = { width: 1.04, height: 2, depth: 0.76 };
+  const field = createCrossViewProfileField(views, dimensions, 64);
+  assert.equal(field.active, true, 'four cardinal silhouettes should create a shared cross-section field');
   assert.equal(field.frontBackViewCount, 2);
   assert.equal(field.leftRightViewCount, 2);
-  const center = field.evaluate([0, 0, 0]);
-  assert.equal(center.inside, true, 'the shared head/body centre must remain inside the unified volume');
-  assert.equal(center.exactInside, true);
+  assert.equal(field.mode, 'height-varying-elliptical-cross-sections');
 
-  // The front view constrains width and the side view constrains depth. Their
-  // near-corner voxel is inside both 2D projections, but the rounded common
-  // cross-section removes the false rectangular corner instead of leaving two
-  // flat slabs meeting at a hard edge.
-  const corner = field.evaluate([0.6, 0, 0.4]);
-  assert.equal(corner.exactInside, true, 'the corner must be inside each original orthographic silhouette');
-  assert.equal(corner.inside, false, 'the rounded cross-section must trim the artificial orthogonal slab corner');
-  const shoulder = field.evaluate([0.48, 0, 0.28]);
-  assert.equal(shoulder.inside, true, 'the continuous profile must retain the shared interior surface');
+  const faceY = 0.70;
+  const frontRadius = (153 - 103) * 0.5 / HALF_HEIGHT;
+  const sideRadius = (150 - 106) * 0.5 / HALF_HEIGHT;
+  const center = field.evaluate([0, faceY, 0]);
+  assert.equal(center.exactInside, true, 'the head centre must lie inside every raw silhouette');
+  assert.equal(center.inside, true, 'the shared head cross-section must remain one filled volume');
+  const frontFaceBoundary = field.evaluate([frontRadius * 0.98, faceY, 0]);
+  const sideFaceBoundary = field.evaluate([0, faceY, sideRadius * 0.98]);
+  assert.equal(frontFaceBoundary.inside, true,
+    'the front-view facial width must define the X boundary of the same head surface');
+  assert.equal(sideFaceBoundary.inside, true,
+    'the side-view facial contour must define the Z boundary of that same head surface');
+  const falseSlabCorner = field.evaluate([frontRadius * 0.82, faceY, sideRadius * 0.82]);
+  assert.equal(falseSlabCorner.exactInside, true,
+    'the old orthogonal extrusion would retain this front/side corner');
+  assert.equal(falseSlabCorner.trimmed, true,
+    'the unified elliptical face cross-section must remove the artificial slab corner');
 
-  const diagonalOnly = createCrossViewProfileField([views[0], views[2]], { width: 1.2, height: 2, depth: 0.8 }, 64);
-  assert.equal(diagonalOnly.active, false, 'missing a profile axis must retain the prior safe hull path');
-  return { rowProfiles: true, symmetricRoundedJoin: true, cardinalViews: 4, cornerTrimmed: true };
+  const torso = field.evaluate([0, 0.05, 0]);
+  assert.equal(torso.inside, true, 'front width and side depth must share one continuous torso centre');
+  const legsY = -0.84;
+  const legCenter = field.evaluate([0, legsY, 0]);
+  assert.equal(legCenter.profileApplied, false,
+    'two separated front-view leg runs must not be fused into a single central ellipse');
+
+  const missingAxis = createCrossViewProfileField([views[0], views[2]], dimensions, 64);
+  assert.equal(missingAxis.active, false, 'missing a depth axis must retain the exact silhouette fallback');
+
+  // Match the production 512px matte / 128³ desktop volume scale. Unlike the
+  // v0.5.4 pixel-scale smooth-min, the actual cross-section must not disappear
+  // when mask pixels are much smaller than a 3D voxel.
+  const productionViews = makeProductionScaleViews();
+  const productionField = createCrossViewProfileField(
+    productionViews, { width: 0.64, height: 1.8, depth: 0.38 }, 128
+  );
+  assert.equal(productionField.active, true,
+    'production-size foreground masks must produce a cross-section field');
+  const productionFaceY = (256 - 130) / 220;
+  const productionCorner = productionField.evaluate([0.20, productionFaceY, 0.145]);
+  assert.equal(productionCorner.exactInside, true,
+    'the production-scale front/side corner must lie inside the raw orthographic masks');
+  assert.equal(productionCorner.trimmed, true,
+    'the production-scale ellipse must reshape the face volume instead of rounding zero voxels');
+  return {
+    cardinalViews: 4,
+    faceCrossSection: true,
+    frontBoundary: true,
+    sideBoundary: true,
+    falseSlabCornerTrimmed: true,
+    separatedLegRunsPreserved: true
+  };
 }
 
 export async function runProfileFusionIntegrationTests() {
   const views = makeViews();
-  const features = makeFeatures(views);
   const mesh = await reconstructFromImages([{}, {}, {}, {}], {
-    resolution: 32,
+    resolution: 40,
     viewAngles: [0, 90, 180, 270],
     preparedViews: preparedViews(views),
-    cameraGeometry: { detectedFeatures: features }
+    cameraGeometry: { detectedFeatures: views.map(() => []) }
   });
   assert.equal(mesh.profileFusion.active, true,
-    `the production reconstructor should use rounded cross-view profiles (${mesh.profileFusion.reason || 'no reason'})`);
-  assert.ok(mesh.profileFusion.roundedCornerVoxelCount > 0,
-    'the profile field must alter voxels instead of only displaying a new status label');
-  assert.equal(mesh.profileFusion.frontBackViewCount, 2);
-  assert.equal(mesh.profileFusion.leftRightViewCount, 2);
+    `the production reconstructor should use elliptical cross-sections (${mesh.profileFusion.reason || 'no reason'})`);
+  assert.ok(mesh.profileFusion.shapedVoxelCount > 0,
+    'the production cross-section pass must alter actual occupied voxels');
+  assert.ok(mesh.profileFusion.validFrontProfileRows > 0);
+  assert.ok(mesh.profileFusion.validSideProfileRows > 0);
+  assert.equal(mesh.profileFusion.mode, 'height-varying-elliptical-cross-sections');
   assert.equal(mesh.surfaceDiagnostics.watertight, true,
-    'rounded profile fusion must not introduce holes or open boundaries');
+    'elliptical cross-sections must not introduce holes or open boundaries');
   assert.equal(mesh.surfaceDiagnostics.profileFusionActive, true);
+  assert.equal(mesh.depthFusion.active, false,
+    'empty feature sets in this fixture must retain the explicit depth fallback');
   return {
-    roundedCornerVoxels: mesh.profileFusion.roundedCornerVoxelCount,
-    profileViews: mesh.profileFusion.viewCount,
+    shapedVoxels: mesh.profileFusion.shapedVoxelCount,
+    frontRows: mesh.profileFusion.validFrontProfileRows,
+    sideRows: mesh.profileFusion.validSideProfileRows,
     triangles: mesh.faceCount,
     watertight: mesh.surfaceDiagnostics.watertight
   };

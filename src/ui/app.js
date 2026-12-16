@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.5.4';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.5.4';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.5.4';
-import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.5.4';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.5.5';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.5.5';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.5.5';
+import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.5.5';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -17,7 +17,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.5.4';
+} from '../utils/photo-collection.js?v=0.5.5';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -131,17 +131,17 @@ function showMesh(mesh) {
   currentMesh = mesh;
   elements.placeholder.hidden = true;
   elements.modelState.textContent = mesh.profileFusion?.active
-    ? (mesh.depthFusion?.active ? 'PROFILE + DEPTH HULL' : 'PROFILE-FUSED HULL')
+    ? (mesh.depthFusion?.active ? 'ELLIPSE + DEPTH HULL' : 'ELLIPTIC PROFILE HULL')
     : mesh.depthFusion?.active ? 'DEPTH-ASSISTED HULL' : 'SILHOUETTE HULL';
   elements.modelState.title = mesh.profileFusion?.active
-    ? `Front/back and side silhouettes were joined as one rounded cross-section across ${mesh.profileFusion.viewCount} views; ${mesh.profileFusion.roundedCornerVoxelCount.toLocaleString()} orthogonal slab-corner voxels were rounded. This fuses the face/head and body profiles into one continuous volume. ${mesh.depthFusion?.active ? `Additional measured depth used ${mesh.depthFusion.sampleCount.toLocaleString()} landmarks.` : 'Unobserved surface depth remains estimated.'}`
+    ? `Front/back width and side-profile depth were fused as a height-varying elliptical cross-section across ${mesh.profileFusion.viewCount} views; ${mesh.profileFusion.shapedVoxelCount.toLocaleString()} occupied voxels were reshaped. The front and side contours define one continuous surface rather than overlapping slabs. ${mesh.depthFusion?.active ? `Additional measured depth used ${mesh.depthFusion.sampleCount.toLocaleString()} landmarks.` : 'Unobserved surface depth remains estimated.'}`
     : mesh.depthFusion?.active
       ? `Localized orthographic depth constrained ${mesh.depthFusion.sampleCount.toLocaleString()} landmarks from ${mesh.depthFusion.acceptedPairCount} camera pairs across ${mesh.depthFusion.supportedViewCount} views; only supported neighborhoods changed.`
       : `Turntable depth was not fused: ${mesh.depthFusion?.reason || 'insufficient reliable overlap'}. The silhouette-hull fallback was preserved.`;
   if (elements.depthDiagnostics) {
     elements.depthDiagnostics.dataset.active = mesh.depthFusion?.active ? 'true' : 'false';
     const profileStatus = mesh.profileFusion?.active
-      ? ` Cross-view profiles unified · ${mesh.profileFusion.roundedCornerVoxelCount.toLocaleString()} slab-corner voxels rounded across ${mesh.profileFusion.viewCount} views.`
+      ? ` Elliptical cross-sections active · ${mesh.profileFusion.shapedVoxelCount.toLocaleString()} occupied voxels reshaped across ${mesh.profileFusion.viewCount} views.`
       : '';
     elements.depthDiagnostics.textContent = (mesh.depthFusion?.active
       ? `Local depth active · ${mesh.depthFusion.sampleCount.toLocaleString()} landmark matches · ${mesh.depthFusion.acceptedPairCount} camera pairs · ${mesh.depthFusion.supportedViewCount} views · ${mesh.depthFusion.carvedVoxelCount.toLocaleString()} voxels refined.`
@@ -593,8 +593,8 @@ async function runReconstruction() {
       ? ` Local orthographic depth ACTIVE: ${(mesh.depthFusion.sampleCount || 0).toLocaleString()} landmarks from ${mesh.depthFusion.acceptedPairCount} pairs refined neighborhoods across ${mesh.depthFusion.supportedViewCount} views.`
       : ` Orthographic turntable depth fusion withheld: ${mesh.depthFusion?.reason || 'insufficient reliable overlap'}. The silhouette fallback was preserved.`;
     const profileFusionMessage = mesh.profileFusion?.active
-      ? ` Cross-view profile fusion ACTIVE: front/back and side silhouettes form one rounded continuous cross-section; ${mesh.profileFusion.roundedCornerVoxelCount.toLocaleString()} slab-corner voxels rounded across ${mesh.profileFusion.viewCount} views.`
-      : ` Cross-view profile fusion unavailable: ${mesh.profileFusion?.reason || 'missing front/side silhouettes'}.`;
+      ? ` Elliptical profile fusion ACTIVE: front/back widths and side depths define one height-varying continuous cross-section; ${mesh.profileFusion.shapedVoxelCount.toLocaleString()} occupied voxels reshaped across ${mesh.profileFusion.viewCount} views (${mesh.profileFusion.validFrontProfileRows} front/back rows, ${mesh.profileFusion.validSideProfileRows} side rows).`
+      : ` Elliptical profile fusion withheld: ${mesh.profileFusion?.reason || 'missing front/side central profiles'}.` ;
     const duplicateMessage = duplicateScan.duplicates.length
       ? ` Ignored ${duplicateScan.duplicates.length} byte-identical duplicate photo${duplicateScan.duplicates.length === 1 ? '' : 's'}: ${duplicateScan.duplicates.map(({ index, duplicateOf }) => `${selectedPhotos[index].file.name} duplicates ${selectedPhotos[duplicateOf].file.name}`).join('; ')}. A copied image does not create a new camera angle; use genuine diagonal photographs for additional shape coverage.`
       : '';
