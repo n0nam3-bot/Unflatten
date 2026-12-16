@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.5.3';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.5.3';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.5.3';
-import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.5.3';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.5.4';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.5.4';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.5.4';
+import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.5.4';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -17,7 +17,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.5.3';
+} from '../utils/photo-collection.js?v=0.5.4';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -130,15 +130,22 @@ function showMesh(mesh) {
   scene.add(modelObject);
   currentMesh = mesh;
   elements.placeholder.hidden = true;
-  elements.modelState.textContent = mesh.depthFusion?.active ? 'DEPTH-ASSISTED HULL' : 'SILHOUETTE HULL';
-  elements.modelState.title = mesh.depthFusion?.active
-    ? `Localized orthographic depth constrained ${mesh.depthFusion.sampleCount.toLocaleString()} landmarks from ${mesh.depthFusion.acceptedPairCount} camera pairs across ${mesh.depthFusion.supportedViewCount} views; only supported neighborhoods changed.`
-    : `Turntable depth was not fused: ${mesh.depthFusion?.reason || 'insufficient reliable overlap'}. The silhouette-hull fallback was preserved.`;
+  elements.modelState.textContent = mesh.profileFusion?.active
+    ? (mesh.depthFusion?.active ? 'PROFILE + DEPTH HULL' : 'PROFILE-FUSED HULL')
+    : mesh.depthFusion?.active ? 'DEPTH-ASSISTED HULL' : 'SILHOUETTE HULL';
+  elements.modelState.title = mesh.profileFusion?.active
+    ? `Front/back and side silhouettes were joined as one rounded cross-section across ${mesh.profileFusion.viewCount} views; ${mesh.profileFusion.roundedCornerVoxelCount.toLocaleString()} orthogonal slab-corner voxels were rounded. This fuses the face/head and body profiles into one continuous volume. ${mesh.depthFusion?.active ? `Additional measured depth used ${mesh.depthFusion.sampleCount.toLocaleString()} landmarks.` : 'Unobserved surface depth remains estimated.'}`
+    : mesh.depthFusion?.active
+      ? `Localized orthographic depth constrained ${mesh.depthFusion.sampleCount.toLocaleString()} landmarks from ${mesh.depthFusion.acceptedPairCount} camera pairs across ${mesh.depthFusion.supportedViewCount} views; only supported neighborhoods changed.`
+      : `Turntable depth was not fused: ${mesh.depthFusion?.reason || 'insufficient reliable overlap'}. The silhouette-hull fallback was preserved.`;
   if (elements.depthDiagnostics) {
     elements.depthDiagnostics.dataset.active = mesh.depthFusion?.active ? 'true' : 'false';
-    elements.depthDiagnostics.textContent = mesh.depthFusion?.active
-      ? `Local depth active · ${mesh.depthFusion.sampleCount.toLocaleString()} landmark matches · ${mesh.depthFusion.acceptedPairCount} camera pairs · ${mesh.depthFusion.supportedViewCount} views · ${mesh.depthFusion.carvedVoxelCount.toLocaleString()} voxels refined. Unobserved regions remain silhouette estimates.`
-      : `No depth fusion · ${mesh.depthFusion?.reason || 'insufficient reliable overlap'} The current model is a silhouette hull, not a complete photogrammetry reconstruction.`;
+    const profileStatus = mesh.profileFusion?.active
+      ? ` Cross-view profiles unified · ${mesh.profileFusion.roundedCornerVoxelCount.toLocaleString()} slab-corner voxels rounded across ${mesh.profileFusion.viewCount} views.`
+      : '';
+    elements.depthDiagnostics.textContent = (mesh.depthFusion?.active
+      ? `Local depth active · ${mesh.depthFusion.sampleCount.toLocaleString()} landmark matches · ${mesh.depthFusion.acceptedPairCount} camera pairs · ${mesh.depthFusion.supportedViewCount} views · ${mesh.depthFusion.carvedVoxelCount.toLocaleString()} voxels refined.`
+      : `No depth fusion · ${mesh.depthFusion?.reason || 'insufficient reliable overlap'} The current model is a silhouette hull, not a complete photogrammetry reconstruction.`) + profileStatus;
   }
   elements.modelState.classList.add('ready');
   const mirrorText = mesh.mirroredViews.length ? ` · ${mesh.mirroredViews.length} mirrored view(s)` : '';
@@ -585,10 +592,13 @@ async function runReconstruction() {
     const depthFusionMessage = mesh.depthFusion?.active
       ? ` Local orthographic depth ACTIVE: ${(mesh.depthFusion.sampleCount || 0).toLocaleString()} landmarks from ${mesh.depthFusion.acceptedPairCount} pairs refined neighborhoods across ${mesh.depthFusion.supportedViewCount} views.`
       : ` Orthographic turntable depth fusion withheld: ${mesh.depthFusion?.reason || 'insufficient reliable overlap'}. The silhouette fallback was preserved.`;
+    const profileFusionMessage = mesh.profileFusion?.active
+      ? ` Cross-view profile fusion ACTIVE: front/back and side silhouettes form one rounded continuous cross-section; ${mesh.profileFusion.roundedCornerVoxelCount.toLocaleString()} slab-corner voxels rounded across ${mesh.profileFusion.viewCount} views.`
+      : ` Cross-view profile fusion unavailable: ${mesh.profileFusion?.reason || 'missing front/side silhouettes'}.`;
     const duplicateMessage = duplicateScan.duplicates.length
       ? ` Ignored ${duplicateScan.duplicates.length} byte-identical duplicate photo${duplicateScan.duplicates.length === 1 ? '' : 's'}: ${duplicateScan.duplicates.map(({ index, duplicateOf }) => `${selectedPhotos[index].file.name} duplicates ${selectedPhotos[duplicateOf].file.name}`).join('; ')}. A copied image does not create a new camera angle; use genuine diagonal photographs for additional shape coverage.`
       : '';
-    setStatus(`Model ready from ${mesh.effectiveViewCount} unique directional silhouettes. Drag to inspect and export.${duplicateMessage}${mirrorMessage}${geometryMessage}${graphError}${cameraCoverageWarning}${surfaceMessage}${negativeSpaceMessage}${depthFusionMessage}${optimizationMessage} Unobserved regions remain silhouette-hull estimates.`);
+    setStatus(`Model ready from ${mesh.effectiveViewCount} unique directional silhouettes. Drag to inspect and export.${duplicateMessage}${mirrorMessage}${geometryMessage}${graphError}${cameraCoverageWarning}${surfaceMessage}${negativeSpaceMessage}${profileFusionMessage}${depthFusionMessage}${optimizationMessage} Unobserved regions remain silhouette-hull estimates.`);
   } catch (error) {
     elements.modelState.textContent = 'RECONSTRUCTION FAILED';
     elements.meshStats.textContent = 'No mesh';

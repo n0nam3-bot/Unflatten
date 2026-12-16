@@ -144,6 +144,16 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Add regression tests for front/side scale agreement, torso-centerline registration, four cardinal projection consistency, single-view hole rejection, and multi-view depth agreement.
 - [ ] Verify the next browser export visually improves the face, torso, and arm placement; synthetic geometry tests cannot prove anatomy or proportions for the maintained character set.
 
+## Completed implementation — v0.5.4: continuous cross-view profile fusion
+
+- [x] Build signed horizontal foreground-run profiles for every row of each registered silhouette, preserving multiple disjoint runs rather than collapsing arms and torso into one bounding rectangle.
+- [x] Fuse Front/Back width profiles with Right/Left depth profiles using a bounded smooth-min cross-section, rounding the artificial corners where two orthographic silhouette extrusions previously met as separate slabs.
+- [x] Keep diagonal silhouettes as additional hard constraints and use the shared height-normalized coordinate frame introduced in v0.5.3.
+- [x] Apply the same continuous cross-section rule to the head/face, torso, and limbs without claiming semantic anatomy or inventing unseen concavities.
+- [x] Report the number of rounded-corner voxels in the viewer and retain the existing depth-carving, negative-space, 45% occupancy, and watertight-topology safeguards.
+- [x] Add row-profile, symmetric smooth-intersection, four-cardinal-view, missing-axis fallback, and full-production watertight integration tests.
+- [ ] Verify that the maintained character's yellow side-face and blue front-face regions now form one continuous head surface in a fresh browser export.
+
 ## Upcoming — v0.6.0: textures and richer asset support
 
 - [ ] Camera-aware photo projection and color blending.
@@ -206,6 +216,13 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Report raw candidate, accepted, and rejected negative-space pixel counts in mesh diagnostics.
 - [x] Add deterministic regression tests for isolated single-line seams, two-pixel slits, sustained horizontal/vertical channels, and watertight end-to-end reconstruction.
 - [ ] Compare a fresh browser reconstruction against v0.4.13 and v0.4.12; synthetic tests cannot establish visual improvement on the maintained character.
+
+## Still upcoming after v0.5.4
+
+- [ ] Global shared-landmark bundle adjustment and view-consistent feature tracks.
+- [ ] Stronger part-aware continuity constraints for shoulders, arms, hands, legs, face, hair, and clothing, using only evidence visible in the photos.
+- [ ] Camera-model selection and perspective/elevation calibration for oblique or non-turntable images.
+- [ ] Depth-aware surface regularization and a more robust continuous surface extractor.
 
 ## Scope guardrails
 

@@ -1,4 +1,4 @@
-# Unflatten reconstruction pipeline — v0.5.3
+# Unflatten reconstruction pipeline — v0.5.4
 
 ## Exact duplicate-photo guard (v0.4.15)
 
@@ -23,6 +23,18 @@ The v0.5.1 character evidence reported only 7–11 usable correspondences for ea
 - Keep the 45% maximum occupancy-loss guard and restore the exact silhouette volume if extraction is empty or non-watertight.
 
 A deterministic regression uses seven spatially distributed matches per cardinal pair and runs through the production reconstructor. It verifies that the sparse case changes the voxel volume and remains watertight, while fewer than five matches per pair still fall back. This proves the code path, not that independently illustrated character views have correct real-world correspondences; the next browser result must confirm activation and visual improvement.
+
+## Rounded cross-view profile fusion (v0.5.4)
+
+A pure intersection of front and side silhouette extrusions produces a rectangular X/Z cross-section. On a character this can look like two flat slabs meeting along a hard seam: the front image gives one planar face while the side image gives a separate planar profile. v0.5.4 replaces that corner with one continuous rounded cross-section. It directly addresses cases such as the maintained face-placement markup, where the front-face region and side-profile region are the same head surface and must join rather than remain separate sheets.
+
+1. For each registered silhouette row, scan foreground runs and create a signed horizontal distance profile. Pixels inside a run have positive distance to its nearest background edge; pixels outside all runs have negative distance to the nearest foreground run. Multiple runs remain separate, so a visible arm/body gap is not collapsed into a single bounding interval.
+2. Convert each voxel's model coordinate to the shared height-normalized frame and project it into each registered view. Read that row's signed profile distance in the same physical unit.
+3. Take the most restrictive Front/Back width profile and the most restrictive Right/Left depth profile. Combine those two distances with a polynomial smooth-min whose radius is capped at 2.8 horizontal voxels by default. This rounds the X/Z intersection corner while retaining the measured outer width and depth; it does not dilate the subject or extend a single profile through the volume.
+4. Apply any genuine diagonal view as an additional hard signed-distance constraint. If both cardinal profile axes are not available, disable rounded fusion and retain the prior silhouette intersection.
+5. Use the resulting occupancy for the existing depth-carving stage and Gaussian isosurface extraction. Depth carving still requires the established multi-view consensus, 45% occupancy-loss limit, and a watertight result. The viewer reports how many voxels that were inside every raw silhouette were removed only by the rounded profile intersection.
+
+This makes the front-facing width and side-facing depth describe one connected solid envelope. It rounds the head/face and torso cross-sections and can smooth the arm envelope where the views overlap; it does not identify a face, locate eyes/nose/mouth, infer joints, or fabricate hidden anatomy. The radius is deliberately small so thin limbs and real negative-space channels are not merged indiscriminately.
 
 ## Known-angle orthographic turntable depth fusion (v0.5.1)
 

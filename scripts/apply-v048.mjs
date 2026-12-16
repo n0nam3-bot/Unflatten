@@ -74,8 +74,12 @@ function patchPreviewStatus() {
   // v0.5.x replaces the static silhouette-only label with a dynamic status
   // that distinguishes a depth-assisted hull from the safe silhouette fallback.
   // Do not let this legacy patcher overwrite that newer behavior.
-  if (source.includes("elements.modelState.textContent = mesh.depthFusion?.active ? 'DEPTH-ASSISTED HULL' : 'SILHOUETTE HULL';")
-    && (source.includes('Stereo depth was not fused:') || source.includes('Turntable depth was not fused:'))) {
+  const modernDepthStatus = source.includes("elements.modelState.textContent = mesh.depthFusion?.active ? 'DEPTH-ASSISTED HULL' : 'SILHOUETTE HULL';")
+    && (source.includes('Stereo depth was not fused:') || source.includes('Turntable depth was not fused:'));
+  const modernProfileStatus = source.includes('elements.modelState.textContent = mesh.profileFusion?.active')
+    && source.includes('Cross-view profile fusion ACTIVE:')
+    && source.includes('mesh.profileFusion.roundedCornerVoxelCount');
+  if (modernDepthStatus || modernProfileStatus) {
     write(file, source);
     return;
   }

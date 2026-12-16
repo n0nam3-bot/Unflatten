@@ -2,9 +2,10 @@ import { createSilhouetteMask, getMaskBounds, mirrorSilhouetteView } from '../ut
 import { normalizeViewAngles } from '../utils/photo-collection.js';
 import { blendFacingViewColors } from '../utils/color-projection.js';
 import { createProtectedNegativeSpaceMask, preserveProtectedAirChannels } from '../utils/negative-space.js';
-import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.5.3';
-import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth } from './turntable-depth.js?v=0.5.3';
-import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.5.3';
+import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.5.4';
+import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth } from './turntable-depth.js?v=0.5.4';
+import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.5.4';
+import { createCrossViewProfileField } from './profile-fusion.js?v=0.5.4';
 
 const STAGES = Object.freeze([
   { id: 'segment', label: 'Remove backgrounds' },
@@ -562,6 +563,8 @@ export async function reconstructFromImages(images, options = {}) {
     }
 
     const dimensions = estimateModelDimensions(views);
+    const profileFusion = createCrossViewProfileField(views, dimensions, resolution, options.profileFusionOptions);
+    let profileFusionStatus = profileFusion;
     const depthFusion = await estimateTurntableDepthFusion(views, dimensions, {
       featuresByView: options.cameraGeometry?.detectedFeatures,
       maxFeatures: options.depthFeatureOptions?.maxFeatures ?? 360,
@@ -575,8 +578,12 @@ export async function reconstructFromImages(images, options = {}) {
     const volumeSize = resolution ** 3;
     const occupancy = new Uint8Array(volumeSize);
     const silhouetteOccupancy = depthFusion.active ? new Uint8Array(volumeSize) : null;
+    const profileFallbackOccupancy = profileFusion.active ? new Uint8Array(volumeSize) : null;
     const protectedAir = new Uint8Array(volumeSize);
+    const profilePixelBuffer = profileFusion.active ? new Int32Array(views.length) : null;
+    const profileInsideBuffer = profileFusion.active ? new Uint8Array(views.length) : null;
     let depthCarvedVoxelCount = 0;
+    let roundedCornerVoxelCount = 0;
     let occupiedCount = 0;
     report(options.onProgress, 'carve', 0, 18, `Carving ${views.length} directional silhouettes into the shared volume…`);
 
@@ -586,23 +593,33 @@ export async function reconstructFromImages(images, options = {}) {
         const ny = ((y + 0.5) / resolution) * 2 - 1;
         for (let x = 0; x < resolution; x += 1) {
           const nx = ((x + 0.5) / resolution) * 2 - 1;
-          let insideEveryView = true;
+          const modelX = nx * dimensions.width / dimensions.height;
+          const modelY = ny;
+          const modelZ = nz * dimensions.depth / dimensions.height;
+          const profileDistance = profileFusion.active
+            ? profileFusion.evaluateInto(modelX, modelY, modelZ, profilePixelBuffer, profileInsideBuffer)
+            : Infinity;
+          let insideEveryView = profileFusion.active ? profileDistance > 0 : true;
           let negativeSpaceVotes = 0;
-          for (const view of views) {
-            const pixel = projectedViewPixel(view, nx, ny, nz, dimensions);
-            if (pixel < 0 || !view.mask[pixel]) {
+          let exactInside = true;
+          for (let viewIndex = 0; viewIndex < views.length; viewIndex += 1) {
+            const view = views[viewIndex];
+            const pixel = profileFusion.active ? profilePixelBuffer[viewIndex] : projectedViewPixel(view, nx, ny, nz, dimensions);
+            const rawInside = profileFusion.active ? profileInsideBuffer[viewIndex] !== 0 : pixel >= 0 && Boolean(view.mask[pixel]);
+            if (!rawInside) exactInside = false;
+            if (!rawInside) {
               insideEveryView = false;
               if (!view.mirrored && pixel >= 0 && view.negativeSpaceMask?.[pixel]) negativeSpaceVotes += 1;
             }
           }
           const voxel = gridIndex(x, y, z, resolution);
+          if (profileFallbackOccupancy && exactInside) {
+            profileFallbackOccupancy[voxel] = 1;
+            if (insideEveryView === false && profileDistance <= 0) roundedCornerVoxelCount += 1;
+          }
           if (insideEveryView && silhouetteOccupancy) silhouetteOccupancy[voxel] = 1;
           if (insideEveryView && depthFusion.active) {
-            const modelPoint = [
-              nx * dimensions.width * 0.5,
-              ny * dimensions.height * 0.5,
-              nz * dimensions.depth * 0.5
-            ];
+            const modelPoint = [modelX * dimensions.height * 0.5, modelY * dimensions.height * 0.5, modelZ * dimensions.height * 0.5];
             if (isVoxelOccludedByTurntableDepth(modelPoint, depthFusion)) {
               insideEveryView = false;
               depthCarvedVoxelCount += 1;
@@ -636,6 +653,11 @@ export async function reconstructFromImages(images, options = {}) {
       occupiedCount = silhouetteOccupiedCount;
       depthFusionStatus = { ...depthFusion, active: false, reason: 'Depth carving removed more than 45% of the original silhouette volume; the original silhouette volume was restored.' };
     }
+    if (occupiedCount < 12 && profileFusionStatus.active && profileFallbackOccupancy) {
+      occupancy.set(profileFallbackOccupancy);
+      occupiedCount = profileFallbackOccupancy.reduce((sum, value) => sum + value, 0);
+      profileFusionStatus = { ...profileFusion, active: false, reason: 'Rounded cross-view profiles left too little stable volume; the exact silhouette intersection was restored.' };
+    }
     if (occupiedCount < 12) {
       throw new Error('The photos did not produce a usable shared silhouette. Check direction assignments and use consistent framing.');
     }
@@ -644,7 +666,13 @@ export async function reconstructFromImages(images, options = {}) {
     if (depthFusionStatus.active && (!mesh.indices.length || !mesh.surfaceDiagnostics.watertight) && silhouetteOccupancy) {
       occupancy.set(silhouetteOccupancy);
       occupiedCount = silhouetteOccupancy.reduce((sum, value) => sum + value, 0);
-      depthFusionStatus = { ...depthFusion, active: false, reason: 'Depth carving damaged mesh topology; the original watertight silhouette surface was restored.' };
+      depthFusionStatus = { ...depthFusion, active: false, reason: 'Depth carving damaged mesh topology; the rounded cross-view silhouette surface was restored.' };
+      mesh = await createSurfaceMesh(occupancy, views, resolution, dimensions, options.onProgress, protectedAir);
+    }
+    if (profileFusionStatus.active && (!mesh.indices.length || !mesh.surfaceDiagnostics.watertight) && profileFallbackOccupancy) {
+      occupancy.set(profileFallbackOccupancy);
+      occupiedCount = profileFallbackOccupancy.reduce((sum, value) => sum + value, 0);
+      profileFusionStatus = { ...profileFusion, active: false, reason: 'Rounded cross-view profile fusion did not produce a watertight surface; the exact silhouette intersection was restored.' };
       mesh = await createSurfaceMesh(occupancy, views, resolution, dimensions, options.onProgress, protectedAir);
     }
     if (!mesh.indices.length) throw new Error('No visible surface could be generated from these photos.');
@@ -661,7 +689,20 @@ export async function reconstructFromImages(images, options = {}) {
       poseTranslationErrorDegrees: depthFusionStatus.poseTranslationErrorDegrees ?? null,
       pairDiagnostics: depthFusionStatus.pairDiagnostics || []
     };
+    mesh.profileFusion = {
+      active: profileFusionStatus.active,
+      reason: profileFusionStatus.reason || null,
+      mode: profileFusionStatus.mode || null,
+      viewCount: profileFusionStatus.viewCount || 0,
+      frontBackViewCount: profileFusionStatus.frontBackViewCount || 0,
+      leftRightViewCount: profileFusionStatus.leftRightViewCount || 0,
+      diagonalViewCount: profileFusionStatus.diagonalViewCount || 0,
+      roundingRadiusVoxels: profileFusionStatus.roundingRadiusVoxels || 0,
+      roundedCornerVoxelCount: profileFusionStatus.active ? roundedCornerVoxelCount : 0
+    };
     mesh.surfaceDiagnostics.depthFusionActive = depthFusionStatus.active;
+    mesh.surfaceDiagnostics.profileFusionActive = profileFusion.active;
+    mesh.surfaceDiagnostics.profileFusionRoundedVoxelCount = mesh.profileFusion.roundedCornerVoxelCount;
     mesh.surfaceDiagnostics.depthSampleCount = depthFusionStatus.sampleCount;
     mesh.surfaceDiagnostics.depthSupportedViewCount = depthFusionStatus.supportedViewCount;
     report(options.onProgress, 'complete', 1, 100, 'Model ready. You can orbit and export it now.');
@@ -675,10 +716,12 @@ export async function reconstructFromImages(images, options = {}) {
         direction: view.direction,
         angleDegrees: view.angleDegrees
       })),
-      reconstructionMethod: depthFusionStatus.active
-        ? 'directional-visual-hull-with-orthographic-turntable-depth'
-        : 'directional-turntable-visual-hull',
+      reconstructionMethod: profileFusionStatus.active && depthFusionStatus.active
+        ? 'rounded-cross-view-profile-hull-with-orthographic-turntable-depth'
+        : profileFusionStatus.active ? 'rounded-cross-view-profile-hull'
+          : depthFusionStatus.active ? 'directional-visual-hull-with-orthographic-turntable-depth' : 'directional-turntable-visual-hull',
       depthFusion: mesh.depthFusion,
+      profileFusion: mesh.profileFusion,
       dimensions,
       silhouetteCleanup: views.map((view, index) => ({
         view: index + 1,

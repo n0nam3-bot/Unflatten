@@ -120,6 +120,7 @@ async function validateModuleExports() {
     ['src/core/depth-fusion.js', ['estimateDenseDepthFusion', 'isDepthCarvingWithinSafetyLimit', 'isVoxelOccludedByDepth', 'triangulateDepthMatch']],
     ['src/core/turntable-depth.js', ['estimateTurntableDepthFusion', 'isVoxelOccludedByTurntableDepth', 'triangulateTurntableFeatureMatch']],
     ['src/core/turntable-coordinates.js', ['estimateSilhouetteCenterX', 'imagePixelToHeightNormalizedPoint', 'projectHeightNormalizedPoint', 'normalizedVolumePointToHeightUnits']],
+    ['src/core/profile-fusion.js', ['createHorizontalProfileDistanceMap', 'createCrossViewProfileField', 'smoothCrossViewIntersection']],
     ['src/core/camera-geometry.js', ['detectBriefFeatures', 'matchBriefFeatures', 'estimateFundamentalMatrixRansac', 'estimateRelativeCameraPose', 'analyzeMultiViewGeometry', 'optimizeCameraPoseGraph']],
     ['src/utils/image-processing.js', ['createSilhouetteMask', 'prepareViewSilhouettes', 'cleanSilhouetteMask', 'getMaskBounds', 'mirrorSilhouetteView', 'createBorderBackgroundMask']],
     ['src/utils/photo-collection.js', ['mergePhotoFiles', 'removePhotoAt', 'createNextViewAngle', 'normalizeViewAngles', 'inferViewDirectionFromFilename', 'findDuplicatePhotoFiles']],
@@ -170,6 +171,12 @@ async function runTests() {
     console.log(`✓ Orthographic turntable depth fusion passed (${result.depthSamples} standard landmarks; sparse case ${result.sparseDepthSamples} landmarks / ${result.sparsePairCount} pairs / ${result.sparseDensePixels} local pixels; ${result.sparseSupportedViews} views; ${integration.carvedVoxels} standard production voxels carved; sparse production ${sparseIntegration.carvedVoxels} voxels carved; ${sparseIntegration.triangles.toLocaleString()} triangles; watertight=${sparseIntegration.watertight}; weak-view fallback verified).`);
   } catch (error) { fail(`Turntable depth fusion tests failed: ${error.stack || error.message}`); }
   try {
+    const { runProfileFusionTests, runProfileFusionIntegrationTests } = await import('./profile-fusion.test.js');
+    const unit = runProfileFusionTests();
+    const integration = await runProfileFusionIntegrationTests();
+    console.log(`✓ Rounded cross-view profile fusion passed (${unit.cardinalViews} cardinal views; ${integration.roundedCornerVoxels} rounded-corner voxels; ${integration.triangles.toLocaleString()} triangles; watertight=${integration.watertight}).`);
+  } catch (error) { fail(`Cross-view profile fusion tests failed: ${error.stack || error.message}`); }
+  try {
     const { runCameraGeometryTests, runCameraGeometryIntegrationTests } = await import('./camera-geometry.test.js');
     const unit = runCameraGeometryTests();
     const integration = await runCameraGeometryIntegrationTests();
@@ -193,8 +200,8 @@ async function main() {
     '.github/workflows/deploy-and-audit.yml', 'uploads/.gitkeep', 'HANDOFF.md', 'README.md', 'ROADMAP.md',
     'FILE_INDEX.md', 'index.html', 'styles.css', 'src/ui/app.js', 'src/core/reconstructor.js',
     'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'src/utils/photo-collection.js', 'src/utils/color-projection.js', 'tests/audit.js',
-    'src/utils/view-visibility.js', 'src/utils/negative-space.js', 'src/core/depth-fusion.js', 'src/core/turntable-depth.js', 'src/core/turntable-coordinates.js',
-    'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/negative-space.test.js', 'tests/depth-fusion.test.js', 'tests/turntable-depth.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'
+    'src/utils/view-visibility.js', 'src/utils/negative-space.js', 'src/core/depth-fusion.js', 'src/core/turntable-depth.js', 'src/core/turntable-coordinates.js', 'src/core/profile-fusion.js',
+    'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/negative-space.test.js', 'tests/depth-fusion.test.js', 'tests/turntable-depth.test.js', 'tests/profile-fusion.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'
   ];
   for (const file of required) if (!fs.existsSync(path.join(ROOT, file))) fail(`Required project file is missing: ${file}`);
   const htmlPath = path.join(ROOT, 'index.html');
