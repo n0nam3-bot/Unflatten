@@ -195,32 +195,25 @@ export function runProfileFusionTests() {
 export async function runProfileFusionIntegrationTests() {
   const views = makeViews();
   const mesh = await reconstructFromImages([{}, {}, {}, {}], {
-    resolution: 40,
+    resolution: 32,
     viewAngles: [0, 90, 180, 270],
     preparedViews: preparedViews(views),
     cameraGeometry: { detectedFeatures: views.map(() => []) }
   });
-  assert.equal(mesh.profileFusion.active, true,
-    `the production reconstructor should use elliptical cross-sections (${mesh.profileFusion.reason || 'no reason'})`);
-  assert.ok(mesh.profileFusion.shapedVoxelCount > 0,
-    'the production cross-section pass must alter actual occupied voxels');
-  assert.ok(mesh.profileFusion.validFrontProfileRows > 0);
-  assert.ok(mesh.profileFusion.validSideProfileRows > 0);
-  assert.equal(mesh.profileFusion.mode, 'head-only-superellipse-cross-sections');
-  assert.equal(mesh.profileFusion.region, 'head-and-face-only');
-  assert.ok(mesh.profileFusion.shapedVoxelCount <= mesh.profileFusion.rawHullVoxelCount * 0.10,
-    'head profile shaping must never exceed the 10% total-volume safety limit');
+  assert.equal(mesh.profileFusion.active, false,
+    'unverified profile shaping must remain withdrawn from production');
+  assert.equal(mesh.profileFusion.mode, 'withdrawn-experimental');
+  assert.equal(mesh.profileFusion.shapedVoxelCount ?? 0, 0,
+    'the production reconstructor must not trim the head or body with the failed profile prior');
+  assert.match(mesh.profileFusion.reason, /v0\.5\.6 character result/);
+  assert.equal(mesh.surfaceDiagnostics.profileFusionActive, false);
+  assert.equal(mesh.surfaceDiagnostics.profileFusionShapedVoxelCount, 0);
   assert.equal(mesh.surfaceDiagnostics.watertight, true,
-    'head-only cross-sections must not introduce holes or open boundaries');
-  assert.equal(mesh.surfaceDiagnostics.profileFusionActive, true);
-  assert.equal(mesh.depthFusion.active, false,
-    'empty feature sets in this fixture must retain the explicit depth fallback');
-
+    'the restored silhouette/depth baseline must remain watertight');
   return {
-    shapedVoxels: mesh.profileFusion.shapedVoxelCount,
-    frontRows: mesh.profileFusion.validFrontProfileRows,
-    sideRows: mesh.profileFusion.validSideProfileRows,
+    profileShapingWithdrawn: true,
     triangles: mesh.faceCount,
+    depthActive: mesh.depthFusion.active,
     watertight: mesh.surfaceDiagnostics.watertight
   };
 }

@@ -334,7 +334,7 @@ export async function runTurntableDepthIntegrationTests() {
     `the production reconstructor should fuse supported turntable depth (${mesh.depthFusion.reason})`);
   assert.ok(mesh.depthFusion.carvedVoxelCount > 0,
     'the production volume should remove voxels behind measured turntable surfaces');
-  assert.equal(mesh.reconstructionMethod, 'head-only-superellipse-hull-with-orthographic-turntable-depth');
+  assert.equal(mesh.reconstructionMethod, 'directional-visual-hull-with-orthographic-turntable-depth');
   assert.equal(mesh.surfaceDiagnostics.watertight, true,
     'depth-assisted geometry must remain watertight before export');
   assert.equal(mesh.surfaceDiagnostics.depthFusionActive, true,

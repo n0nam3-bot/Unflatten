@@ -1,4 +1,4 @@
-# Unflatten reconstruction pipeline — v0.5.6
+# Unflatten reconstruction pipeline — v0.5.7
 
 ## Exact duplicate-photo guard (v0.4.15)
 
@@ -24,19 +24,15 @@ The v0.5.1 character evidence reported only 7–11 usable correspondences for ea
 
 A deterministic regression uses seven spatially distributed matches per cardinal pair and runs through the production reconstructor. It verifies that the sparse case changes the voxel volume and remains watertight, while fewer than five matches per pair still fall back. This proves the code path, not that independently illustrated character views have correct real-world correspondences; the next browser result must confirm activation and visual improvement.
 
-## Guarded head-only cross-section shaping (v0.5.6)
+## Withdrawn profile-shaping experiments (v0.5.5–v0.5.6)
 
-The v0.5.5 global cross-section operation changed the maintained character geometry too aggressively. The result had a bulbous head and visibly distorted shoulders, torso, skirt, and limbs. A high-resolution watertight mesh did not make that shape acceptable, so the global operation is withdrawn.
+The v0.5.5 global elliptical cross-section operation produced severe head/body distortions on the maintained character. v0.5.6 narrowed the operation to the upper head/face band, but the maintained result still showed an incorrect protruding face/profile and did not meet the requested front-to-side continuity. The head-only pass changed the mesh, but the visual result remained unacceptable. Both operations are withdrawn from production in v0.5.7; `src/core/profile-fusion.js` remains research/test-only.
 
-v0.5.6 confines the experiment to the upper head/face band:
+Production therefore returns to the pre-profile silhouette/depth hull. This is deliberately a rollback, not a claim that the face is solved. Four cardinal views do not adequately constrain the surface between the frontal portrait and side profile. The UI now warns when the input contains no genuine diagonal observations.
 
-1. Extract central horizontal foreground intervals from Front/Back views for head width and Right/Left views for head depth, in the shared height-normalized coordinate frame.
-2. Use the intersections of opposite views at each supported row, but only when both axes provide stable intervals.
-3. Apply a rounded-square superellipse with exponent 2.8 to the central head cross-section. At the front width and side depth axes, the measured silhouette boundaries are retained; only the false rectangular corner is trimmed.
-4. Do not apply this operation below modelY 0.42. The torso, shoulders, arms, skirt, and legs remain on the earlier silhouette/depth hull. Diagonal silhouettes remain hard constraints.
-5. Never expand the original hull. Limit trimmed voxels to 10% of the raw silhouette occupancy. If that cap is exceeded, restore the exact silhouette hull and disable depth carving for the run. If the final mesh is not watertight, restore the exact hull as well.
+## Deterministic camera choice at front/side seams (v0.5.7)
 
-This is a conservative geometric prior, not a semantic face model. It does not identify eyes, nose, cheeks, mouth, ears, hair, or anatomical regions. The v0.5.5 global result is a withdrawn experiment and must not be described as successful continuous-body fusion. The v0.5.6 head result still requires visual verification on the maintained character images.
+At a 45-degree surface normal, the front and side cameras can have exactly equal facing weights. Previously the first uploaded photo won the dominant-sample tie, so the same mesh could receive different face colors when the user selected the same files in a different order. The projection now breaks equal-weight ties using the axis most aligned with the surface normal; exact front/side ties prefer Front/Back for face-facing surfaces. This reduces order-dependent color changes and side-profile texture bleeding at a face-facing diagonal seam. It does not alter geometry or infer facial depth.
 
 ## Known-angle orthographic turntable depth fusion (v0.5.1)
 

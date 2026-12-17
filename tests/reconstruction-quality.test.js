@@ -119,6 +119,24 @@ export function runReconstructionQualityTests() {
   assert.equal(rightDominant.color[0], 0, 'a weaker conflicting front sample must not dilute the dominant right sample');
   assert.equal(rightDominant.color[2], 1);
 
+  const diagonalNormal = [Math.SQRT1_2, 0, Math.SQRT1_2];
+  const frontSideTie = blendFacingViewColors(
+    [redFront, blueRight], diagonalNormal, 0, 0.8, 0,
+    () => 0, { maxColorDistance: 0.01 }
+  );
+  const reversedFrontSideTie = blendFacingViewColors(
+    [blueRight, redFront], diagonalNormal, 0, 0.8, 0,
+    () => 0, { maxColorDistance: 0.01 }
+  );
+  assert.equal(frontSideTie.dominantViewIndex, 0,
+    'a face-facing front/side tie must choose the front portrait as its anchor');
+  assert.equal(reversedFrontSideTie.dominantViewIndex, 1,
+    'front/side tie-breaking must remain tied to camera direction, not upload order');
+  assert.deepEqual([...frontSideTie.color], [...reversedFrontSideTie.color],
+    'reordering the source photos must not change the chosen face color at a 45-degree seam');
+  assert.ok(frontSideTie.color[0] > 0.99 && frontSideTie.color[2] < 0.01,
+    'the front portrait must remain the face-facing anchor at the exact diagonal seam');
+
   const nearRedRight = colorView(90, [1, 0, 0], [240, 32, 12]);
   const agreeing = blendFacingViewColors(
     [redFront, nearRedRight, greenBack],
@@ -141,6 +159,7 @@ export function runReconstructionQualityTests() {
     linearColor: true,
     verticalColorCoverage: true,
     colorConsensus: true,
+    deterministicCameraTieBreak: true,
     viewVisibility: true,
     visibilityRasterizedPixels: visibility.rasterizedPixels
   };

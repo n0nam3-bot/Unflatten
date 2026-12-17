@@ -174,7 +174,7 @@ async function runTests() {
     const { runProfileFusionTests, runProfileFusionIntegrationTests } = await import('./profile-fusion.test.js');
     const unit = runProfileFusionTests();
     const integration = await runProfileFusionIntegrationTests();
-    console.log(`✓ Head-only superellipse profile fusion passed (${unit.cardinalViews} cardinal views; ${integration.shapedVoxels.toLocaleString()} occupied voxels reshaped; ${integration.triangles.toLocaleString()} triangles; watertight=${integration.watertight}).`);
+    console.log(`✓ Experimental profile math remains isolated (${unit.cardinalViews} cardinal views); production profile shaping withdrawn=${integration.profileShapingWithdrawn}; restored mesh watertight=${integration.watertight}.`);
   } catch (error) { fail(`Cross-view profile fusion tests failed: ${error.stack || error.message}`); }
   try {
     const { runCameraGeometryTests, runCameraGeometryIntegrationTests } = await import('./camera-geometry.test.js');

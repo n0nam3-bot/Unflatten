@@ -6,8 +6,8 @@
  * near-orthographic turntable views of the same unchanged subject. It refuses
  * uncertain matches and leaves the visual hull untouched when evidence is weak.
  */
-import { detectBriefFeatures } from './camera-geometry.js?v=0.5.6';
-import { imagePixelToHeightNormalizedPoint, projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.5.6';
+import { detectBriefFeatures } from './camera-geometry.js?v=0.5.7';
+import { imagePixelToHeightNormalizedPoint, projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.5.7';
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const radians = (degrees) => degrees * Math.PI / 180;

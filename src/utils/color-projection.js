@@ -9,7 +9,7 @@
  */
 const MAX_PROJECTION_VIEWS = 8;
 const COLOR_AGREEMENT_LIMIT = 0.22;
-const candidateScratch = new Float64Array(MAX_PROJECTION_VIEWS * 5);
+const candidateScratch = new Float64Array(MAX_PROJECTION_VIEWS * 6);
 
 function srgbToLinear(value) {
   return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
@@ -41,6 +41,7 @@ export function blendFacingViewColors(views, normal, nx, ny, nz, samplePixel, op
   let candidateCount = 0;
   let dominantIndex = -1;
   let dominantWeight = -1;
+  let dominantAxisPriority = -1;
 
   for (let viewIndex = 0; viewIndex < views.length; viewIndex += 1) {
     const view = views[viewIndex];
@@ -53,15 +54,30 @@ export function blendFacingViewColors(views, normal, nx, ny, nz, samplePixel, op
 
     const weight = facing ** 4;
     const pixelOffset = pixel * 4;
-    const scratchOffset = candidateCount * 5;
+    const scratchOffset = candidateCount * 6;
     candidateScratch[scratchOffset] = weight;
     candidateScratch[scratchOffset + 1] = srgbToLinear(view.pixels[pixelOffset] / 255);
     candidateScratch[scratchOffset + 2] = srgbToLinear(view.pixels[pixelOffset + 1] / 255);
     candidateScratch[scratchOffset + 3] = srgbToLinear(view.pixels[pixelOffset + 2] / 255);
     candidateScratch[scratchOffset + 4] = viewIndex;
 
-    if (weight > dominantWeight) {
+    // At an exact front/side diagonal, both cameras can have the same normal
+    // weight. Choosing whichever photo happened to be uploaded first made the
+    // face texture order-dependent. Prefer the axis most aligned with the
+    // surface normal; on a perfect tie, prefer Front/Back for face-facing
+    // surfaces so side-profile facial features do not arbitrarily overwrite
+    // the front portrait at the diagonal seam.
+    const frontAxisAlignment = Math.abs(normal[2]);
+    const sideAxisAlignment = Math.abs(normal[0]);
+    const preferFrontAxis = frontAxisAlignment >= sideAxisAlignment - 1e-9;
+    const viewIsFrontAxis = Math.abs(direction[2]) >= Math.abs(direction[0]);
+    const axisPriority = preferFrontAxis === viewIsFrontAxis ? 1 : 0;
+    candidateScratch[scratchOffset + 5] = axisPriority;
+
+    if (weight > dominantWeight + 1e-12
+      || (Math.abs(weight - dominantWeight) <= 1e-12 && axisPriority > dominantAxisPriority)) {
       dominantWeight = weight;
+      dominantAxisPriority = axisPriority;
       dominantIndex = candidateCount;
     }
     candidateCount += 1;
@@ -69,7 +85,7 @@ export function blendFacingViewColors(views, normal, nx, ny, nz, samplePixel, op
 
   if (candidateCount === 0 || dominantIndex < 0) return null;
 
-  const dominantOffset = dominantIndex * 5;
+  const dominantOffset = dominantIndex * 6;
   const anchorRed = candidateScratch[dominantOffset + 1];
   const anchorGreen = candidateScratch[dominantOffset + 2];
   const anchorBlue = candidateScratch[dominantOffset + 3];
@@ -80,7 +96,7 @@ export function blendFacingViewColors(views, normal, nx, ny, nz, samplePixel, op
   let rejectedViewCount = 0;
 
   for (let candidate = 0; candidate < candidateCount; candidate += 1) {
-    const offset = candidate * 5;
+    const offset = candidate * 6;
     const red = candidateScratch[offset + 1];
     const green = candidateScratch[offset + 2];
     const blue = candidateScratch[offset + 3];
