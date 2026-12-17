@@ -2,9 +2,9 @@ import { createSilhouetteMask, getMaskBounds, mirrorSilhouetteView } from '../ut
 import { normalizeViewAngles } from '../utils/photo-collection.js';
 import { blendFacingViewColors } from '../utils/color-projection.js';
 import { createProtectedNegativeSpaceMask, preserveProtectedAirChannels } from '../utils/negative-space.js';
-import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.5.8';
-import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth } from './turntable-depth.js?v=0.5.8';
-import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.5.8';
+import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.5.9';
+import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth } from './turntable-depth.js?v=0.5.9';
+import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.5.9';
 
 const STAGES = Object.freeze([
   { id: 'segment', label: 'Remove backgrounds' },

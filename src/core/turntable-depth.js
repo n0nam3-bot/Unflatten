@@ -1,13 +1,18 @@
 /**
- * Orthographic turntable depth fusion for direction-labelled reference views.
+ * Global-track-validated orthographic depth fusion for labelled turntable views.
  *
- * Unlike essential-matrix stereo, this path uses Unflatten's explicit azimuths
- * and its registered silhouette projection. It is suitable only for aligned,
- * near-orthographic turntable views of the same unchanged subject. It refuses
- * uncertain matches and leaves the visual hull untouched when evidence is weak.
+ * Pairwise FAST/BRIEF candidates are only hypotheses. They must join into a
+ * shared landmark track visible in at least three genuine views, agree under
+ * one least-squares orthographic 3D fit, pass all-view silhouette checks, and
+ * carry a compatible local appearance-region signature before they can
+ * support bounded pair-local depth triangles. Diagonal angles are supported;
+ * mirrored views never count as independent observations. This is geometric
+ * consistency, not semantic anatomy, dense photogrammetry, or hidden-surface
+ * inference.
  */
-import { detectBriefFeatures } from './camera-geometry.js?v=0.5.8';
-import { imagePixelToHeightNormalizedPoint, projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.5.8';
+import { detectBriefFeatures } from './camera-geometry.js?v=0.5.9';
+import { imagePixelToHeightNormalizedPoint, projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.5.9';
+import { matchPartAwareFeatures } from './part-correspondence.js?v=0.5.9';
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const radians = (degrees) => degrees * Math.PI / 180;
@@ -31,63 +36,6 @@ function normalizedFeature(feature, view) {
   return normalized ? { p: normalized.projected, y: normalized.y } : { p: NaN, y: NaN };
 }
 
-function hamming(first, second) {
-  let count = 0;
-  for (let index = 0; index < 4; index += 1) {
-    let value = first[index] ^ second[index];
-    value -= (value >>> 1) & 0x55555555;
-    value = (value & 0x33333333) + ((value >>> 2) & 0x33333333);
-    count += (((value + (value >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
-  }
-  return count;
-}
-
-function nearestAlongRows(source, target, sourceView, targetView, options = {}) {
-  const verticalTolerance = clamp(Number(options.verticalTolerance ?? 0.035), 0.005, 0.12);
-  const maxDistance = clamp(Number(options.maxHamming ?? 76), 8, 128);
-  const ratio = clamp(Number(options.ratio ?? 0.94), 0.55, 0.995);
-  const minimumGap = clamp(Number(options.minimumUniqueness ?? 4), 0, 32);
-  const normalizedSource = source.map((feature) => normalizedFeature(feature, sourceView));
-  const normalizedTarget = target.map((feature) => normalizedFeature(feature, targetView));
-
-  const findNearest = (left, right, leftCoordinates, rightCoordinates) => left.map((feature, leftIndex) => {
-    let best = -1;
-    let bestDistance = Infinity;
-    let secondDistance = Infinity;
-    for (let rightIndex = 0; rightIndex < right.length; rightIndex += 1) {
-      if (Math.abs(leftCoordinates[leftIndex].y - rightCoordinates[rightIndex].y) > verticalTolerance) continue;
-      const distance = hamming(feature.descriptor, right[rightIndex].descriptor);
-      if (distance < bestDistance) {
-        secondDistance = bestDistance;
-        bestDistance = distance;
-        best = rightIndex;
-      } else if (distance < secondDistance) {
-        secondDistance = distance;
-      }
-    }
-    const unique = best >= 0 && bestDistance <= maxDistance
-      && (!Number.isFinite(secondDistance)
-        || (secondDistance - bestDistance >= minimumGap && bestDistance < secondDistance * ratio));
-    return { best: unique ? best : -1, distance: bestDistance, secondDistance };
-  });
-
-  const forward = findNearest(source, target, normalizedSource, normalizedTarget);
-  const reverse = findNearest(target, source, normalizedTarget, normalizedSource);
-  const matches = [];
-  for (let index = 0; index < forward.length; index += 1) {
-    const match = forward[index];
-    if (match.best < 0 || reverse[match.best]?.best !== index) continue;
-    matches.push({
-      first: source[index],
-      second: target[match.best],
-      distance: match.distance,
-      verticalError: Math.abs(normalizedSource[index].y - normalizedTarget[match.best].y),
-      confidence: clamp(1 - match.distance / Math.max(1, maxDistance), 0.1, 1)
-    });
-  }
-  return matches;
-}
-
 /**
  * Intersect two registered orthographic turntable rays using their known angles.
  * `x` and `z` use the same normalized coordinates as the silhouette carver.
@@ -108,6 +56,58 @@ export function triangulateTurntableFeatureMatch(first, second, firstView, secon
   if (![x, y, z, verticalError].every(Number.isFinite)
     || Math.abs(x) > 1.08 || Math.abs(y) > 1.08 || Math.abs(z) > 1.08) return null;
   return { point: [x, y, z], verticalError };
+}
+
+/**
+ * Fit one shared orthographic 3D point to three or more view observations.
+ * Horizontal residuals are returned in each source photo's pixel units.
+ */
+export function fitOrthographicLandmarkTrack(observations) {
+  if (!Array.isArray(observations) || observations.length < 3) return null;
+  let xx = 0;
+  let xz = 0;
+  let zz = 0;
+  let xp = 0;
+  let zp = 0;
+  const normalized = [];
+  for (const observation of observations) {
+    const angle = radians(observation.view?.angleDegrees);
+    const cosine = Math.cos(angle);
+    const sine = Math.sin(angle);
+    const coordinate = normalizedFeature(observation.feature, observation.view);
+    if (![cosine, sine, coordinate.p, coordinate.y].every(Number.isFinite)) return null;
+    xx += cosine * cosine;
+    xz += cosine * sine;
+    zz += sine * sine;
+    xp += cosine * coordinate.p;
+    zp += sine * coordinate.p;
+    normalized.push({ ...observation, cosine, sine, coordinate });
+  }
+  const determinant = xx * zz - xz * xz;
+  if (!Number.isFinite(determinant) || determinant < 0.18) return null;
+  const x = (xp * zz - zp * xz) / determinant;
+  const z = (xx * zp - xz * xp) / determinant;
+  const ys = normalized.map((item) => item.coordinate.y).sort((a, b) => a - b);
+  const middle = Math.floor(ys.length / 2);
+  const y = ys.length % 2 ? ys[middle] : (ys[middle - 1] + ys[middle]) * 0.5;
+  if (![x, y, z].every(Number.isFinite) || Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) > 1.08) return null;
+
+  let squaredError = 0;
+  let maximumErrorPixels = 0;
+  for (const item of normalized) {
+    const projected = x * item.cosine + z * item.sine;
+    const pixelError = Math.abs(projected - item.coordinate.p)
+      * Math.max(1, Number(item.view.bounds?.halfHeight) || (item.view.height - 1) * 0.5);
+    squaredError += pixelError * pixelError;
+    maximumErrorPixels = Math.max(maximumErrorPixels, pixelError);
+  }
+  return {
+    point: [x, y, z],
+    rmsReprojectionPixels: Math.sqrt(squaredError / normalized.length),
+    maximumReprojectionPixels: maximumErrorPixels,
+    verticalSpread: Math.max(...ys) - Math.min(...ys),
+    viewCount: normalized.length
+  };
 }
 
 function sampleMaskNear(view, x, y, radius = 3) {
@@ -134,12 +134,6 @@ function pointInsideAllSilhouettes(point, views) {
   return true;
 }
 
-function cardinalAngle(angleDegrees) {
-  const angle = wrapDegrees(angleDegrees);
-  const nearest = [0, 90, 180, 270].reduce((best, value) =>
-    angleGap(angle, value) < angleGap(angle, best) ? value : best, 0);
-  return angleGap(angle, nearest) <= 0.5 ? nearest : null;
-}
 
 /** Build a stable local Delaunay triangulation of matched image landmarks. */
 export function triangulateLocalDepthSamples(samples, options = {}) {
@@ -224,6 +218,71 @@ export function triangulateLocalDepthSamples(samples, options = {}) {
   }).map((triangle) => triangle.map((index) => points[index].sourceIndex));
 }
 
+/**
+ * Merge pairwise edges only when the resulting track has at most one feature
+ * per view. This prevents a repeated plaid stripe or eye highlight from making
+ * a contradictory multi-observation track.
+ */
+function createNonConflictingTracks(edges) {
+  const parent = new Map();
+  const members = new Map();
+  const observations = new Map();
+  const ensure = (node) => {
+    if (parent.has(node.id)) return;
+    parent.set(node.id, node.id);
+    members.set(node.id, new Set([node.view.index]));
+    observations.set(node.id, new Map([[node.view.index, node]]));
+  };
+  const find = (id) => {
+    let root = id;
+    while (parent.get(root) !== root) root = parent.get(root);
+    let current = id;
+    while (parent.get(current) !== current) {
+      const next = parent.get(current);
+      parent.set(current, root);
+      current = next;
+    }
+    return root;
+  };
+  const acceptedEdges = [];
+  const ordered = [...edges].sort((a, b) => a.match.distance - b.match.distance);
+  for (const edge of ordered) {
+    ensure(edge.firstNode);
+    ensure(edge.secondNode);
+    const rootA = find(edge.firstNode.id);
+    const rootB = find(edge.secondNode.id);
+    if (rootA === rootB) {
+      // A cycle edge is valuable independent pair confirmation. Both nodes
+      // are already in one non-conflicting track, so retain the edge without
+      // changing its observation set.
+      acceptedEdges.push(edge);
+      continue;
+    }
+    const setA = members.get(rootA);
+    const setB = members.get(rootB);
+    const mapA = observations.get(rootA);
+    const mapB = observations.get(rootB);
+    let conflict = false;
+    for (const [viewIndex, node] of mapB) {
+      const existing = mapA.get(viewIndex);
+      if (existing && existing.id !== node.id) { conflict = true; break; }
+    }
+    if (conflict) continue;
+    parent.set(rootB, rootA);
+    for (const viewIndex of setB) setA.add(viewIndex);
+    for (const [viewIndex, node] of mapB) mapA.set(viewIndex, node);
+    acceptedEdges.push(edge);
+  }
+
+  const tracks = new Map();
+  for (const edge of acceptedEdges) {
+    const root = find(edge.firstNode.id);
+    if (!tracks.has(root)) tracks.set(root, { observations: new Map(observations.get(root)), edges: [] });
+    tracks.get(root).edges.push(edge);
+  }
+  return [...tracks.values()].filter((track) => track.observations.size >= 3);
+}
+
 function buildTurntableDepthMap(view, samples, options = {}) {
   const { width, height, mask } = view;
   const length = width * height;
@@ -253,12 +312,11 @@ function buildTurntableDepthMap(view, samples, options = {}) {
     return true;
   };
 
-  // Keep each camera-pair patch isolated. A triangle may interpolate only
-  // points triangulated from the same pair of genuine views; unrelated pair
-  // matches must never be connected into a large invented surface.
+  // Pair AND appearance-region local: no triangle can connect features from
+  // unrelated camera pairs or different coarse color/height regions.
   const groups = new Map();
   for (const sample of samples) {
-    const key = sample.pairKey || 'legacy-local-points';
+    const key = `${sample.pairKey || 'legacy'}|${sample.partKey || 'unknown'}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(sample);
   }
@@ -299,8 +357,7 @@ function buildTurntableDepthMap(view, samples, options = {}) {
     }
   }
 
-  // Isolated landmarks that cannot form a safe local triangle remain small
-  // point patches. They are never expanded to the full foreground region.
+  // Untriangulated globally confirmed landmarks receive only small patches.
   for (const sample of samples) {
     if (coveredSamples.has(sample)) continue;
     const centerX = Math.round(sample.x);
@@ -336,10 +393,9 @@ function buildTurntableDepthMap(view, samples, options = {}) {
 
   const minimumDensePixels = Math.max(32, Math.floor(maskArea * 0.001));
   if (densePixelCount < minimumDensePixels) return null;
-  const angle = wrapDegrees(view.angleDegrees);
   return {
     viewIndex: view.index,
-    angleDegrees: angle,
+    angleDegrees: wrapDegrees(view.angleDegrees),
     width,
     height,
     bounds: boundsFor(view),
@@ -349,8 +405,6 @@ function buildTurntableDepthMap(view, samples, options = {}) {
     densePixelCount,
     triangulatedTriangleCount,
     triangulatedPixelCount,
-    // d = -x·sin(theta) + z·cos(theta) points toward the assigned camera
-    // for every azimuth, so the visible surface is always the maximum d.
     nearIsMaximum: true,
     margin: clamp(Number(options.margin ?? 0.045), 0.015, 0.12)
   };
@@ -369,18 +423,14 @@ function makeFallback(reason, stats = {}) {
   };
 }
 
-/**
- * Fuse local feature correspondences using the known turntable azimuths.
- * Only cardinal views are used in this first implementation because the
- * established projection convention is exact for 0/90/180/270 degree slots.
- */
+/** Fuse pair candidates only after a shared 3+ view track passes global fitting. */
 export async function estimateTurntableDepthFusion(views, dimensions, options = {}) {
   if (!Array.isArray(views) || views.length < 3 || !dimensions) {
     return makeFallback('At least three real turntable views are required for orthographic depth fusion.');
   }
-  const usableViews = views.filter((view) => cardinalAngle(view.angleDegrees) !== null && !view.mirrored);
+  const usableViews = views.filter((view) => Number.isFinite(Number(view.angleDegrees)) && !view.mirrored);
   if (usableViews.length < 3) {
-    return makeFallback('At least three genuine Front, Right, Back, or Left views are required. Synthetic mirrored views cannot supply independent depth.');
+    return makeFallback('At least three genuine, direction-assigned views are required. Synthetic mirrored views cannot supply independent depth.');
   }
 
   let featureSets = options.featuresByView;
@@ -395,7 +445,7 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
       featureSets.push(features);
       options.onProgress?.({
         overall: (index + 1) / views.length,
-        message: `Finding turntable landmarks in view ${index + 1} of ${views.length}…`
+        message: `Finding part-consistent turntable landmarks in view ${index + 1} of ${views.length}…`
       });
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
@@ -412,64 +462,123 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
     }
   }
   if (pairs.length < 2) {
-    return makeFallback('Not enough non-opposed cardinal view pairs are available for turntable depth matching.', {
+    return makeFallback('Not enough non-opposed genuine view pairs are available for turntable depth matching.', {
       candidatePairCount: pairs.length
     });
   }
 
-  const samplesByView = new Map(usableViews.map((view) => [view.index, []]));
+  const pairEdges = [];
   const pairDiagnostics = [];
-  let totalSamples = 0;
-  let acceptedPairCount = 0;
-  // Real illustrated turntable views often produce only 7–12 reliable
-  // same-height correspondences per adjacent pair. Each point is independently
-  // triangulated and silhouette-validated, so 6 well-separated samples are a
-  // useful local constraint; larger counts remain preferable.
-  const minimumPairMatches = clamp(Math.floor(options.minimumPairMatches ?? 6), 5, 120);
+  let appearanceRejectedMatchCount = 0;
   for (let pairIndex = 0; pairIndex < pairs.length; pairIndex += 1) {
     const { a, b, gap } = pairs[pairIndex];
     const firstFeatures = featureSets[a.index] || [];
     const secondFeatures = featureSets[b.index] || [];
-    const matches = nearestAlongRows(firstFeatures, secondFeatures, a, b, options.matchOptions);
+    const matching = matchPartAwareFeatures(firstFeatures, secondFeatures, a, b, options.matchOptions);
+    const matches = matching.matches;
+    appearanceRejectedMatchCount += matching.appearanceRejectedCount;
     const pairKey = `${a.index}:${b.index}`;
-    let acceptedForPair = 0;
+    let candidateMatches = 0;
     for (const match of matches) {
       const triangulated = triangulateTurntableFeatureMatch(match.first, match.second, a, b);
       if (!triangulated || triangulated.verticalError > Number(options.maximumVerticalError ?? 0.04)) continue;
       if (!pointInsideAllSilhouettes(triangulated.point, usableViews)) continue;
-      const [x, , z] = triangulated.point;
-      const angleA = radians(a.angleDegrees);
-      const angleB = radians(b.angleDegrees);
-      const depthA = -x * Math.sin(angleA) + z * Math.cos(angleA);
-      const depthB = -x * Math.sin(angleB) + z * Math.cos(angleB);
-      const confidence = match.confidence * clamp(1 - triangulated.verticalError / 0.04, 0.2, 1);
-      samplesByView.get(a.index).push({ x: match.first.x, y: match.first.y, depth: depthA, confidence, pairKey });
-      samplesByView.get(b.index).push({ x: match.second.x, y: match.second.y, depth: depthB, confidence, pairKey });
-      acceptedForPair += 1;
+      pairEdges.push({
+        firstNode: { id: `${a.index}:${match.firstIndex}`, view: a, featureIndex: match.firstIndex, feature: match.first },
+        secondNode: { id: `${b.index}:${match.secondIndex}`, view: b, featureIndex: match.secondIndex, feature: match.second },
+        pairKey,
+        match,
+        initialPoint: triangulated.point
+      });
+      candidateMatches += 1;
     }
     pairDiagnostics.push({
       fromAngle: a.angleDegrees,
       toAngle: b.angleDegrees,
       angularGapDegrees: gap,
       descriptorMatches: matches.length,
-      acceptedDepthSamples: acceptedForPair,
-      accepted: acceptedForPair >= minimumPairMatches
+      appearanceRejectedMatches: matching.appearanceRejectedCount,
+      candidateMatches,
+      sharedTrackMatches: 0,
+      acceptedDepthSamples: 0,
+      accepted: false
     });
-    if (acceptedForPair >= minimumPairMatches) {
-      acceptedPairCount += 1;
-      totalSamples += acceptedForPair;
-    } else {
-      // Do not let a weak pair add a few potentially incorrect depth pixels.
-      if (acceptedForPair > 0) {
-        samplesByView.get(a.index).splice(-acceptedForPair);
-        samplesByView.get(b.index).splice(-acceptedForPair);
-      }
-    }
     options.onProgress?.({
       overall: (pairIndex + 1) / pairs.length,
-      message: `Matching orthographic depth between ${a.angleDegrees}° and ${b.angleDegrees}° views…`
+      message: `Checking appearance-consistent landmarks between ${a.angleDegrees}° and ${b.angleDegrees}° views…`
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  const candidateTracks = createNonConflictingTracks(pairEdges);
+  const maximumTrackError = clamp(Number(options.maximumTrackReprojectionPixels ?? 5.5), 1, 16);
+  const maximumTrackVerticalSpread = clamp(Number(options.maximumTrackVerticalSpread ?? 0.045), 0.008, 0.12);
+  const validTracks = [];
+  let reprojectionErrorSum = 0;
+  for (const track of candidateTracks) {
+    const observations = [...track.observations.values()].map((node) => ({ feature: node.feature, view: node.view }));
+    const fitted = fitOrthographicLandmarkTrack(observations);
+    if (!fitted || fitted.maximumReprojectionPixels > maximumTrackError
+      || fitted.verticalSpread > maximumTrackVerticalSpread
+      || !pointInsideAllSilhouettes(fitted.point, usableViews)) continue;
+    const regionCounts = new Map();
+    for (const edge of track.edges) {
+      const key = edge.match.partKey || 'unknown';
+      regionCounts.set(key, (regionCounts.get(key) || 0) + 1);
+    }
+    const dominantRegion = [...regionCounts].sort((a, b) => b[1] - a[1])[0];
+    const partKey = dominantRegion?.[0] || 'unknown';
+    const regionConsistency = dominantRegion ? dominantRegion[1] / Math.max(1, track.edges.length) : 0;
+    if (regionConsistency < clamp(Number(options.minimumPartRegionConsistency ?? 0.55), 0.5, 1)) continue;
+    const meanConfidence = track.edges.reduce((sum, edge) => sum + edge.match.confidence, 0) / Math.max(1, track.edges.length);
+    const trackConfidence = meanConfidence * clamp(1 - fitted.rmsReprojectionPixels / maximumTrackError, 0.25, 1);
+    validTracks.push({ ...track, fitted, partKey, confidence: trackConfidence });
+    reprojectionErrorSum += fitted.rmsReprojectionPixels;
+  }
+
+  const samplesByView = new Map(usableViews.map((view) => [view.index, []]));
+  const edgesPerPair = new Map();
+  for (const track of validTracks) {
+    const [x, , z] = track.fitted.point;
+    for (const edge of track.edges) {
+      edgesPerPair.set(edge.pairKey, (edgesPerPair.get(edge.pairKey) || 0) + 1);
+      for (const node of [edge.firstNode, edge.secondNode]) {
+        const angle = radians(node.view.angleDegrees);
+        const depth = -x * Math.sin(angle) + z * Math.cos(angle);
+        samplesByView.get(node.view.index).push({
+          x: node.feature.x,
+          y: node.feature.y,
+          depth,
+          confidence: track.confidence,
+          pairKey: edge.pairKey,
+          partKey: track.partKey,
+          trackId: track.fitted.point.join(':')
+        });
+      }
+    }
+  }
+
+  const minimumPairMatches = clamp(Math.floor(options.minimumPairMatches ?? 6), 5, 120);
+  let acceptedPairCount = 0;
+  for (let index = 0; index < pairDiagnostics.length; index += 1) {
+    const diagnostic = pairDiagnostics[index];
+    const pairKey = `${pairs[index].a.index}:${pairs[index].b.index}`;
+    const trackMatches = edgesPerPair.get(pairKey) || 0;
+    diagnostic.sharedTrackMatches = trackMatches;
+    diagnostic.acceptedDepthSamples = trackMatches;
+    diagnostic.accepted = trackMatches >= minimumPairMatches;
+    if (diagnostic.accepted) acceptedPairCount += 1;
+  }
+
+  // Drop weak camera-pair groups completely; they cannot contribute triangles
+  // or point patches merely because another pair happened to be strong.
+  const acceptedPairKeys = new Set();
+  for (let index = 0; index < pairDiagnostics.length; index += 1) {
+    if (!pairDiagnostics[index].accepted) continue;
+    acceptedPairKeys.add(`${pairs[index].a.index}:${pairs[index].b.index}`);
+  }
+  for (const [viewIndex, samples] of samplesByView) {
+    samplesByView.set(viewIndex, samples.filter((sample) => acceptedPairKeys.has(sample.pairKey)));
   }
 
   const maps = [];
@@ -482,17 +591,26 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
   const densePixelCount = maps.reduce((sum, map) => sum + map.densePixelCount, 0);
   const triangulatedTriangleCount = maps.reduce((sum, map) => sum + map.triangulatedTriangleCount, 0);
   const triangulatedPixelCount = maps.reduce((sum, map) => sum + map.triangulatedPixelCount, 0);
+  const multiViewObservationCount = validTracks.reduce((sum, track) => sum + track.observations.size, 0);
+  const partRegionCount = new Set(validTracks.map((track) => track.partKey)).size;
+  const meanTrackReprojectionPixels = validTracks.length ? reprojectionErrorSum / validTracks.length : 0;
   const minimumTotalSamples = clamp(Math.floor(options.minimumTotalSamples ?? 24), 12, 400);
-  if (acceptedPairCount < 2 || maps.length < 3 || totalSamples < minimumTotalSamples) {
+  const sampleCount = validTracks.length;
+  if (acceptedPairCount < 2 || maps.length < 3 || multiViewObservationCount < minimumTotalSamples) {
     const bestPairs = pairDiagnostics.map((pair) =>
-      `${pair.fromAngle}°→${pair.toAngle}°: ${pair.acceptedDepthSamples} usable matches`
+      `${pair.fromAngle}°→${pair.toAngle}°: ${pair.sharedTrackMatches} shared tracks`
     ).join('; ');
     return makeFallback(
-      `The aligned images did not provide enough unique, same-height surface matches across three views. ${bestPairs || 'No usable adjacent pairs were found.'}`,
+      `Not enough globally consistent 3+ view part-region tracks survived reprojection and silhouette checks. ${bestPairs || 'No usable adjacent pairs were found.'}`,
       {
         candidatePairCount: pairs.length,
         acceptedPairCount,
-        sampleCount: totalSamples,
+        sampleCount,
+        sharedTrackCount: validTracks.length,
+        multiViewObservationCount,
+        partRegionCount,
+        appearanceRejectedMatchCount,
+        meanTrackReprojectionPixels,
         supportedViewCount: maps.length,
         densePixelCount,
         triangulatedTriangleCount,
@@ -505,16 +623,24 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
   return {
     active: true,
     mode: 'orthographic-turntable',
-    reason: 'Consistent same-height landmarks were triangulated from the known turntable angles and fused into per-view depth constraints.',
+    reason: 'Appearance-region-consistent landmarks were globally fitted across three or more genuine views before local depth patches were accepted.',
     maps,
     dimensions,
-    sampleCount: totalSamples,
+    sampleCount,
+    sharedTrackCount: validTracks.length,
+    multiViewObservationCount,
+    partRegionCount,
+    appearanceRejectedMatchCount,
+    meanTrackReprojectionPixels,
     densePixelCount,
     supportedViewCount: maps.length,
     candidatePairCount: pairs.length,
     acceptedPairCount,
     pairDiagnostics,
+    // Local Delaunay remains pair-local; its inputs are now admitted only
+    // after shared multi-view track validation.
     supportMode: triangulatedTriangleCount ? 'pair-local-delaunay-depth-surface' : 'localized-triangulated-landmark-patches',
+    correspondenceMode: 'global-multiview-part-region-tracks',
     triangulatedTriangleCount,
     triangulatedPixelCount,
     minimumPairMatches
@@ -544,8 +670,6 @@ export function isVoxelOccludedByTurntableDepth(point, depthFusion) {
       : projected.depth > map.depth[index] + map.margin;
     if (behindSurface) occlusionVotes += 1;
   }
-  // A single sparse landmark patch must not punch a hole through the character.
-  // Require two genuinely independent camera maps to agree that a voxel is behind
-  // their observed surfaces.
+  // One map cannot punch a hole: two independent genuine cameras must agree.
   return occlusionVotes >= 2;
 }

@@ -1,4 +1,4 @@
-# Local audit placeholder
+# Generated raw repository file index
 
 <!-- RAW_FILE_URL_INDEX:START -->
 - `.github/workflows/deploy-and-audit.yml` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/.github/workflows/deploy-and-audit.yml
@@ -16,6 +16,7 @@
 - `scripts/regenerate-file-index.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/regenerate-file-index.mjs
 - `src/core/camera-geometry.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/core/camera-geometry.js
 - `src/core/depth-fusion.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/core/depth-fusion.js
+- `src/core/part-correspondence.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/core/part-correspondence.js
 - `src/core/profile-fusion.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/core/profile-fusion.js
 - `src/core/reconstructor.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/core/reconstructor.js
 - `src/core/turntable-coordinates.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/src/core/turntable-coordinates.js
@@ -35,6 +36,7 @@
 - `tests/export-optimization.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/export-optimization.test.js
 - `tests/isosurface-topology.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/isosurface-topology.test.js
 - `tests/negative-space.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/negative-space.test.js
+- `tests/part-correspondence.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/part-correspondence.test.js
 - `tests/photo-collection.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/photo-collection.test.js
 - `tests/profile-fusion.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/profile-fusion.test.js
 - `tests/reconstruction-quality.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/reconstruction-quality.test.js
