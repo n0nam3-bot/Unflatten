@@ -88,7 +88,7 @@ function synchronizeReleaseLabels() {
 
   const readmeFile = 'README.md';
   let readme = read(readmeFile);
-  readme = readme.replace(/(\*\*Current capability:\*\* v)\d+\.\d+\.\d+/, `$1${version}`);
+  readme = readme.replace(/(\*\*Current baseline: v)\d+\.\d+\.\d+/, `$1${version}`);
   readme = readme.replace(/such as `v\d+\.\d+\.\d+-compact-quantized-glb\.zip`/, `such as ` + '`v' + version + '-staged-pages-pipeline.zip`');
   readme = readme.replace(
     /The workflow validates and extracts direct-child `uploads\/\*\.zip` archives into the repository root, removes processed ZIPs, regenerates `FILE_INDEX\.md`, audits, commits, and deploys\./,
@@ -101,4 +101,5 @@ updateAuditCore();
 removeRecoveryWorkflowInjectionFromLegacyPatcher();
 synchronizeSourceModuleVersions();
 synchronizeReleaseLabels();
+await import('./apply-front-side-wrap.mjs');
 console.log(`✓ Audit preflight prepared: dynamic v${version} cache checks; deleted recovery workflow is not required.`);

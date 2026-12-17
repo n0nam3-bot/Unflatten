@@ -2,7 +2,7 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable directional mesh from reference photos locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current baseline: v0.5.9.** Pairwise feature matches are treated as candidates, not proof. A depth landmark must be linked into a non-conflicting track observed in at least three genuine views, fit one shared orthographic 3D point within a bounded reprojection error, agree with all supplied silhouettes, and remain consistent with coarse local appearance/height regions. Only then can it support a bounded, pair-local depth patch. Cardinal and genuine diagonal directions are supported; mirrored views do not count as independent observations. This is a stricter correspondence stage, not semantic anatomy or a complete continuous surface reconstruction. Visual improvement on the maintained character is not yet verified.
+> **Current baseline: v0.5.10.** Pairwise feature matches are treated as candidates, not proof. A depth landmark must be linked into a non-conflicting track observed in at least three genuine views, fit one shared orthographic 3D point within a bounded reprojection error, agree with all supplied silhouettes, and remain consistent with coarse local appearance/height regions. Only then can it support a bounded, pair-local depth patch. Cardinal and genuine diagonal directions are supported; mirrored views do not count as independent observations. This is a stricter correspondence stage, not semantic anatomy or a complete continuous surface reconstruction. Visual improvement on the maintained character is not yet verified.
 
 ## What it currently does
 
@@ -14,6 +14,7 @@
 - Registers silhouettes in a shared height-normalized coordinate system and estimates independent width, height, and depth.
 - Detects foreground-only FAST/BRIEF features and builds robust camera-pose diagnostics. The perspective camera graph remains diagnostic; its arbitrary translation scale does not drive production carving.
 - Uses v0.5.9 multi-view landmark tracks for production orthographic depth support. Appearance is a local CIELab image cue, not an anatomical classifier. A track must be observed in at least three real views and pass global orthographic reprojection, vertical consistency, and all-view silhouette checks. Local Delaunay patches remain constrained to one exact camera pair, one coarse appearance/height region, and the source foreground mask.
+- Adds a **Side-to-front wrap preview**: genuine Right/Left side silhouettes are bent along quarter-circle arcs that start on the Front centerline. The two translucent sheets intentionally overlap the front-facing surface. This is a viewport-only experiment and is excluded from OBJ/GLB exports; it does not change the production hull.
 - Requires at least two independent depth maps to agree before carving behind a measured surface. If evidence is weak, more than 45% of silhouette occupancy would be removed, or the extracted mesh is not watertight, the silhouette hull is restored.
 - Keeps the unsuccessful v0.5.5 global ellipse and v0.5.6 head-only superellipse experiments disabled. Their synthetic results did not translate into acceptable proportions on the maintained character.
 - Converts the occupied volume to a smoothed triangle surface with marching tetrahedra and reports topology diagnostics. Smoothing reduces voxel stair-stepping; it does not create unobserved geometry.
@@ -41,7 +42,7 @@ Manual colored comparison marks stored in `/temp/results/` are maintainer eviden
 - Export reduction is conservative spatial clustering, not a full quadric-error decimator. Some models may receive little reduction to preserve topology.
 - Mobile CPU and memory use remain constrained by the 96³ mobile / 128³ desktop volume and 480 / 512 mask presets.
 
-A fresh v0.5.9 browser result must be reviewed at front, diagonal, side, and rear rotations before describing the maintained character output as improved. Synthetic tests verify the new matching rules, not the visual anatomy of a specific character.
+The v0.5.10 side-wrap preview is an explicit geometry visualization, not a quality claim. A fresh browser result must be reviewed at front, diagonal, side, and rear rotations before describing the maintained character output as improved. Synthetic tests verify the new matching rules, not the visual anatomy of a specific character.
 
 ## GitHub Pages
 

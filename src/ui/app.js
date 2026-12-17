@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.5.9';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.5.9';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.5.9';
-import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.5.9';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.5.10';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.5.10';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.5.10';
+import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.5.10';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -17,7 +17,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.5.9';
+} from '../utils/photo-collection.js?v=0.5.10';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -67,6 +67,7 @@ let maskPointerDown = false;
 let lastMaskPoint = null;
 let currentMesh = null;
 let modelObject = null;
+let wrapObject = null;
 let renderer = null;
 let scene = null;
 let camera = null;
@@ -95,11 +96,19 @@ function updateStageState(stageId, progress) {
 }
 
 function clearModel() {
-  if (!modelObject || !scene) return;
-  scene.remove(modelObject);
-  modelObject.geometry.dispose();
-  modelObject.material.dispose();
-  modelObject = null;
+  if (!scene) return;
+  if (modelObject) {
+    scene.remove(modelObject);
+    modelObject.geometry.dispose();
+    modelObject.material.dispose();
+    modelObject = null;
+  }
+  if (wrapObject) {
+    scene.remove(wrapObject);
+    wrapObject.geometry.dispose();
+    wrapObject.material.dispose();
+    wrapObject = null;
+  }
 }
 
 function fitCamera() {
@@ -128,9 +137,25 @@ function showMesh(mesh) {
   modelObject.castShadow = true;
   modelObject.receiveShadow = true;
   scene.add(modelObject);
+  // SIDE_WRAP_EXPERIMENT_OVERLAY: intentionally draw above the hull/front image.
+  if (mesh.sideWrapExperiment?.active && mesh.sideWrapExperiment.indices?.length) {
+    const wrapGeometry = createBufferGeometry(mesh.sideWrapExperiment, THREE);
+    const wrapMaterial = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.58,
+      side: THREE.DoubleSide,
+      depthTest: false,
+      depthWrite: false
+    });
+    wrapObject = new THREE.Mesh(wrapGeometry, wrapMaterial);
+    wrapObject.renderOrder = 3;
+    scene.add(wrapObject);
+  }
   currentMesh = mesh;
   elements.placeholder.hidden = true;
   elements.modelState.textContent = mesh.depthFusion?.active ? 'DEPTH-ASSISTED HULL' : 'SILHOUETTE HULL';
+  if (mesh.sideWrapExperiment?.active) elements.modelState.textContent += ' + SIDE WRAP TEST';
   elements.modelState.title = mesh.depthFusion?.active
     ? `Localized orthographic depth constrained ${mesh.depthFusion.sampleCount.toLocaleString()} landmarks from ${mesh.depthFusion.acceptedPairCount} camera pairs across ${mesh.depthFusion.supportedViewCount} views. The experimental head/profile shaping passes were withdrawn after visual regressions.`
     : `Turntable depth was not fused: ${mesh.depthFusion?.reason || 'insufficient reliable overlap'}. The silhouette-hull fallback was preserved. Experimental head/profile shaping is withdrawn.`;
@@ -141,7 +166,12 @@ function showMesh(mesh) {
       : `No depth fusion · ${mesh.depthFusion?.reason || 'insufficient reliable overlap'} The current model is a silhouette hull, not a complete photogrammetry reconstruction.`)
       + ' Experimental cross-view profile shaping is disabled after the v0.5.5/v0.5.6 character regressions.';
   }
-  elements.modelState.classList.add('ready');
+  elements.modelState.classList.add('ready');  if (mesh.sideWrapExperiment?.active && elements.depthDiagnostics) {
+    const wrap = mesh.sideWrapExperiment;
+    elements.depthDiagnostics.textContent += ` Side→Front wrap TEST: ${wrap.sideAngles.join('° / ')}° views · ${wrap.vertexCount.toLocaleString()} overlay vertices · ${wrap.triangleCount.toLocaleString()} triangles · ${wrap.frontOverlapVertexCount.toLocaleString()} front-center overlap vertices. This translucent curved sheet is viewport-only and is intentionally not included in OBJ/GLB exports.`;
+    elements.modelState.title += ' A translucent side-profile wrap is sweeping onto the front centerline; this is a deliberate viewport overlap test, not part of the exported mesh.';
+  }
+
   const mirrorText = mesh.mirroredViews.length ? ` · ${mesh.mirroredViews.length} mirrored view(s)` : '';
   const dimensions = mesh.dimensions;
   const sizeText = dimensions ? ` · W×H×D ${dimensions.width.toFixed(2)}×${dimensions.height.toFixed(2)}×${dimensions.depth.toFixed(2)}` : '';
@@ -151,6 +181,7 @@ function showMesh(mesh) {
     ? mesh.surfaceDiagnostics.watertight ? ' · closed' : ' · topology check'
     : '';
   elements.meshStats.textContent = `${mesh.vertexCount.toLocaleString()} verts · ${mesh.faceCount.toLocaleString()} tris · ${mesh.resolution}³${sizeText}${mirrorText}${surfaceText}${topologyText}${optimizedText}`;
+  if (mesh.sideWrapExperiment?.active) elements.meshStats.textContent += ` · side-wrap ${mesh.sideWrapExperiment.vertexCount.toLocaleString()}v/${mesh.sideWrapExperiment.triangleCount.toLocaleString()}t`;
   elements.exportOBJ.disabled = false;
   elements.exportOBJGzip.disabled = !SUPPORTS_COMPRESSED_OBJ;
   elements.exportOBJGzip.title = SUPPORTS_COMPRESSED_OBJ

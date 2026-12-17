@@ -2,7 +2,15 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.5.9` — pairwise BRIEF matches are now only candidate edges. Accepted depth support must come from non-conflicting landmark tracks observed in at least three genuine views, fit to one shared orthographic 3D point with bounded reprojection error, checked against every genuine silhouette, and consistent with coarse non-semantic appearance/height regions. Tracks may use any genuine assigned azimuth, including diagonal views; mirrored views never count as independent evidence. Only then may their observations create bounded pair-local Delaunay depth maps. The two-map carving vote, 45% occupancy-loss guard, and watertight topology fallback remain. This tightens correspondence validation; it does not create a dense global surface, semantic anatomy, or hidden concavities. Visual verification against the maintained character is still pending.
+**Current application baseline:** `v0.5.10` — adds a viewport-only side-to-front quarter-arc experiment. Genuine Right/Left profile sheets sweep from the shared Front centerline toward the front silhouette edges and deliberately overlap the front surface. The existing silhouette/depth hull remains unchanged and exports omit the overlay. Global multi-view track validation from v0.5.9 remains active; visual verification is pending.
+
+## Experiment — v0.5.10 side-to-front wrap preview
+
+- [x] Build a translucent curved sheet from each genuine 90° / 270° side silhouette.
+- [x] Map the face-facing edge of each side row onto the shared centerline of the Front image, then sweep the remaining side profile outward along a quarter-circle arc using the Front silhouette width.
+- [x] Intentionally allow both side sheets to overlap each other and the front-facing surface at the centerline so the transition can be inspected directly while orbiting.
+- [x] Keep this experiment separate from occupancy carving, the production hull, and OBJ/GLB exports; expose side angles, overlay vertex/triangle counts, and front-overlap counts in the viewer.
+- [ ] Visually review the maintained character from front, both 45° transitions, and both side rotations before deciding whether to keep, reshape, or remove the experiment.
 
 ## Completed — v0.4.8 multi-view color continuity
 

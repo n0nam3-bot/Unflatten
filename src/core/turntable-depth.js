@@ -10,9 +10,9 @@
  * consistency, not semantic anatomy, dense photogrammetry, or hidden-surface
  * inference.
  */
-import { detectBriefFeatures } from './camera-geometry.js?v=0.5.9';
-import { imagePixelToHeightNormalizedPoint, projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.5.9';
-import { matchPartAwareFeatures } from './part-correspondence.js?v=0.5.9';
+import { detectBriefFeatures } from './camera-geometry.js?v=0.5.10';
+import { imagePixelToHeightNormalizedPoint, projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.5.10';
+import { matchPartAwareFeatures } from './part-correspondence.js?v=0.5.10';
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const radians = (degrees) => degrees * Math.PI / 180;

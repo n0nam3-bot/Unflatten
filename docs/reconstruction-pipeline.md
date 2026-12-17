@@ -1,4 +1,13 @@
-# Unflatten reconstruction pipeline — v0.5.9
+# Unflatten reconstruction pipeline — v0.5.10
+
+## v0.5.10: side-to-front quarter-arc preview
+
+The maintained v0.5.9 hull is left intact for this experiment. After the production mesh is generated, `buildFrontCenteredSideWrap` samples genuine Right (90°) and Left (270°) foreground rows. Each side row is registered to the Front row at the same height. Its face-facing edge maps to X=0 on the shared Front centerline; the rest of the profile sweeps outward using `X = ±frontHalfWidth · sin(qπ/2)`. Z remains the measured side-photo depth coordinate. This deliberately makes the two side sheets overlap one another and the front-facing surface near the centerline.
+
+The resulting indexed, vertex-colored strips are shown as a translucent `MeshBasicMaterial` overlay with depth testing disabled so the overlap remains visible while orbiting. The overlay is diagnostic only: it does not add/remove voxels, does not change the watertight base mesh, and is not passed to OBJ/GLB serialization. The viewer reports each source side angle, overlay vertex/triangle counts, and the number of vertices on the front-center overlap. Mirrored side views are excluded; a genuine Front and at least one genuine cardinal side photo are required.
+
+This is a deliberate projection test, not a physically validated body surface or an anatomical reconstruction method. It should be judged by inspecting the front-to-diagonal-to-side transition. The output may visibly overlap or look like a bent sheet; that is expected for this diagnostic and is not a defect in the production hull.
+
 
 ## v0.5.9: global multi-view landmark-track validation
 

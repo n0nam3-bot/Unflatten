@@ -2,9 +2,10 @@ import { createSilhouetteMask, getMaskBounds, mirrorSilhouetteView } from '../ut
 import { normalizeViewAngles } from '../utils/photo-collection.js';
 import { blendFacingViewColors } from '../utils/color-projection.js';
 import { createProtectedNegativeSpaceMask, preserveProtectedAirChannels } from '../utils/negative-space.js';
-import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.5.9';
-import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth } from './turntable-depth.js?v=0.5.9';
-import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.5.9';
+import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.5.10';
+import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth } from './turntable-depth.js?v=0.5.10';
+import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.5.10';
+import { buildFrontCenteredSideWrap } from './front-side-wrap.js?v=0.5.10';
 
 const STAGES = Object.freeze([
   { id: 'segment', label: 'Remove backgrounds' },
@@ -650,6 +651,8 @@ export async function reconstructFromImages(images, options = {}) {
       mesh = await createSurfaceMesh(occupancy, views, resolution, dimensions, options.onProgress, protectedAir);
     }
     if (!mesh.indices.length) throw new Error('No visible surface could be generated from these photos.');
+    // Viewport-only test: curve genuine side profiles onto the Front centerline.
+    const sideWrapExperiment = buildFrontCenteredSideWrap(views, dimensions, { maxSide: 192 });
     mesh.depthFusion = {
       active: depthFusionStatus.active,
       reason: depthFusionStatus.reason,
@@ -692,6 +695,7 @@ export async function reconstructFromImages(images, options = {}) {
         : 'directional-turntable-visual-hull',
       depthFusion: mesh.depthFusion,
       profileFusion: mesh.profileFusion,
+      sideWrapExperiment,
       dimensions,
       silhouetteCleanup: views.map((view, index) => ({
         view: index + 1,
