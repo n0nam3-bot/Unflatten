@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth, triangulateTurntableFeatureMatch } from '../src/core/turntable-depth.js';
+import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth, triangulateLocalDepthSamples, triangulateTurntableFeatureMatch } from '../src/core/turntable-depth.js';
 import { reconstructFromImages } from '../src/core/reconstructor.js';
 import { estimateSilhouetteCenterX, imagePixelToHeightNormalizedPoint, projectHeightNormalizedPoint } from '../src/core/turntable-coordinates.js';
 
@@ -79,6 +79,34 @@ function makeFeatures(views) {
   });
 }
 
+function makeLocalPatchFeatures(views) {
+  const points = [];
+  for (let row = 0; row < 3; row += 1) for (let column = 0; column < 3; column += 1) {
+    const x = (column - 1) * 0.12;
+    const z = (row - 1) * 0.12;
+    const y = -0.18 + column * 0.09 + row * 0.05;
+    points.push({ x, y, z });
+  }
+  const descriptors = points.map((_, index) => new Uint32Array([
+    Math.imul(index + 11, 0x9e3779b1) >>> 0,
+    Math.imul(index + 23, 0x85ebca6b) >>> 0,
+    Math.imul(index + 37, 0xc2b2ae35) >>> 0,
+    Math.imul(index + 53, 0x27d4eb2f) >>> 0
+  ]));
+  return views.map((view) => {
+    const angle = view.angleDegrees * Math.PI / 180;
+    return points.map((point, index) => {
+      const projectedX = point.x * Math.cos(angle) + point.z * Math.sin(angle);
+      return {
+        x: view.bounds.centerX + projectedX * view.bounds.halfHeight,
+        y: view.bounds.centerY - point.y * view.bounds.halfHeight,
+        score: 100,
+        descriptor: new Uint32Array(descriptors[index])
+      };
+    });
+  });
+}
+
 function makePreparedViews(views) {
   return views.map((view) => ({
     width: view.width,
@@ -140,6 +168,29 @@ export async function runTurntableDepthTests() {
   assert.ok(Math.abs(triangulated.point[1] - known.y) < 1e-6);
   assert.ok(Math.abs(triangulated.point[2] - known.z) < 1e-6);
 
+  const localPatchSamples = [
+    { x: 20, y: 20, depth: 0.10, confidence: 1 },
+    { x: 52, y: 20, depth: 0.12, confidence: 1 },
+    { x: 52, y: 52, depth: 0.16, confidence: 1 },
+    { x: 20, y: 52, depth: 0.14, confidence: 1 }
+  ];
+  const localTriangles = triangulateLocalDepthSamples(localPatchSamples, { maximumEdge: 48, maximumDepthSpread: 0.10 });
+  assert.equal(localTriangles.length, 2, 'four mutually supported samples should form two local surface triangles');
+  const duplicatePointSamples = [
+    { x: 20, y: 20, depth: 0.10, confidence: 1 },
+    { x: 20, y: 20, depth: 0.10, confidence: 1 },
+    { x: 52, y: 20, depth: 0.12, confidence: 1 },
+    { x: 52, y: 52, depth: 0.16, confidence: 1 },
+    { x: 20, y: 52, depth: 0.14, confidence: 1 }
+  ];
+  const duplicatePointTriangles = triangulateLocalDepthSamples(duplicatePointSamples, { maximumEdge: 48, maximumDepthSpread: 0.10 });
+  assert.equal(duplicatePointTriangles.length, 2, 'duplicate image coordinates should be removed without shifting returned source indices');
+  assert.ok(duplicatePointTriangles.flat().every((index) => index !== 1), 'triangles must reference the retained original samples, not the removed duplicate');
+  const rejectedLongPatch = triangulateLocalDepthSamples([
+    { x: 0, y: 0, depth: 0.1 }, { x: 180, y: 0, depth: 0.1 }, { x: 90, y: 160, depth: 0.1 }
+  ], { maximumEdge: 48 });
+  assert.equal(rejectedLongPatch.length, 0, 'widely separated landmarks must not be bridged by an invented large surface patch');
+
   const fusion = await estimateTurntableDepthFusion(views, { width: 0.8, height: 1.8, depth: 0.6 }, {
     featuresByView: features,
     minimumPairMatches: 20,
@@ -154,10 +205,9 @@ export async function runTurntableDepthTests() {
   assert.ok(fusion.sampleCount >= 50, 'the point cloud should contain multiple verified correspondences');
   assert.ok(fusion.densePixelCount > 300, 'supported landmarks should create bounded local depth support');
 
-  // Sparse but spatially distributed evidence models the user's character
-  // screenshot: only 7–11 usable matches per genuine cardinal pair. The former
-  // 24-match threshold and two-landmark pixel overlap rule incorrectly forced
-  // an unchanged silhouette hull in that situation.
+  // Sparse but spatially distributed evidence models the maintained character
+  // screenshot: fewer than a dozen usable matches per genuine cardinal pair.
+  // Pair-local interpolation must not bridge distant, unsupported regions.
   const sparseIndices = [0, 10, 20, 30, 40, 50, 63];
   const sparseViews = makeViews([0, 90, 180, 270]);
   const sparseAllFeatures = makeFeatures(sparseViews);
@@ -166,11 +216,19 @@ export async function runTurntableDepthTests() {
     sparseViews, { width: 0.8, height: 1.8, depth: 0.6 }, { featuresByView: sparseFeatures }
   );
   assert.equal(sparseFusion.active, true,
-    `7 distributed real-view landmarks should activate local depth patches (${sparseFusion.reason})`);
+    `sparse distributed real-view landmarks should activate bounded depth patches (${sparseFusion.reason})`);
   assert.equal(sparseFusion.acceptedPairCount, 4, 'all four cardinal pairs with seven matches should be accepted');
   assert.ok(sparseFusion.supportedViewCount >= 3, 'sparse fusion must still support at least three genuine views');
   assert.ok(sparseFusion.densePixelCount >= 300, 'single triangulated landmarks should create only bounded local depth support');
-  assert.equal(sparseFusion.supportMode, 'localized-triangulated-landmark-patches');
+  const localPatchViews = makeViews([0, 90, 180, 270]);
+  const localPatchFusion = await estimateTurntableDepthFusion(
+    localPatchViews, { width: 0.8, height: 1.8, depth: 0.6 }, { featuresByView: makeLocalPatchFeatures(localPatchViews) }
+  );
+  assert.equal(localPatchFusion.active, true,
+    `small coherent landmark groups should produce supported depth patches (${localPatchFusion.reason})`);
+  assert.equal(localPatchFusion.supportMode, 'pair-local-delaunay-depth-surface');
+  assert.ok(localPatchFusion.triangulatedTriangleCount > 0, 'pair-local matches should form interpolated surface triangles');
+  assert.ok(localPatchFusion.triangulatedPixelCount > 0, 'triangles should fill bounded image pixels between observed landmarks');
 
   const tooSparseFeatures = sparseAllFeatures.map((items) => sparseIndices.slice(0, 4).map((index) => items[index]));
   const tooSparseFusion = await estimateTurntableDepthFusion(
@@ -287,6 +345,8 @@ export async function runTurntableDepthTests() {
     sparseDepthSamples: sparseFusion.sampleCount,
     sparseDensePixels: sparseFusion.densePixelCount,
     sparseSupportedViews: sparseFusion.supportedViewCount,
+    localSurfaceTriangles: localPatchFusion.triangulatedTriangleCount,
+    localSurfacePixels: localPatchFusion.triangulatedPixelCount,
     depthCarving: true,
     weakViewFallback: true
   };
@@ -294,27 +354,31 @@ export async function runTurntableDepthTests() {
 
 export async function runSparseTurntableDepthIntegrationTests() {
   const views = makeViews([0, 90, 180, 270]);
-  const allFeatures = makeFeatures(views);
-  const sparseIndices = [0, 10, 20, 30, 40, 50, 63];
-  const sparseFeatures = allFeatures.map((items) => sparseIndices.map((index) => items[index]));
+  const sparseFeatures = makeLocalPatchFeatures(views);
   const mesh = await reconstructFromImages([{}, {}, {}, {}], {
-    resolution: 32,
+    resolution: 64,
     viewAngles: [0, 90, 180, 270],
     preparedViews: makePreparedViews(views),
     cameraGeometry: { detectedFeatures: sparseFeatures }
   });
   assert.equal(mesh.depthFusion.active, true,
-    `the production reconstructor should accept seven consistent landmarks per cardinal pair (${mesh.depthFusion.reason})`);
+    `the production reconstructor should accept nine consistent local landmarks per cardinal pair (${mesh.depthFusion.reason})`);
   assert.ok(mesh.depthFusion.acceptedPairCount >= 2);
   assert.ok(mesh.depthFusion.supportedViewCount >= 3);
   assert.ok(mesh.depthFusion.carvedVoxelCount > 0,
     'sparse measured depth must alter the shared volume rather than only change a status label');
+  assert.ok(mesh.depthFusion.triangulatedTriangleCount > 0,
+    'the production mesh must use pair-local interpolated depth surfaces');
+  assert.ok(mesh.depthFusion.triangulatedPixelCount > 0,
+    'the production maps must include supported surface pixels between measured landmarks');
   assert.equal(mesh.surfaceDiagnostics.watertight, true);
   return {
     pairCount: mesh.depthFusion.acceptedPairCount,
     landmarks: mesh.depthFusion.sampleCount,
     supportedViews: mesh.depthFusion.supportedViewCount,
     carvedVoxels: mesh.depthFusion.carvedVoxelCount,
+    localSurfaceTriangles: mesh.depthFusion.triangulatedTriangleCount,
+    localSurfacePixels: mesh.depthFusion.triangulatedPixelCount,
     triangles: mesh.faceCount,
     watertight: mesh.surfaceDiagnostics.watertight
   };
@@ -341,6 +405,8 @@ export async function runTurntableDepthIntegrationTests() {
     'depth-fusion diagnostics must survive surface extraction');
   return {
     carvedVoxels: mesh.depthFusion.carvedVoxelCount,
+    localSurfaceTriangles: mesh.depthFusion.triangulatedTriangleCount,
+    localSurfacePixels: mesh.depthFusion.triangulatedPixelCount,
     triangles: mesh.faceCount,
     watertight: mesh.surfaceDiagnostics.watertight
   };

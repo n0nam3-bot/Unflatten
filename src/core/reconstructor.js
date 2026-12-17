@@ -2,9 +2,9 @@ import { createSilhouetteMask, getMaskBounds, mirrorSilhouetteView } from '../ut
 import { normalizeViewAngles } from '../utils/photo-collection.js';
 import { blendFacingViewColors } from '../utils/color-projection.js';
 import { createProtectedNegativeSpaceMask, preserveProtectedAirChannels } from '../utils/negative-space.js';
-import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.5.7';
-import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth } from './turntable-depth.js?v=0.5.7';
-import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.5.7';
+import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.5.8';
+import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth } from './turntable-depth.js?v=0.5.8';
+import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.5.8';
 
 const STAGES = Object.freeze([
   { id: 'segment', label: 'Remove backgrounds' },
@@ -658,6 +658,9 @@ export async function reconstructFromImages(images, options = {}) {
       supportedViewCount: depthFusionStatus.supportedViewCount,
       acceptedPairCount: depthFusionStatus.acceptedPairCount || 0,
       candidatePairCount: depthFusionStatus.candidatePairCount || 0,
+      triangulatedTriangleCount: depthFusionStatus.triangulatedTriangleCount || 0,
+      triangulatedPixelCount: depthFusionStatus.triangulatedPixelCount || 0,
+      supportMode: depthFusionStatus.supportMode || 'localized-triangulated-landmark-patches',
       carvedVoxelCount: depthFusionStatus.active ? depthCarvedVoxelCount : 0,
       poseRotationErrorDegrees: depthFusionStatus.poseRotationErrorDegrees ?? null,
       poseTranslationErrorDegrees: depthFusionStatus.poseTranslationErrorDegrees ?? null,

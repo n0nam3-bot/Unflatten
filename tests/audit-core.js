@@ -118,7 +118,7 @@ async function validateModuleExports() {
   const expected = [
     ['src/core/reconstructor.js', ['reconstructFromImages', 'getReconstructionStages', 'estimateModelDimensions', 'selectFacingView']],
     ['src/core/depth-fusion.js', ['estimateDenseDepthFusion', 'isDepthCarvingWithinSafetyLimit', 'isVoxelOccludedByDepth', 'triangulateDepthMatch']],
-    ['src/core/turntable-depth.js', ['estimateTurntableDepthFusion', 'isVoxelOccludedByTurntableDepth', 'triangulateTurntableFeatureMatch']],
+    ['src/core/turntable-depth.js', ['estimateTurntableDepthFusion', 'isVoxelOccludedByTurntableDepth', 'triangulateTurntableFeatureMatch', 'triangulateLocalDepthSamples']],
     ['src/core/turntable-coordinates.js', ['estimateSilhouetteCenterX', 'imagePixelToHeightNormalizedPoint', 'projectHeightNormalizedPoint', 'normalizedVolumePointToHeightUnits']],
     ['src/core/profile-fusion.js', ['createHorizontalProfileDistanceMap', 'createCrossViewProfileField', 'isHeadProfileWithinSafetyLimit', 'smoothCrossViewIntersection']],
     ['src/core/camera-geometry.js', ['detectBriefFeatures', 'matchBriefFeatures', 'estimateFundamentalMatrixRansac', 'estimateRelativeCameraPose', 'analyzeMultiViewGeometry', 'optimizeCameraPoseGraph']],

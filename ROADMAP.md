@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified.
 
-**Current application baseline:** `v0.5.7` — both the v0.5.5 global elliptical-profile operation and v0.5.6 head-only superellipse are withdrawn after the maintained character screenshots showed incorrect proportions and a still-disconnected face/profile surface. Production has reverted to the pre-profile silhouette/depth hull. v0.5.7 makes dominant color-camera selection deterministic at equal front/side diagonal normals, preventing upload order from selecting the side profile as the face anchor. This is a color-projection consistency fix, not a geometry fix. Sparse orthographic depth remains local and requires two independent maps to agree; component-aware face/body correspondences, global landmark bundle adjustment, limb continuity, perspective/elevation calibration, metric scale, semantic anatomy, and complete dense depth remain unfinished.
+**Current application baseline:** `v0.5.8` — keeps the v0.5.7 silhouette/depth hull and deterministic face-camera tie-break, and upgrades sparse orthographic depth from isolated constant-depth circles to bounded pair-local Delaunay depth surfaces. Triangles may use only matches accepted from the same genuine camera pair, must remain short and depth-consistent, and are interpolated only inside the original foreground mask. Two independent camera maps must still agree before carving. The withdrawn v0.5.5/v0.5.6 profile experiments remain disabled. This creates more continuous measured local patches, not semantic anatomy or a complete character surface; component-aware region tracking, global landmark bundle adjustment, perspective/elevation calibration, metric scale, and hidden concavity inference remain unfinished.
 
 ## Completed — v0.4.8 multi-view color continuity
 
@@ -242,18 +242,30 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Add deterministic regression tests for isolated single-line seams, two-pixel slits, sustained horizontal/vertical channels, and watertight end-to-end reconstruction.
 - [ ] Compare a fresh browser reconstruction against v0.4.13 and v0.4.12; synthetic tests cannot establish visual improvement on the maintained character.
 
-## Still upcoming after v0.5.7
+## Implemented — v0.5.8 pair-local triangulated depth surfaces
 
-- [ ] Global shared-landmark bundle adjustment and view-consistent feature tracks.
-- [ ] Stronger part-aware continuity constraints for shoulders, arms, hands, legs, face, hair, and clothing, using only evidence visible in the photos.
-- [ ] Camera-model selection and perspective/elevation calibration for oblique or non-turntable images.
-- [ ] Depth-aware surface regularization and a more robust continuous surface extractor.
+- [x] Group accepted depth correspondences by the exact camera pair that produced them; never triangulate across unrelated pair groups.
+- [x] Build bounded Delaunay triangles from local image landmarks, reject long edges, degenerate patches, and excessive depth spread, and interpolate depth barycentrically across the triangle.
+- [x] Rasterize only on foreground pixels in the contributing camera view; keep the small point-patch fallback for landmarks that cannot form a safe triangle.
+- [x] Preserve the independent two-view occlusion vote, 45% occupancy-loss guard, and watertight topology rollback.
+- [x] Expose local triangle count, supported image-pixel count, and actual carved voxel count in reconstruction diagnostics.
+- [x] Add tests for local triangle interpolation, long-edge rejection, coherent multi-view patch activation, production volume carving, and watertight output.
+- [ ] Verify that the maintained browser character produces more than the previous 28 refined voxels and visibly improves its face/body surfaces. Synthetic tests do not establish that result.
+
+## Still upcoming after v0.5.8
+
+- [ ] Shared 3D landmark tracks across all views with robust global bundle adjustment.
+- [ ] Part-aware cross-view correspondence for the face, head, shoulders, arms, hands, torso, skirt, and legs.
+- [ ] Stronger feature matching for independently illustrated, rotated, stylized, and low-texture views.
+- [ ] Perspective/orthographic model selection, camera elevation checks, and scale calibration where evidence supports them.
+- [ ] Global depth-surface regularization and evaluation of Marching Cubes / dual contouring.
+- [ ] Visual verification against the maintained character and the offline Fast3D reference measurements without importing its model or any AI code into production.
 
 ## Scope guardrails
 
 - A visual hull is not a photogrammetry or semantic body-reconstruction solution and cannot infer unseen concavities.
-- v0.4 camera geometry still provides a diagnostic pinhole pose graph with arbitrary translation scale and no shared-landmark bundle adjustment. Production v0.5.3 uses registered cardinal turntable angles, a shared height-normalized coordinate frame, and a robust mid-body origin for orthographic point triangulation. Sparse same-height matches create bounded local depth patches, but only two-view-consistent depth can remove volume; this still does not deliver complete depth, reliable facial anatomy, hair strands, or separate arm surfaces.
-- v0.4.2 extracts a smoother closed isosurface from the visual hull. v0.4.3 can reduce its triangle count while preserving closed-manifold edge counts. The v0.5.3 stage corrects cross-view physical scale and body-center registration, v0.5.5 global cross-sections are withdrawn; v0.5.6 head-only profile shaping is withdrawn in v0.5.7 and production returns to the pre-profile hull, and two-view agreement still governs sparse depth carving; it improves local neighborhoods around supported orthographic landmark matches; full depth recovery, global bundle adjustment, stronger perspective calibration, and view-consistent shape priors are still required for consistent shape detail.
+- The v0.4 perspective pose graph remains diagnostic only: translation scale is arbitrary and global bundle adjustment is unfinished. Production depth uses registered cardinal angles, shared height-normalized coordinates, and a robust mid-body origin. v0.5.8 adds bounded Delaunay patches only where at least three nearby, same-pair correspondences support a short, depth-consistent triangle; two independent view maps must still agree before a voxel is removed. This is not complete depth, reliable facial anatomy, hair-strand recovery, or separate arm-surface reconstruction.
+- The v0.4.2 isosurface smooths the visual hull and v0.4.3 spatial clustering reduces mesh size only when topology remains closed. The v0.5.5 global cross-section and v0.5.6 head-only profile experiments are withdrawn after visual regressions; production uses the pre-profile silhouette/depth hull. Full depth recovery, global bundle adjustment, stronger perspective calibration, and part-aware shape constraints remain necessary for convincing character geometry.
 - v0.4.3 uses spatial vertex clustering rather than full quadric-error edge-collapse simplification. It may retain more geometry when stronger clustering would damage topology. v0.4.4 adds a compressed `.obj.gz` archive to avoid forcing geometry loss just to fit source-hosting upload limits. v0.4.5 fixes a marching-tetrahedra face-culling issue that could leave boundary edges at narrow gaps and versions static assets to prevent stale page code. v0.4.6 added lossless GLB gzip transport. v0.4.8 adds compact 16-bit quantized GLB output while retaining the original full-precision exporter; compact files require `KHR_mesh_quantization` support and are not bit-identical to the source float mesh.
 - A mirrored view assumes bilateral symmetry; it cannot reveal asymmetrical unseen geometry.
 - Background removal is edge-aware color processing, not semantic segmentation; difficult or touching boundaries may still need optional correction.

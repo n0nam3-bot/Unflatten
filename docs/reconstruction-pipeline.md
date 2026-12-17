@@ -1,4 +1,4 @@
-# Unflatten reconstruction pipeline — v0.5.7
+# Unflatten reconstruction pipeline — v0.5.8
 
 ## Exact duplicate-photo guard (v0.4.15)
 
@@ -34,6 +34,19 @@ Production therefore returns to the pre-profile silhouette/depth hull. This is d
 
 At a 45-degree surface normal, the front and side cameras can have exactly equal facing weights. Previously the first uploaded photo won the dominant-sample tie, so the same mesh could receive different face colors when the user selected the same files in a different order. The projection now breaks equal-weight ties using the axis most aligned with the surface normal; exact front/side ties prefer Front/Back for face-facing surfaces. This reduces order-dependent color changes and side-profile texture bleeding at a face-facing diagonal seam. It does not alter geometry or infer facial depth.
 
+## Pair-local Delaunay depth surfaces (v0.5.8)
+
+The v0.5.7 screenshot reported 37 accepted landmarks across four cardinal camera pairs but only 28 voxels refined. Its depth maps represented each landmark as a small constant-depth disk; most of the foreground between sparse points remained unconstrained. v0.5.8 adds bounded piecewise-planar support without pretending the matches describe the complete character:
+
+- Accepted triangulations retain the identity of the exact camera pair that produced them. Samples from different pairs are never connected into one triangle.
+- Each pair's 2D samples are triangulated with Delaunay. Degenerate triangles, edges above the local pixel limit, and triangles whose depth range is too large are rejected.
+- For each accepted triangle, depth is interpolated barycentrically across its projected image footprint. Rasterization is clipped to the contributing view's foreground mask; it never expands the silhouette or fills background holes.
+- A landmark not covered by a safe triangle retains the prior small radius-limited constant-depth patch.
+- Overlapping patches keep the existing local depth-spread rejection. A voxel is carved only when two distinct camera maps agree it lies behind their locally observed surfaces.
+- The 45% occupancy-loss guard and watertight topology rollback remain unchanged. Diagnostics distinguish accepted landmarks, pair-local triangles, rasterized support pixels, and actual removed voxels.
+
+This is a set of local piecewise-planar depth patches, not global bundle adjustment, a dense depth map, semantic part segmentation, or a complete surface. It can improve only regions where matching details exist in more than one genuine view. The maintained character browser result must still verify that the additional support improves its actual geometry.
+
 ## Known-angle orthographic turntable depth fusion (v0.5.1)
 
 The production depth stage uses the explicit cardinal turntable directions instead of the approximate pinhole camera poses from the diagnostic pose graph. It assumes the same unchanged subject is shown in registered, near-orthographic views with consistent scale and vertical alignment. Only real, non-mirrored Front (0°), Right (90°), Back (180°), and Left (270°) views contribute independent depth.
@@ -41,7 +54,7 @@ The production depth stage uses the explicit cardinal turntable directions inste
 1. Reuse the foreground-only, orientation-normalized FAST-9/BRIEF landmarks already detected for camera diagnostics. If those are unavailable, detect the same features locally for the depth stage.
 2. For each non-opposed cardinal pair, match landmarks only when their normalized foreground-bound Y coordinates agree within the configured tolerance. Mutual nearest-neighbour matching, a descriptor-distance ceiling, a uniqueness margin, and a ratio check reject ambiguous repeated patterns.
 3. Convert each landmark's image X coordinate into the normalized orthographic projection used by the silhouette carver: `p = x cos(theta) + z sin(theta)`. Intersect two distinct known-angle projection equations to recover normalized `(x,z)`; take normalized Y from the registered image rows. Reject ill-conditioned angle pairs, points outside the shared object bounds, and points whose projection falls outside any supplied cardinal silhouette.
-4. Attach each accepted point to the two contributing per-view depth maps. Use the orthogonal depth coordinate `d = -x sin(theta) + z cos(theta)`, which increases toward the assigned camera for all four cardinal directions. Each validated triangulation can support a small radius-limited foreground neighborhood; where patches overlap, reject depth values whose local spread exceeds the consistency threshold. Voxels behind the observed surface have a smaller depth value and are eligible for carving. A four-cardinal-direction regression test verifies this sign convention for Front, Right, Back, and Left.
+4. Attach each accepted point to the two contributing per-view depth maps. Use the orthogonal depth coordinate `d = -x sin(theta) + z cos(theta)`, which increases toward the assigned camera for all four cardinal directions. Each validated triangulation can support a small radius-limited foreground neighborhood when it cannot form a safe triangle. In v0.5.8, correspondences from the same camera pair may also form short Delaunay triangles with bounded edge length and depth spread; barycentric depth interpolation fills only foreground pixels between those validated landmarks. Where patches overlap, reject depth values whose local spread exceeds the consistency threshold. Voxels behind the observed surface have a smaller depth value and are eligible for carving. A four-cardinal-direction regression test verifies this sign convention for Front, Right, Back, and Left.
 5. Require at least 6 validated matches per accepted pair, at least 24 aggregate accepted matches, at least two independent cardinal pairs, and at least three depth-supported real views. If the images do not contain enough consistent same-height landmarks, return a detailed fallback reason and leave the silhouette volume unchanged.
 6. For each visual-hull voxel, project it into supported maps. Remove it only when it lies behind a locally observed surface by the map safety margin. Depth constraints affect only regions near supported landmarks; the rest of the object remains the original visual hull.
 7. Preserve the 45% maximum occupancy-loss rollback. Extract the normal Gaussian/marching-tetrahedra surface and inspect topology; if carving empties the volume or introduces non-watertight topology, restore the exact original silhouette occupancy.

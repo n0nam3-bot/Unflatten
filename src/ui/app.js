@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.5.7';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.5.7';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.5.7';
-import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.5.7';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.5.8';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.5.8';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.5.8';
+import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.5.8';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -17,7 +17,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.5.7';
+} from '../utils/photo-collection.js?v=0.5.8';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -584,7 +584,7 @@ async function runReconstruction() {
       ? ` Negative-space filter: preserved ${(surfaceDiagnostics.protectedNegativeSpaceVoxelCount || 0).toLocaleString()} volume voxels from ${(surfaceDiagnostics.protectedNegativeSpacePixelCount || 0).toLocaleString()} supported image pixels; ignored ${(surfaceDiagnostics.rejectedNegativeSpacePixelCount || 0).toLocaleString()} unstable gap candidates.`
       : '';
     const depthFusionMessage = mesh.depthFusion?.active
-      ? ` Local orthographic depth ACTIVE: ${(mesh.depthFusion.sampleCount || 0).toLocaleString()} landmarks from ${mesh.depthFusion.acceptedPairCount} pairs refined neighborhoods across ${mesh.depthFusion.supportedViewCount} views.`
+      ? ` Local orthographic depth ACTIVE: ${(mesh.depthFusion.sampleCount || 0).toLocaleString()} landmarks from ${mesh.depthFusion.acceptedPairCount} pairs; ${(mesh.depthFusion.triangulatedTriangleCount || 0).toLocaleString()} pair-local triangles cover ${(mesh.depthFusion.triangulatedPixelCount || 0).toLocaleString()} foreground pixels across ${mesh.depthFusion.supportedViewCount} views; ${mesh.depthFusion.carvedVoxelCount.toLocaleString()} voxels refined. ${mesh.depthFusion.triangulatedTriangleCount ? 'Interpolated patches were used only where local correspondences formed safe triangles.' : 'No safe local triangles formed; only isolated landmark neighborhoods were used.'}`
       : ` Orthographic turntable depth fusion withheld: ${mesh.depthFusion?.reason || 'insufficient reliable overlap'}. The silhouette fallback was preserved.`;
     const profileFusionMessage = ' Experimental global and head-only profile shaping are withdrawn after the v0.5.5/v0.5.6 visual regressions; the original silhouette/depth hull is retained.';
     const hasGenuineDiagonalViews = viewAngles.some((angle) => {

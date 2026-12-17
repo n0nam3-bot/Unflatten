@@ -6,8 +6,8 @@
  * near-orthographic turntable views of the same unchanged subject. It refuses
  * uncertain matches and leaves the visual hull untouched when evidence is weak.
  */
-import { detectBriefFeatures } from './camera-geometry.js?v=0.5.7';
-import { imagePixelToHeightNormalizedPoint, projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.5.7';
+import { detectBriefFeatures } from './camera-geometry.js?v=0.5.8';
+import { imagePixelToHeightNormalizedPoint, projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.5.8';
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const radians = (degrees) => degrees * Math.PI / 180;
@@ -141,6 +141,89 @@ function cardinalAngle(angleDegrees) {
   return angleGap(angle, nearest) <= 0.5 ? nearest : null;
 }
 
+/** Build a stable local Delaunay triangulation of matched image landmarks. */
+export function triangulateLocalDepthSamples(samples, options = {}) {
+  if (!Array.isArray(samples) || samples.length < 3) return [];
+  const maximumEdge = clamp(Number(options.maximumEdge ?? 64), 16, 128);
+  const maximumDepthSpread = clamp(Number(options.maximumDepthSpread ?? 0.35), 0.02, 0.5);
+  const points = [];
+  for (let sourceIndex = 0; sourceIndex < samples.length; sourceIndex += 1) {
+    const sample = samples[sourceIndex];
+    if (![sample?.x, sample?.y, sample?.depth].every(Number.isFinite)) continue;
+    if (points.some((point) => (point.x - sample.x) ** 2 + (point.y - sample.y) ** 2 < 1)) continue;
+    points.push({ ...sample, sourceIndex });
+  }
+  if (points.length < 3) return [];
+
+  let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
+  for (const point of points) {
+    minX = Math.min(minX, point.x); minY = Math.min(minY, point.y);
+    maxX = Math.max(maxX, point.x); maxY = Math.max(maxY, point.y);
+  }
+  const span = Math.max(maxX - minX, maxY - minY, 1);
+  const centerX = (minX + maxX) * 0.5;
+  const centerY = (minY + maxY) * 0.5;
+  const superIndex = points.length;
+  const vertices = [
+    ...points,
+    { x: centerX - 32 * span, y: centerY - 16 * span, depth: 0 },
+    { x: centerX + 32 * span, y: centerY - 16 * span, depth: 0 },
+    { x: centerX, y: centerY + 32 * span, depth: 0 }
+  ];
+  const orient = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  const inCircumcircle = (point, a, b, c) => {
+    const ax = a.x - point.x; const ay = a.y - point.y;
+    const bx = b.x - point.x; const by = b.y - point.y;
+    const cx = c.x - point.x; const cy = c.y - point.y;
+    const determinant = (ax * ax + ay * ay) * (bx * cy - by * cx)
+      - (bx * bx + by * by) * (ax * cy - ay * cx)
+      + (cx * cx + cy * cy) * (ax * by - ay * bx);
+    return orient(a, b, c) >= 0 ? determinant > 1e-8 : determinant < -1e-8;
+  };
+  let triangles = [[superIndex, superIndex + 1, superIndex + 2]];
+  for (let pointIndex = 0; pointIndex < points.length; pointIndex += 1) {
+    const point = vertices[pointIndex];
+    const bad = [];
+    for (let triangleIndex = 0; triangleIndex < triangles.length; triangleIndex += 1) {
+      const triangle = triangles[triangleIndex];
+      if (inCircumcircle(point, vertices[triangle[0]], vertices[triangle[1]], vertices[triangle[2]])) {
+        bad.push(triangleIndex);
+      }
+    }
+    const edgeCounts = new Map();
+    const edgeValues = new Map();
+    for (const triangleIndex of bad) {
+      const triangle = triangles[triangleIndex];
+      for (const [a, b] of [[triangle[0], triangle[1]], [triangle[1], triangle[2]], [triangle[2], triangle[0]]]) {
+        const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+        edgeCounts.set(key, (edgeCounts.get(key) || 0) + 1);
+        edgeValues.set(key, [a, b]);
+      }
+    }
+    const badSet = new Set(bad);
+    triangles = triangles.filter((_, index) => !badSet.has(index));
+    for (const [key, count] of edgeCounts) {
+      if (count !== 1) continue;
+      const [a, b] = edgeValues.get(key);
+      const triangle = orient(vertices[a], vertices[b], point) >= 0 ? [a, b, pointIndex] : [b, a, pointIndex];
+      if (Math.abs(orient(vertices[triangle[0]], vertices[triangle[1]], vertices[triangle[2]])) > 1e-5) {
+        triangles.push(triangle);
+      }
+    }
+  }
+
+  return triangles.filter((triangle) => {
+    if (triangle.some((index) => index >= points.length)) return false;
+    const [a, b, c] = triangle.map((index) => points[index]);
+    const ab = Math.hypot(a.x - b.x, a.y - b.y);
+    const bc = Math.hypot(b.x - c.x, b.y - c.y);
+    const ca = Math.hypot(c.x - a.x, c.y - a.y);
+    const area = Math.abs(orient(a, b, c));
+    const depthSpread = Math.max(a.depth, b.depth, c.depth) - Math.min(a.depth, b.depth, c.depth);
+    return Math.max(ab, bc, ca) <= maximumEdge && area >= 4 && depthSpread <= maximumDepthSpread;
+  }).map((triangle) => triangle.map((index) => points[index].sourceIndex));
+}
+
 function buildTurntableDepthMap(view, samples, options = {}) {
   const { width, height, mask } = view;
   const length = width * height;
@@ -150,10 +233,76 @@ function buildTurntableDepthMap(view, samples, options = {}) {
   const counts = new Uint8Array(length);
   const minimum = new Float32Array(length);
   const maximum = new Float32Array(length);
+  const triangulatedPixels = new Uint8Array(length);
   minimum.fill(Infinity);
   maximum.fill(-Infinity);
+  let triangulatedTriangleCount = 0;
+  let triangulatedPixelCount = 0;
 
+  const addDepth = (index, depth, weight, isTriangle = false) => {
+    if (!mask[index] || !(weight > 0) || !Number.isFinite(depth)) return false;
+    weightedDepth[index] += depth * weight;
+    totalWeight[index] += weight;
+    counts[index] = Math.min(255, counts[index] + 1);
+    minimum[index] = Math.min(minimum[index], depth);
+    maximum[index] = Math.max(maximum[index], depth);
+    if (isTriangle && !triangulatedPixels[index]) {
+      triangulatedPixels[index] = 1;
+      triangulatedPixelCount += 1;
+    }
+    return true;
+  };
+
+  // Keep each camera-pair patch isolated. A triangle may interpolate only
+  // points triangulated from the same pair of genuine views; unrelated pair
+  // matches must never be connected into a large invented surface.
+  const groups = new Map();
   for (const sample of samples) {
+    const key = sample.pairKey || 'legacy-local-points';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(sample);
+  }
+  const coveredSamples = new Set();
+  for (const group of groups.values()) {
+    const triangles = triangulateLocalDepthSamples(group, {
+      maximumEdge: options.maximumTriangleEdge ?? 64,
+      maximumDepthSpread: options.maximumTriangleDepthSpread ?? 0.35
+    });
+    for (const triangle of triangles) {
+      const [a, b, c] = triangle.map((index) => group[index]);
+      const denominator = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
+      if (Math.abs(denominator) < 1e-6) continue;
+      const minX = Math.max(0, Math.floor(Math.min(a.x, b.x, c.x)));
+      const maxX = Math.min(width - 1, Math.ceil(Math.max(a.x, b.x, c.x)));
+      const minY = Math.max(0, Math.floor(Math.min(a.y, b.y, c.y)));
+      const maxY = Math.min(height - 1, Math.ceil(Math.max(a.y, b.y, c.y)));
+      const confidence = (a.confidence + b.confidence + c.confidence) / 3;
+      let rasterized = false;
+      for (let y = minY; y <= maxY; y += 1) {
+        for (let x = minX; x <= maxX; x += 1) {
+          const px = x + 0.5; const py = y + 0.5;
+          const wa = ((b.y - c.y) * (px - c.x) + (c.x - b.x) * (py - c.y)) / denominator;
+          const wb = ((c.y - a.y) * (px - c.x) + (a.x - c.x) * (py - c.y)) / denominator;
+          const wc = 1 - wa - wb;
+          if (wa < -0.015 || wb < -0.015 || wc < -0.015) continue;
+          const depth = wa * a.depth + wb * b.depth + wc * c.depth;
+          const weight = confidence / (1 + (Math.abs(wa) + Math.abs(wb) + Math.abs(wc) - 1) * 2);
+          if (addDepth(y * width + x, depth, weight, true)) rasterized = true;
+        }
+      }
+      if (rasterized) {
+        triangulatedTriangleCount += 1;
+        coveredSamples.add(a);
+        coveredSamples.add(b);
+        coveredSamples.add(c);
+      }
+    }
+  }
+
+  // Isolated landmarks that cannot form a safe local triangle remain small
+  // point patches. They are never expanded to the full foreground region.
+  for (const sample of samples) {
+    if (coveredSamples.has(sample)) continue;
     const centerX = Math.round(sample.x);
     const centerY = Math.round(sample.y);
     for (let dy = -radius; dy <= radius; dy += 1) {
@@ -164,14 +313,8 @@ function buildTurntableDepthMap(view, samples, options = {}) {
         if (distanceSquared > radius * radius) continue;
         const x = centerX + dx;
         if (x < 0 || x >= width) continue;
-        const index = y * width + x;
-        if (!mask[index]) continue;
         const weight = sample.confidence / (1 + distanceSquared * 0.16);
-        weightedDepth[index] += sample.depth * weight;
-        totalWeight[index] += weight;
-        counts[index] = Math.min(255, counts[index] + 1);
-        minimum[index] = Math.min(minimum[index], sample.depth);
-        maximum[index] = Math.max(maximum[index], sample.depth);
+        addDepth(y * width + x, sample.depth, weight);
       }
     }
   }
@@ -191,7 +334,7 @@ function buildTurntableDepthMap(view, samples, options = {}) {
     densePixelCount += 1;
   }
 
-  const minimumDensePixels = Math.max(100, Math.floor(maskArea * 0.002));
+  const minimumDensePixels = Math.max(32, Math.floor(maskArea * 0.001));
   if (densePixelCount < minimumDensePixels) return null;
   const angle = wrapDegrees(view.angleDegrees);
   return {
@@ -204,6 +347,8 @@ function buildTurntableDepthMap(view, samples, options = {}) {
     valid,
     sampleCount: samples.length,
     densePixelCount,
+    triangulatedTriangleCount,
+    triangulatedPixelCount,
     // d = -x·sin(theta) + z·cos(theta) points toward the assigned camera
     // for every azimuth, so the visible surface is always the maximum d.
     nearIsMaximum: true,
@@ -286,6 +431,7 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
     const firstFeatures = featureSets[a.index] || [];
     const secondFeatures = featureSets[b.index] || [];
     const matches = nearestAlongRows(firstFeatures, secondFeatures, a, b, options.matchOptions);
+    const pairKey = `${a.index}:${b.index}`;
     let acceptedForPair = 0;
     for (const match of matches) {
       const triangulated = triangulateTurntableFeatureMatch(match.first, match.second, a, b);
@@ -297,8 +443,8 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
       const depthA = -x * Math.sin(angleA) + z * Math.cos(angleA);
       const depthB = -x * Math.sin(angleB) + z * Math.cos(angleB);
       const confidence = match.confidence * clamp(1 - triangulated.verticalError / 0.04, 0.2, 1);
-      samplesByView.get(a.index).push({ x: match.first.x, y: match.first.y, depth: depthA, confidence });
-      samplesByView.get(b.index).push({ x: match.second.x, y: match.second.y, depth: depthB, confidence });
+      samplesByView.get(a.index).push({ x: match.first.x, y: match.first.y, depth: depthA, confidence, pairKey });
+      samplesByView.get(b.index).push({ x: match.second.x, y: match.second.y, depth: depthB, confidence, pairKey });
       acceptedForPair += 1;
     }
     pairDiagnostics.push({
@@ -334,6 +480,8 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
     if (map) maps.push(map);
   }
   const densePixelCount = maps.reduce((sum, map) => sum + map.densePixelCount, 0);
+  const triangulatedTriangleCount = maps.reduce((sum, map) => sum + map.triangulatedTriangleCount, 0);
+  const triangulatedPixelCount = maps.reduce((sum, map) => sum + map.triangulatedPixelCount, 0);
   const minimumTotalSamples = clamp(Math.floor(options.minimumTotalSamples ?? 24), 12, 400);
   if (acceptedPairCount < 2 || maps.length < 3 || totalSamples < minimumTotalSamples) {
     const bestPairs = pairDiagnostics.map((pair) =>
@@ -347,6 +495,8 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
         sampleCount: totalSamples,
         supportedViewCount: maps.length,
         densePixelCount,
+        triangulatedTriangleCount,
+        triangulatedPixelCount,
         pairDiagnostics
       }
     );
@@ -364,7 +514,9 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
     candidatePairCount: pairs.length,
     acceptedPairCount,
     pairDiagnostics,
-    supportMode: 'localized-triangulated-landmark-patches',
+    supportMode: triangulatedTriangleCount ? 'pair-local-delaunay-depth-surface' : 'localized-triangulated-landmark-patches',
+    triangulatedTriangleCount,
+    triangulatedPixelCount,
     minimumPairMatches
   };
 }
