@@ -74,7 +74,7 @@ export function createViewDepthBuffer(positions, indices, view, dimensions, reso
     const ny = y / halfHeight;
     const nz = z / halfDepth;
     const projectedX = nx * cosine + nz * sine;
-    const sourceX = bounds.centerX + projectedX * bounds.halfWidth;
+    const sourceX = bounds.centerX + projectedX * bounds.halfHeight;
     const sourceY = bounds.centerY - ny * bounds.halfHeight;
     // Pixel coordinates are represented in a continuous [0,width] range;
     // adding 0.5 keeps integer source-pixel centers aligned when downsampling.
@@ -154,7 +154,7 @@ export function isPointVisibleInView(buffer, nx, ny, nz) {
   if (!buffer || !(buffer.depth instanceof Float32Array)
     || !Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nz)) return false;
   const projectedX = nx * buffer.cosine + nz * buffer.sine;
-  const sourceX = buffer.bounds.centerX + projectedX * buffer.bounds.halfWidth;
+  const sourceX = buffer.bounds.centerX + projectedX * buffer.bounds.halfHeight;
   const sourceY = buffer.bounds.centerY - ny * buffer.bounds.halfHeight;
   const px = Math.floor((sourceX + 0.5) * buffer.scaleX);
   const py = Math.floor((sourceY + 0.5) * buffer.scaleY);
@@ -167,7 +167,28 @@ export function isPointVisibleInView(buffer, nx, ny, nz) {
   const pointDepth = pointX * buffer.direction[0]
     + pointY * buffer.direction[1]
     + pointZ * buffer.direction[2];
-  const frontDepth = buffer.depth[py * buffer.width + px];
-  if (!Number.isFinite(frontDepth)) return true;
+  // Raster coverage can miss a point exactly on a triangle edge after
+  // downsampling. Search the immediate pixel neighborhood and use the nearest
+  // covered sample; an uncovered point must not be treated as visible.
+  let frontDepth = -Infinity;
+  let nearestDistance = Infinity;
+  for (let dy = -1; dy <= 1; dy += 1) {
+    const sampleY = py + dy;
+    if (sampleY < 0 || sampleY >= buffer.height) continue;
+    for (let dx = -1; dx <= 1; dx += 1) {
+      const sampleX = px + dx;
+      if (sampleX < 0 || sampleX >= buffer.width) continue;
+      const value = buffer.depth[sampleY * buffer.width + sampleX];
+      if (!Number.isFinite(value)) continue;
+      const distance = dx * dx + dy * dy;
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        frontDepth = value;
+      } else if (distance === nearestDistance) {
+        frontDepth = Math.max(frontDepth, value);
+      }
+    }
+  }
+  if (!Number.isFinite(frontDepth)) return false;
   return frontDepth <= pointDepth + buffer.depthTolerance;
 }

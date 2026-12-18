@@ -2,7 +2,7 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable directional mesh from reference photos locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current baseline: v0.6.0.** Pairwise feature matches are treated as candidates, not proof. A depth landmark must be linked into a non-conflicting track observed in at least three genuine views, fit one shared orthographic 3D point within a bounded reprojection error, agree with all supplied silhouettes, and remain consistent with coarse local appearance/height regions. Only then can it support a bounded, pair-local depth patch. Cardinal and genuine diagonal directions are supported; mirrored views do not count as independent observations. This is a stricter correspondence stage, not semantic anatomy or a complete continuous surface reconstruction. Visual improvement on the maintained character is not yet verified.
+> **Current baseline: v0.6.2.** The mesh is a true volumetric silhouette reconstruction with measured orthographic depth patches—not a viewport-only fake, but not yet a complete photogrammetry or learned image-to-3D result. Shared part-region identities still require globally fitted 3+ view landmark tracks. Additional 2-view matches may only contribute when at least six mutual matches in the same pair of image regions form at least two bounded local triangles. Pair-only samples remain separately counted, use reduced confidence, and cannot create shared part identities. Depth carving still requires two independent camera maps, a 45% volume-loss cap, and watertight topology. Maintained-character visual validation remains pending.
 
 ## What it currently does
 
@@ -13,9 +13,10 @@
 - Removes edge-connected backgrounds automatically, cleans detached mask noise, and provides optional per-photo mask refinement.
 - Registers silhouettes in a shared height-normalized coordinate system and estimates independent width, height, and depth.
 - Detects foreground-only FAST/BRIEF features and builds robust camera-pose diagnostics. The perspective camera graph remains diagnostic; its arbitrary translation scale does not drive production carving.
-- Uses v0.5.9 multi-view landmark tracks for production orthographic depth support. Appearance is a local CIELab image cue, not an anatomical classifier. A track must be observed in at least three real views and pass global orthographic reprojection, vertical consistency, and all-view silhouette checks. Local Delaunay patches remain constrained to one exact camera pair, one coarse appearance/height region, and the source foreground mask.
+- Uses globally fitted v0.5.9+ landmark tracks for shared 3D identity. Only 3+ genuine-view tracks can assign a shared part-region identity; each must pass reprojection, vertical consistency, appearance, and all-view silhouette checks.
 - Adds **part-aware region correspondence**: edge-bounded CIELab components are segmented in each genuine view, landmark features are balanced across those components, and a shared region identity is accepted only when at least two independent 3D point tracks connect it across three or more views. Local depth triangles are constrained to those shared region groups; uncertain regions retain the existing conservative fallback. This remains deterministic image segmentation, not semantic AI or anatomical naming.
-- Retires the previous viewport-only side-wrap overlay; it was not part of the exported geometry and did not improve reconstruction.
+- Adds **occlusion-aware multi-view surface projection**: rasterizes the actual generated mesh into each source camera and only samples colors from surfaces visible in that camera. This prevents hidden rear/head-side surfaces from borrowing facial pixels through the foreground silhouette. The projection uses the same height-normalized horizontal scale as the voxel reconstructor; this is a visibility/color correction, not a claim that hidden geometry is solved.
+- Adds **guarded pair-local depth**: candidate matches that cannot be assembled into a 3+ view track may contribute only when at least six mutual matches in the same two-view component pair form at least two bounded local triangles. Pair-only samples receive reduced confidence, remain keyed to their exact camera pair and source regions, and never create shared part identities. The independent-map vote, 45% carving cap, and watertight fallback remain mandatory.
 - Requires at least two independent depth maps to agree before carving behind a measured surface. If evidence is weak, more than 45% of silhouette occupancy would be removed, or the extracted mesh is not watertight, the silhouette hull is restored.
 - Keeps the unsuccessful v0.5.5 global ellipse and v0.5.6 head-only superellipse experiments disabled. Their synthetic results did not translate into acceptable proportions on the maintained character.
 - Converts the occupied volume to a smoothed triangle surface with marching tetrahedra and reports topology diagnostics. Smoothing reduces voxel stair-stepping; it does not create unobserved geometry.
@@ -27,13 +28,13 @@
 
 Keep the subject upright and similarly framed across the views. Provide as many genuine distinct directions as possible, especially diagonals between the cardinal views. Do not copy a side profile into a diagonal slot; a copied file does not provide another camera direction. Exact byte-identical copies are ignored automatically.
 
-The current production geometry assumes a known-angle, near-orthographic turntable. Independently illustrated or generatively created views may have inconsistent perspective, pose, scale, or details. When correspondence evidence is weak or contradictory, v0.5.9 prefers to withhold depth rather than accept a two-view match that can create a misleading surface.
+The current production geometry assumes a known-angle, near-orthographic turntable. Independently illustrated or generatively created views may have inconsistent perspective, pose, scale, or details. Pair-only depth is allowed only as a bounded local patch with independent region support; it is never promoted to a globally fitted 3D identity. Weak, contradictory, or spatially unsupported evidence is still rejected.
 
 Manual colored comparison marks stored in `/temp/results/` are maintainer evidence only. Their strokes are not loaded by the application. The running app processes the original selected photos using local image appearance and geometric consistency; it does not learn semantic part labels from those marked files.
 
 ## Current limitations
 
-- v0.5.9 fits landmark positions under the assigned orthographic angles; it is not camera-pose bundle adjustment and does not estimate perspective, camera elevation, or metric scale.
+- The orthographic pipeline does not estimate perspective, camera elevation, or metric scale. The perspective pose graph remains diagnostic and is not bundle adjustment driving the final mesh.
 - Part-region identities are based on edge-bounded image components linked by consistent 3D landmarks. They are not human-readable labels such as eye, nose, hair, hand, or sleeve, and cannot infer hidden anatomy without image evidence.
 - Local triangulated depth patches are sparse. They do not form a globally regularized, continuous surface and cannot recover hidden concavities, complete facial depth, hair strands, fingers, or folds absent from the source views.
 - Silhouette intersection can still produce a slab-like or one-sided-looking model when the source views do not provide consistent depth evidence. A watertight mesh is not proof of a visually correct model.
@@ -43,7 +44,7 @@ Manual colored comparison marks stored in `/temp/results/` are maintainer eviden
 - Export reduction is conservative spatial clustering, not a full quadric-error decimator. Some models may receive little reduction to preserve topology.
 - Mobile CPU and memory use remain constrained by the 96³ mobile / 128³ desktop volume and 480 / 512 mask presets.
 
-The v0.6.0 part-region stage changes which evidence can contribute to local depth geometry; it is not yet a verified complete character reconstruction. A fresh browser result must be reviewed at front, diagonal, side, and rear rotations before describing the maintained character output as improved. Synthetic tests verify the new matching rules, not the visual anatomy of a specific character.
+The v0.6.2 pair-local path adds measured surface patches, but the result is still a sparse depth-refined visual hull, not a verified complete character reconstruction or gaming-grade asset. A fresh browser result must be reviewed at front, diagonal, side, and rear rotations before describing the maintained character output as improved. Synthetic tests verify the new matching rules, not the visual anatomy of a specific character.
 
 ## GitHub Pages
 

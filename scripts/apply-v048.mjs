@@ -60,9 +60,14 @@ function patchReconstructor() {
         colors[offset + 2] = 0.72;
       }
     }`;
-  const sharedScaleColorProjection = source.includes('const blended = blendFacingViewColors(views, normal, nx, ny, nz, sampleColorPixel);')
-    && source.includes('const sampleColorPixel = (view, x, y, z) => viewColorPixel(view, x, y, z, dimensions);');
-  if (!sharedScaleColorProjection) {
+  // Later releases wrap the projection callback in a per-camera visibility
+  // test. Recognize that callback by its call site instead of hard-coding the
+  // old helper name; otherwise this retired v0.4.8 patch overwrites or rejects
+  // the newer occlusion-aware implementation on every audit.
+  const hasModernColorProjection = source.includes(
+    "import { blendFacingViewColors } from '../utils/color-projection.js';"
+  ) && /const blended = blendFacingViewColors\(\s*views,\s*normal,\s*nx,\s*ny,\s*nz,\s*[A-Za-z_$][\w$]*\s*\);/.test(source);
+  if (!hasModernColorProjection) {
     source = replaceOnce(source, before, after, 'single-view vertex-color block');
   }
   write(file, source);
@@ -77,7 +82,7 @@ function patchPreviewStatus() {
   const modernDepthStatus = source.includes("elements.modelState.textContent = mesh.depthFusion?.active ? 'DEPTH-ASSISTED HULL' : 'SILHOUETTE HULL';")
     && (source.includes('Stereo depth was not fused:') || source.includes('Turntable depth was not fused:'));
   const modernPartAwareStatus = source.includes('mesh.depthFusion?.partRegionDiagnostics?.regionConstrainedDepthSampleCount')
-    && source.includes('PART-AWARE DEPTH HULL');
+    && source.includes('MULTI-VIEW DEPTH HULL');
   const modernProfileStatus = source.includes('elements.modelState.textContent = mesh.profileFusion?.active')
     && (source.includes('Elliptical profile fusion ACTIVE:') || source.includes('Head-only profile shaping ACTIVE:'))
     && source.includes('mesh.profileFusion.shapedVoxelCount');

@@ -119,6 +119,56 @@ function makePreparedViews(views) {
   }));
 }
 
+function makePairwiseOnlyFixture() {
+  const views = makeViews([0, 90, 180, 270]);
+  // Uniform foreground appearance deliberately yields one stable image region;
+  // each camera pair gets its own disjoint feature set, so no landmark can be
+  // assembled into a 3-view track.
+  for (const view of views) {
+    for (let pixel = 0; pixel < WIDTH * HEIGHT; pixel += 1) {
+      const offset = pixel * 4;
+      view.pixels[offset] = 112;
+      view.pixels[offset + 1] = 112;
+      view.pixels[offset + 2] = 112;
+      view.pixels[offset + 3] = 255;
+    }
+  }
+  const features = views.map(() => []);
+  const pairSpecs = [[0, 1], [1, 2], [2, 3], [0, 3]];
+  for (let pairIndex = 0; pairIndex < pairSpecs.length; pairIndex += 1) {
+    const [firstIndex, secondIndex] = pairSpecs[pairIndex];
+    for (let row = 0; row < 3; row += 1) {
+      for (let column = 0; column < 3; column += 1) {
+        const pointIndex = row * 3 + column;
+        const point = {
+          x: [-0.16, -0.02, 0.12][column] + pairIndex * 0.003,
+          y: [-0.10, 0, 0.10][row],
+          z: [-0.14, 0.02, 0.15][(column + row) % 3]
+        };
+        const pairCode = [0x00000000, 0xffffffff, 0xaaaaaaaa, 0x55555555][pairIndex];
+        const descriptor = new Uint32Array([
+          (pairCode ^ (1 << pointIndex)) >>> 0,
+          (pairCode ^ (1 << ((pointIndex + 9) % 32))) >>> 0,
+          pairCode >>> 0,
+          pairCode >>> 0
+        ]);
+        for (const viewIndex of [firstIndex, secondIndex]) {
+          const view = views[viewIndex];
+          const angle = view.angleDegrees * Math.PI / 180;
+          const projectedX = point.x * Math.cos(angle) + point.z * Math.sin(angle);
+          features[viewIndex].push({
+            x: view.bounds.centerX + projectedX * view.bounds.halfHeight,
+            y: view.bounds.centerY - point.y * view.bounds.halfHeight,
+            score: 100,
+            descriptor: new Uint32Array(descriptor)
+          });
+        }
+      }
+    }
+  }
+  return { views, features };
+}
+
 export async function runTurntableDepthTests() {
   const frontScaleView = { width: 128, height: 96, angleDegrees: 0,
     bounds: { centerX: 64, centerY: 48, halfWidth: 18, halfHeight: 40 } };
@@ -328,6 +378,50 @@ export async function runTurntableDepthTests() {
       `${cardinalMap.angleDegrees}° depth corroborated by another camera must be carved`);
   }
 
+  const pairwiseFixture = makePairwiseOnlyFixture();
+  const pairwiseFusion = await estimateTurntableDepthFusion(
+    pairwiseFixture.views,
+    { width: 0.8, height: 1.8, depth: 0.6 },
+    {
+      featuresByView: pairwiseFixture.features,
+      minimumPairMatches: 6,
+      minimumTotalSamples: 24,
+      matchOptions: {
+        verticalTolerance: 0.04,
+        maxHamming: 32,
+        ratio: 0.995,
+        minimumUniqueness: 0,
+        maximumAppearanceDistance: 0.2
+      }
+    }
+  );
+  assert.equal(pairwiseFusion.active, true,
+    `independent 2-view local patches should be accepted without inventing 3-view tracks (${pairwiseFusion.reason})`);
+  assert.equal(pairwiseFusion.sharedTrackCount, 0,
+    'pair-local depth must never be mislabeled as a globally confirmed 3-view track');
+  assert.equal(pairwiseFusion.acceptedPairCount, 4,
+    'all four adjacent camera pairs should contribute their own local surface patches');
+  assert.ok(pairwiseFusion.pairwiseLocalTrackCount >= 24,
+    'the guarded pairwise path should use enough independent pair-local correspondences');
+  assert.ok(pairwiseFusion.triangulatedTriangleCount >= 8,
+    'pair-local correspondences must form bounded surface triangles, not isolated points');
+  assert.equal(pairwiseFusion.partRegionDiagnostics.pairwiseOnlyDepthSampleCount,
+    pairwiseFusion.pairwiseLocalTrackCount * 2,
+    'each pair-local match should provide one observation in each of its two source views');
+
+  const pairwiseMesh = await reconstructFromImages([{}, {}, {}, {}], {
+    resolution: 32,
+    viewAngles: [0, 90, 180, 270],
+    preparedViews: makePreparedViews(pairwiseFixture.views),
+    cameraGeometry: { detectedFeatures: pairwiseFixture.features }
+  });
+  assert.equal(pairwiseMesh.depthFusion.active, true,
+    `the production carver should apply guarded pair-local geometry (${pairwiseMesh.depthFusion.reason})`);
+  assert.ok(pairwiseMesh.depthFusion.carvedVoxelCount > 0,
+    'the 2-view local maps must change the exported 3D occupancy volume');
+  assert.equal(pairwiseMesh.surfaceDiagnostics.watertight, true,
+    'pair-local depth must preserve a closed exportable mesh');
+
   const fallback = await estimateTurntableDepthFusion(views.slice(0, 2), { width: 0.8, height: 1.8, depth: 0.6 }, {
     featuresByView: features.slice(0, 2)
   });
@@ -347,6 +441,9 @@ export async function runTurntableDepthTests() {
     sparseSupportedViews: sparseFusion.supportedViewCount,
     localSurfaceTriangles: localPatchFusion.triangulatedTriangleCount,
     localSurfacePixels: localPatchFusion.triangulatedPixelCount,
+    pairwiseOnlyLocalTracks: pairwiseFusion.pairwiseLocalTrackCount,
+    pairwiseOnlyTriangles: pairwiseFusion.triangulatedTriangleCount,
+    pairwiseCarvedVoxels: pairwiseMesh.depthFusion.carvedVoxelCount,
     depthCarving: true,
     weakViewFallback: true
   };

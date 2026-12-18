@@ -10,10 +10,10 @@
  * consistency, not semantic anatomy, dense photogrammetry, or hidden-surface
  * inference.
  */
-import { detectBriefFeatures } from './camera-geometry.js?v=0.6.0';
-import { imagePixelToHeightNormalizedPoint, projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.6.0';
-import { matchPartAwareFeatures } from './part-correspondence.js?v=0.6.0';
-import { buildPartRegionMap, balanceFeaturesByPartRegions, buildCrossViewPartTracks } from './part-regions.js?v=0.6.0';
+import { detectBriefFeatures } from './camera-geometry.js?v=0.6.2';
+import { imagePixelToHeightNormalizedPoint, projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.6.2';
+import { matchPartAwareFeatures } from './part-correspondence.js?v=0.6.2';
+import { buildPartRegionMap, balanceFeaturesByPartRegions, buildCrossViewPartTracks } from './part-regions.js?v=0.6.2';
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const radians = (degrees) => degrees * Math.PI / 180;
@@ -317,7 +317,9 @@ function buildTurntableDepthMap(view, samples, options = {}) {
   // unrelated camera pairs or different coarse color/height regions.
   const groups = new Map();
   for (const sample of samples) {
-    const correspondenceKey = sample.partTrackId ? `part:${sample.partTrackId}` : (sample.partKey || 'unknown');
+    const correspondenceKey = sample.partTrackId
+      ? `part:${sample.partTrackId}`
+      : `${sample.partKey || 'unknown'}|region:${Number.isInteger(sample.regionId) ? sample.regionId : -1}`;
     const key = `${sample.pairKey || 'legacy'}|${correspondenceKey}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(sample);
@@ -552,7 +554,51 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
+  const minimumPairMatches = clamp(Math.floor(options.minimumPairMatches ?? 6), 5, 120);
   const candidateTracks = createNonConflictingTracks(pairEdges);
+  // Edges that participate in a 3+ view candidate remain governed by the
+  // stricter global fitter, even when that candidate later fails validation.
+  // Only genuinely pair-local correspondences can use the guarded 2-view path.
+  const multiViewCandidateEdges = new Set(candidateTracks.flatMap((track) => track.edges));
+  const pairwiseCandidatesByPair = new Map();
+  for (const edge of pairEdges) {
+    if (multiViewCandidateEdges.has(edge)) continue;
+    if ((Number(edge.match.confidence) || 0) < Number(options.minimumPairwiseConfidence ?? 0.32)) continue;
+    if (edge.firstNode.regionId < 0 || edge.secondNode.regionId < 0) continue;
+    if (!pairwiseCandidatesByPair.has(edge.pairKey)) pairwiseCandidatesByPair.set(edge.pairKey, []);
+    pairwiseCandidatesByPair.get(edge.pairKey).push(edge);
+  }
+  const pairwiseEdgesByPair = new Map();
+  const pairwiseGroupMinimum = clamp(Math.floor(options.minimumPairwiseRegionMatches ?? minimumPairMatches), 5, 120);
+  for (const [pairKey, candidates] of pairwiseCandidatesByPair) {
+    const groups = new Map();
+    for (const edge of candidates) {
+      const key = `${edge.match.partKey || 'unknown'}|${edge.firstNode.regionId}|${edge.secondNode.regionId}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(edge);
+    }
+    const accepted = [];
+    for (const group of groups.values()) {
+      if (group.length < pairwiseGroupMinimum) continue;
+      const firstView = group[0].firstNode.view;
+      const samples = group.map((edge) => ({
+        x: edge.firstNode.feature.x,
+        y: edge.firstNode.feature.y,
+        depth: -edge.initialPoint[0] * Math.sin(radians(firstView.angleDegrees))
+          + edge.initialPoint[2] * Math.cos(radians(firstView.angleDegrees)),
+        confidence: edge.match.confidence
+      }));
+      const triangles = triangulateLocalDepthSamples(samples, {
+        maximumEdge: options.mapOptions?.maximumTriangleEdge ?? 64,
+        maximumDepthSpread: options.mapOptions?.maximumTriangleDepthSpread ?? 0.35
+      });
+      // A set of isolated points is not a surface. Require more than one
+      // bounded local triangle before the pair can contribute depth.
+      if (triangles.length >= 2) accepted.push(...group);
+    }
+    if (accepted.length >= minimumPairMatches) pairwiseEdgesByPair.set(pairKey, accepted);
+  }
+
   const maximumTrackError = clamp(Number(options.maximumTrackReprojectionPixels ?? 5.5), 1, 16);
   const maximumTrackVerticalSpread = clamp(Number(options.maximumTrackVerticalSpread ?? 0.045), 0.008, 0.12);
   const validTracks = [];
@@ -607,15 +653,44 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
     }
   }
 
-  const minimumPairMatches = clamp(Math.floor(options.minimumPairMatches ?? 6), 5, 120);
+  // A 2-view match is not promoted to a global 3D identity. It may only add a
+  // bounded local patch when the exact camera pair has enough independent,
+  // region-consistent landmarks to form at least two safe triangles. The
+  // existing two-camera occlusion vote and 45% volume-loss guard still apply.
+  let pairwiseLocalTrackCount = 0;
+  for (const [pairKey, edges] of pairwiseEdgesByPair) {
+    for (const edge of edges) {
+      const [x, , z] = edge.initialPoint;
+      for (const node of [edge.firstNode, edge.secondNode]) {
+        const angle = radians(node.view.angleDegrees);
+        const depth = -x * Math.sin(angle) + z * Math.cos(angle);
+        samplesByView.get(node.view.index).push({
+          x: node.feature.x,
+          y: node.feature.y,
+          depth,
+          confidence: (Number(edge.match.confidence) || 0) * clamp(Number(options.pairwiseConfidenceScale ?? 0.55), 0.25, 0.8),
+          pairKey,
+          partKey: edge.match.partKey || 'unknown',
+          trackId: `pair:${pairKey}:${edge.firstNode.featureIndex}:${edge.secondNode.featureIndex}`,
+          regionId: node.regionId,
+          partTrackId: null,
+          pairwiseOnly: true
+        });
+      }
+      pairwiseLocalTrackCount += 1;
+    }
+  }
+
   let acceptedPairCount = 0;
   for (let index = 0; index < pairDiagnostics.length; index += 1) {
     const diagnostic = pairDiagnostics[index];
     const pairKey = `${pairs[index].a.index}:${pairs[index].b.index}`;
     const trackMatches = edgesPerPair.get(pairKey) || 0;
+    const pairwiseMatches = pairwiseEdgesByPair.get(pairKey)?.length || 0;
     diagnostic.sharedTrackMatches = trackMatches;
-    diagnostic.acceptedDepthSamples = trackMatches;
-    diagnostic.accepted = trackMatches >= minimumPairMatches;
+    diagnostic.pairwiseLocalTrackMatches = pairwiseMatches;
+    diagnostic.acceptedDepthSamples = trackMatches + pairwiseMatches;
+    diagnostic.accepted = diagnostic.acceptedDepthSamples >= minimumPairMatches;
     if (diagnostic.accepted) acceptedPairCount += 1;
   }
 
@@ -644,9 +719,13 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
   const partRegionCount = new Set(validTracks.map((track) => track.partKey)).size;
   const meanTrackReprojectionPixels = validTracks.length ? reprojectionErrorSum / validTracks.length : 0;
   const minimumTotalSamples = clamp(Math.floor(options.minimumTotalSamples ?? 24), 12, 400);
-  const sampleCount = validTracks.length;
+  const sampleCount = validTracks.length + pairwiseLocalTrackCount;
+  const totalSupportedObservations = multiViewObservationCount + pairwiseLocalTrackCount;
+  const pairwiseOnlyDepthSampleCount = [...samplesByView.values()].reduce(
+    (sum, samples) => sum + samples.filter((sample) => sample.pairwiseOnly).length, 0
+  );
   const partRegionDiagnostics = {
-    method: 'edge-aware-cielab-regions-with-three-view-track-links',
+    method: 'edge-bounded-regions-with-global-three-view-and-guarded-pair-local-depth',
     ...partSegmentationStats,
     partTrackCount: partTrackInfo.partTrackCount,
     trackedRegionCount: partTrackInfo.trackedRegionCount,
@@ -655,19 +734,23 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
     eligiblePointTrackCount: partTrackInfo.eligiblePointTrackCount,
     supportedPointTrackCount: partTrackInfo.supportedPointTrackCount,
     regionConstrainedDepthSampleCount: [...samplesByView.values()].reduce((sum, samples) => sum + samples.filter((sample) => sample.partTrackId).length, 0),
+    pairwiseOnlyDepthSampleCount,
+    pairwiseLocalTrackCount,
     minimumSharedPointTracks: partTrackInfo.minimumSharedPointTracks
   };
-  if (acceptedPairCount < 2 || maps.length < 3 || multiViewObservationCount < minimumTotalSamples) {
+  if (acceptedPairCount < 2 || maps.length < 3 || totalSupportedObservations < minimumTotalSamples) {
     const bestPairs = pairDiagnostics.map((pair) =>
       `${pair.fromAngle}°→${pair.toAngle}°: ${pair.sharedTrackMatches} shared tracks`
     ).join('; ');
     return makeFallback(
-      `Not enough globally consistent 3+ view part-region tracks survived reprojection and silhouette checks. ${bestPairs || 'No usable adjacent pairs were found.'}`,
+      `Not enough supported depth evidence survived local triangulation, cross-view checks, and silhouette containment. Three-view shared identities and guarded two-view local patches are reported separately. ${bestPairs || 'No usable adjacent pairs were found.'}`,
       {
         candidatePairCount: pairs.length,
         acceptedPairCount,
         sampleCount,
         sharedTrackCount: validTracks.length,
+        pairwiseLocalTrackCount,
+        pairwiseOnlyDepthSampleCount,
         multiViewObservationCount,
         partRegionCount,
         appearanceRejectedMatchCount,
@@ -685,11 +768,13 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
   return {
     active: true,
     mode: 'orthographic-turntable',
-    reason: 'Edge-bounded image regions were linked only by independent, globally fitted 3+ view landmark tracks before part-constrained local depth patches were accepted.',
+    reason: 'Global 3+ view tracks constrain shared region identities; additional two-view matches contribute only when a region-consistent camera-pair group forms multiple bounded local triangles and passes the shared volume safety checks.',
     maps,
     dimensions,
     sampleCount,
     sharedTrackCount: validTracks.length,
+    pairwiseLocalTrackCount,
+    pairwiseOnlyDepthSampleCount,
     multiViewObservationCount,
     partRegionCount,
     appearanceRejectedMatchCount,
@@ -700,10 +785,10 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
     acceptedPairCount,
     pairDiagnostics,
     partRegionDiagnostics,
-    // Local Delaunay remains pair-local; its inputs are now admitted only
-    // after shared multi-view track validation.
+    // Local Delaunay is always camera-pair and image-region bounded. Only
+    // shared semantic-free region IDs require the stricter 3+ view point tracks.
     supportMode: triangulatedTriangleCount ? 'pair-local-delaunay-depth-surface' : 'localized-triangulated-landmark-patches',
-    correspondenceMode: 'global-multiview-part-region-tracks',
+    correspondenceMode: 'global-three-view-identities-plus-guarded-two-view-local-depth',
     triangulatedTriangleCount,
     triangulatedPixelCount,
     minimumPairMatches

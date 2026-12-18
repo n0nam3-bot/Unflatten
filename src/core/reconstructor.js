@@ -1,10 +1,11 @@
 import { createSilhouetteMask, getMaskBounds, mirrorSilhouetteView } from '../utils/image-processing.js';
 import { normalizeViewAngles } from '../utils/photo-collection.js';
 import { blendFacingViewColors } from '../utils/color-projection.js';
+import { createViewDepthBuffer, isPointVisibleInView } from '../utils/view-visibility.js?v=0.6.2';
 import { createProtectedNegativeSpaceMask, preserveProtectedAirChannels } from '../utils/negative-space.js';
-import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.6.0';
-import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth } from './turntable-depth.js?v=0.6.0';
-import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.6.0';
+import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.6.2';
+import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth } from './turntable-depth.js?v=0.6.2';
+import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.6.2';
 
 const STAGES = Object.freeze([
   { id: 'segment', label: 'Remove backgrounds' },
@@ -413,6 +414,39 @@ async function createSurfaceMesh(occupancy, views, resolution, dimensions, onPro
   indices.length = 0;
   normalSums.length = 0;
   edgeVertices.clear();
+  // Build a real mesh z-buffer in each source camera before projecting photo
+  // color. This prevents a rear/head-side surface from sampling facial pixels
+  // that are hidden by the front of the head in that camera.
+  const visibilityBuffers = new Map();
+  let visibilityBufferCount = 0;
+  let visibilityCoveredPixelCount = 0;
+  let colorOcclusionRejectedCount = 0;
+  const visibilityBufferSize = Math.min(256, Math.max(128, resolution * 2));
+  for (const view of views) {
+    try {
+      const buffer = createViewDepthBuffer(
+        positionArray, indexArray, view, dimensions, resolution, visibilityBufferSize
+      );
+      if (buffer.coveredPixelCount > 0) {
+        visibilityBuffers.set(view.index, buffer);
+        visibilityBufferCount += 1;
+        visibilityCoveredPixelCount += buffer.coveredPixelCount;
+      }
+    } catch (error) {
+      // Fail closed for this camera: unverified visibility must not paint a
+      // hidden image patch onto the surface. Other usable views still project.
+      visibilityBuffers.delete(view.index);
+    }
+  }
+  const sampleVisibleColorPixel = (view, nx, ny, nz) => {
+    const buffer = visibilityBuffers.get(view.index);
+    if (!buffer || !isPointVisibleInView(buffer, nx, ny, nz)) {
+      colorOcclusionRejectedCount += 1;
+      return -1;
+    }
+    return viewColorPixel(view, nx, ny, nz, dimensions);
+  };
+
   const colors = new Float32Array(positionArray.length);
   let sampledVertexCount = 0;
   for (let vertex = 0; vertex < positionArray.length / 3; vertex += 1) {
@@ -425,7 +459,7 @@ async function createSurfaceMesh(occupancy, views, resolution, dimensions, onPro
     const ny = positionArray[offset + 1] / (dimensions.height * 0.5);
     const nz = positionArray[offset + 2] / (dimensions.depth * 0.5);
     const sampleColorPixel = (view, x, y, z) => viewColorPixel(view, x, y, z, dimensions);
-    const blended = blendFacingViewColors(views, normal, nx, ny, nz, sampleColorPixel);
+    const blended = blendFacingViewColors(views, normal, nx, ny, nz, sampleVisibleColorPixel);
     if (blended) {
       colors[offset] = blended.color[0];
       colors[offset + 1] = blended.color[1];
@@ -435,7 +469,7 @@ async function createSurfaceMesh(occupancy, views, resolution, dimensions, onPro
       // Up/down-facing surfaces have no horizontal camera with a positive
       // facing weight. Preserve the established real front/back fallback.
       const facingView = selectFacingView(views, normal);
-      const pixel = facingView ? viewColorPixel(facingView, nx, ny, nz, dimensions) : -1;
+      const pixel = facingView ? sampleVisibleColorPixel(facingView, nx, ny, nz) : -1;
       if (pixel >= 0) {
         const sourceOffset = pixel * 4;
         colors[offset] = facingView.pixels[sourceOffset] / 255;
@@ -464,6 +498,10 @@ async function createSurfaceMesh(occupancy, views, resolution, dimensions, onPro
     surfaceDiagnostics: {
       ...topology,
       sampledColorVertexCount: sampledVertexCount,
+      visibilityBufferCount,
+      visibilityBufferViewCount: visibilityBufferCount,
+      visibilityCoveredPixelCount,
+      colorOcclusionRejectedCount,
       protectedNegativeSpaceVoxelCount,
       protectedNegativeSpacePixelCount: views.reduce((sum, view) => sum + (view.negativeSpacePixelCount || 0), 0),
       negativeSpaceCandidatePixelCount: views.reduce((sum, view) => sum + (view.negativeSpaceCandidatePixelCount || 0), 0),
@@ -654,6 +692,10 @@ export async function reconstructFromImages(images, options = {}) {
       active: depthFusionStatus.active,
       reason: depthFusionStatus.reason,
       sampleCount: depthFusionStatus.sampleCount,
+      sharedTrackCount: depthFusionStatus.sharedTrackCount || 0,
+      pairwiseLocalTrackCount: depthFusionStatus.pairwiseLocalTrackCount || 0,
+      pairwiseOnlyDepthSampleCount: depthFusionStatus.pairwiseOnlyDepthSampleCount || 0,
+      multiViewObservationCount: depthFusionStatus.multiViewObservationCount || 0,
       densePixelCount: depthFusionStatus.densePixelCount,
       supportedViewCount: depthFusionStatus.supportedViewCount,
       acceptedPairCount: depthFusionStatus.acceptedPairCount || 0,

@@ -140,6 +140,11 @@ async function validateModuleExports() {
 }
 async function runTests() {
   try {
+    const { runReleasePreflightTests } = await import('./release-preflight.test.js');
+    const result = runReleasePreflightTests();
+    console.log(`✓ Release preflight is repeatable (${result.version}; prepare ${result.prepareRuns}×; legacy compatibility ${result.legacyRuns}×; visible-surface and pairwise-depth patches preserved).`);
+  } catch (error) { fail(`Release preflight regression tests failed: ${error.stack || error.message}`); }
+  try {
     const { runSilhouetteCleanupTests } = await import('./silhouette-cleanup.test.js');
     const result = await runSilhouetteCleanupTests();
     console.log(`✓ Silhouette and reconstruction tests passed (${result.componentCount} components, ${result.removedPixelCount} noise pixels removed, ${result.filledHolePixels} pinhole pixels filled).`);
@@ -170,13 +175,18 @@ async function runTests() {
     const result = await runTurntableDepthTests();
     const integration = await runTurntableDepthIntegrationTests();
     const sparseIntegration = await runSparseTurntableDepthIntegrationTests();
-    console.log(`✓ Orthographic turntable depth fusion passed (${result.depthSamples} standard landmarks; sparse case ${result.sparseDepthSamples} landmarks / ${result.sparsePairCount} pairs / ${result.sparseDensePixels} local pixels; ${result.sparseSupportedViews} views; ${integration.carvedVoxels} standard production voxels carved; sparse production ${sparseIntegration.carvedVoxels} voxels carved; ${sparseIntegration.triangles.toLocaleString()} triangles; watertight=${sparseIntegration.watertight}; weak-view fallback verified).`);
+    console.log(`✓ Orthographic turntable depth fusion passed (${result.depthSamples} global landmarks; ${result.pairwiseOnlyLocalTracks} guarded pair-only tracks / ${result.pairwiseOnlyTriangles} bounded local triangles / ${result.pairwiseCarvedVoxels} production voxels carved; sparse case ${result.sparseDepthSamples} landmarks / ${result.sparsePairCount} pairs / ${result.sparseDensePixels} local pixels; ${result.sparseSupportedViews} views; standard production ${integration.carvedVoxels} voxels carved; sparse production ${sparseIntegration.carvedVoxels} voxels carved; ${sparseIntegration.triangles.toLocaleString()} triangles; watertight=${sparseIntegration.watertight}; weak-view fallback verified).`);
   } catch (error) { fail(`Turntable depth fusion tests failed: ${error.stack || error.message}`); }
   try {
     const { runPartRegionTests } = await import('./part-regions.test.js');
     const result = runPartRegionTests();
     console.log('✓ Part-region segmentation and cross-view identity passed ' + result.regions + ' regions, ' + result.linkedParts + ' shared part groups, ' + result.supportedPointTracks + ' supported 3D tracks.');
   } catch (error) { fail('Part-region correspondence tests failed: ' + (error.stack || error.message)); }
+  try {
+    const { runViewVisibilityTests } = await import('./view-visibility.test.js');
+    const result = runViewVisibilityTests();
+    console.log('✓ Occlusion-aware multi-view surface projection passed (' + result.rasterizedPixels.toLocaleString() + ' rasterized pixels; hidden rear surfaces rejected; non-square shared-scale projection verified).');
+  } catch (error) { fail('Visible-surface projection tests failed: ' + (error.stack || error.message)); }
   try {
     const { runFrontSideWrapTests } = await import('./front-side-wrap.test.js');
     const result = runFrontSideWrapTests();
@@ -213,7 +223,7 @@ async function main() {
     'FILE_INDEX.md', 'index.html', 'styles.css', 'src/ui/app.js', 'src/core/reconstructor.js',
     'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'src/utils/photo-collection.js', 'src/utils/color-projection.js', 'tests/audit.js',
     'src/utils/view-visibility.js', 'src/utils/negative-space.js', 'src/core/depth-fusion.js', 'src/core/turntable-depth.js', 'src/core/turntable-coordinates.js', 'src/core/front-side-wrap.js', 'src/core/part-regions.js', 'src/core/profile-fusion.js',
-    'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/negative-space.test.js', 'tests/depth-fusion.test.js', 'tests/turntable-depth.test.js', 'tests/part-regions.test.js', 'tests/front-side-wrap.test.js', 'tests/profile-fusion.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'
+    'tests/release-preflight.test.js', 'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/negative-space.test.js', 'tests/depth-fusion.test.js', 'tests/turntable-depth.test.js', 'tests/part-regions.test.js', 'tests/view-visibility.test.js', 'tests/front-side-wrap.test.js', 'tests/profile-fusion.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'
   ];
   for (const file of required) if (!fs.existsSync(path.join(ROOT, file))) fail(`Required project file is missing: ${file}`);
   const htmlPath = path.join(ROOT, 'index.html');
@@ -230,8 +240,10 @@ async function main() {
     const syntax = spawnSync(process.execPath, ['--check', absolute], { encoding: 'utf8' });
     if (syntax.status !== 0) fail(`JavaScript syntax error in ${relative}: ${(syntax.stderr || syntax.stdout).trim()}`);
     const source = fs.readFileSync(absolute, 'utf8');
-    // The one-use patcher contains import-shaped code samples in template strings, not real imports.
-    if (relative === 'scripts/apply-v048.mjs' || relative === 'scripts/apply-v0411.mjs') continue;
+    // Release patchers embed import-shaped source snippets in template strings.
+    // Their output targets are verified by preflight execution and the complete
+    // source audit; a regex over the patcher's string literals is not an import parser.
+    if (relative.startsWith('scripts/apply-') || relative === 'scripts/prepare-audit.mjs') continue;
     for (const match of source.matchAll(/(?:\bfrom\s*|\bimport\s*)["']([^"']+)["']/g)) {
       const specifier = match[1];
       if (specifier.startsWith('.') || specifier.startsWith('/')) resolveLocalReference(absolute, specifier);

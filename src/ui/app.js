@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.6.0';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.6.0';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.6.0';
-import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.6.0';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.6.2';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.6.2';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.6.2';
+import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.6.2';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -17,7 +17,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.6.0';
+} from '../utils/photo-collection.js?v=0.6.2';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -133,19 +133,27 @@ function showMesh(mesh) {
   currentMesh = mesh;
   elements.placeholder.hidden = true;
   elements.modelState.textContent = mesh.depthFusion?.active
-    ? (mesh.depthFusion?.partRegionDiagnostics?.regionConstrainedDepthSampleCount ? 'PART-AWARE DEPTH HULL' : 'DEPTH-ASSISTED HULL')
+    ? (mesh.depthFusion?.partRegionDiagnostics?.regionConstrainedDepthSampleCount ? 'MULTI-VIEW DEPTH HULL' : 'DEPTH-ASSISTED HULL')
     : 'SILHOUETTE HULL';
   elements.modelState.title = mesh.depthFusion?.active
-    ? `Localized orthographic depth constrained ${mesh.depthFusion.sampleCount.toLocaleString()} landmarks from ${mesh.depthFusion.acceptedPairCount} camera pairs across ${mesh.depthFusion.supportedViewCount} views. The experimental head/profile shaping passes were withdrawn after visual regressions.`
+    ? `Localized orthographic depth used ${mesh.depthFusion.sharedTrackCount.toLocaleString()} globally fitted 3+ view tracks and ${mesh.depthFusion.pairwiseLocalTrackCount.toLocaleString()} guarded 2-view local tracks across ${mesh.depthFusion.acceptedPairCount} camera pairs / ${mesh.depthFusion.supportedViewCount} views. Pair-only tracks do not assign shared part identity.`
     : `Turntable depth was not fused: ${mesh.depthFusion?.reason || 'insufficient reliable overlap'}. The silhouette-hull fallback was preserved. Experimental head/profile shaping is withdrawn.`;
   if (elements.depthDiagnostics) {
     elements.depthDiagnostics.dataset.active = mesh.depthFusion?.active ? 'true' : 'false';
     elements.depthDiagnostics.textContent = (mesh.depthFusion?.active
-      ? `Local depth active · ${mesh.depthFusion.sampleCount.toLocaleString()} landmark matches · ${mesh.depthFusion.acceptedPairCount} camera pairs · ${mesh.depthFusion.supportedViewCount} views · ${mesh.depthFusion.carvedVoxelCount.toLocaleString()} voxels refined.`
+      ? `Local depth active · ${mesh.depthFusion.sharedTrackCount.toLocaleString()} global 3+ view tracks · ${mesh.depthFusion.pairwiseLocalTrackCount.toLocaleString()} guarded 2-view local tracks · ${mesh.depthFusion.acceptedPairCount} camera pairs · ${mesh.depthFusion.supportedViewCount} views · ${mesh.depthFusion.carvedVoxelCount.toLocaleString()} voxels refined.`
       : `No depth fusion · ${mesh.depthFusion?.reason || 'insufficient reliable overlap'} The current model is a silhouette hull, not a complete photogrammetry reconstruction.`)
       + ' Profile-shape experiments remain disabled; part IDs are linked only when independent 3D tracks agree across views.';
   }
   elements.modelState.classList.add('ready');
+
+  if (elements.depthDiagnostics && mesh.surfaceDiagnostics) {
+    const visibility = mesh.surfaceDiagnostics;
+    elements.depthDiagnostics.textContent += ' Visible-surface projection · '
+      + (visibility.visibilityBufferViewCount || 0) + ' / ' + (mesh.effectiveViewCount || mesh.viewCount || 0)
+      + ' camera depth buffers · ' + (visibility.colorOcclusionRejectedCount || 0).toLocaleString()
+      + ' hidden color samples rejected. Back-facing/occluded photo pixels are not used to paint the mesh.';
+  }
 
   const mirrorText = mesh.mirroredViews.length ? ` · ${mesh.mirroredViews.length} mirrored view(s)` : '';
 
@@ -605,7 +613,7 @@ async function runReconstruction() {
       ? ` Negative-space filter: preserved ${(surfaceDiagnostics.protectedNegativeSpaceVoxelCount || 0).toLocaleString()} volume voxels from ${(surfaceDiagnostics.protectedNegativeSpacePixelCount || 0).toLocaleString()} supported image pixels; ignored ${(surfaceDiagnostics.rejectedNegativeSpacePixelCount || 0).toLocaleString()} unstable gap candidates.`
       : '';
     const depthFusionMessage = mesh.depthFusion?.active
-      ? ` Local orthographic depth ACTIVE: ${(mesh.depthFusion.sampleCount || 0).toLocaleString()} landmarks from ${mesh.depthFusion.acceptedPairCount} pairs; ${(mesh.depthFusion.triangulatedTriangleCount || 0).toLocaleString()} pair-local triangles cover ${(mesh.depthFusion.triangulatedPixelCount || 0).toLocaleString()} foreground pixels across ${mesh.depthFusion.supportedViewCount} views; ${mesh.depthFusion.carvedVoxelCount.toLocaleString()} voxels refined. ${mesh.depthFusion.triangulatedTriangleCount ? 'Interpolated patches were used only where local correspondences formed safe triangles.' : 'No safe local triangles formed; only isolated landmark neighborhoods were used.'}`
+      ? ` Local orthographic depth ACTIVE: ${(mesh.depthFusion.sharedTrackCount || 0).toLocaleString()} globally fitted 3+ view tracks plus ${(mesh.depthFusion.pairwiseLocalTrackCount || 0).toLocaleString()} guarded 2-view local tracks from ${mesh.depthFusion.acceptedPairCount} camera pairs; ${(mesh.depthFusion.triangulatedTriangleCount || 0).toLocaleString()} bounded triangles cover ${(mesh.depthFusion.triangulatedPixelCount || 0).toLocaleString()} foreground pixels across ${mesh.depthFusion.supportedViewCount} views; ${mesh.depthFusion.carvedVoxelCount.toLocaleString()} voxels refined. Pair-only matches never assign a shared part identity. Unobserved regions remain silhouette-hull estimates.`
       : ` Orthographic turntable depth fusion withheld: ${mesh.depthFusion?.reason || 'insufficient reliable overlap'}. The silhouette fallback was preserved.`;
     const profileFusionMessage = ' Experimental global and head-only profile shaping are withdrawn after the v0.5.5/v0.5.6 visual regressions; the original silhouette/depth hull is retained.';
     const hasGenuineDiagonalViews = viewAngles.some((angle) => {

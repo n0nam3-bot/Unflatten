@@ -1,4 +1,12 @@
-# Unflatten reconstruction pipeline — v0.6.0
+# Unflatten reconstruction pipeline — v0.6.2
+## v0.6.1: visible-surface color projection
+
+The v0.6.0 region graph constrained some sparse depth samples, but the production color sampler still accepted any foreground pixel under a projected vertex. A point on the far side of the head could therefore project into a foreground eye/face pixel even though the near side of the head occluded that point in the source camera. The existing visibility helper was not connected to production and also projected horizontal coordinates using each silhouette's half-width, violating the shared half-height scale used by the voxel reconstructor. On portrait references this produced a substantial registration error.
+
+After the final indexed surface mesh is extracted, v0.6.1 rasterizes its triangles into a compact camera-space depth buffer for every source view. Color blending now considers a photo only when the current mesh vertex is frontmost in that camera. A small neighboring-pixel lookup absorbs raster quantization at triangle edges, but a point with no projected surface coverage is rejected rather than treated as visible. The same guard applies to the front/back fallback for top and bottom surfaces. The buffers are bounded to 128–256 pixels per axis and are created in the browser; no image leaves the device.
+
+This is a production visibility correction, not a new shape prior. It should prevent the same facial feature from being painted onto hidden rear/side surfaces, but it does not by itself add new head geometry, identify eyes/nose semantically, or recover concavities absent from the silhouettes. The underlying mesh remains the multi-view silhouette/turntable-depth reconstruction. The maintained character must be checked before calling the visual result fixed.
+
 
 ## v0.6.0: edge-bounded part-region graph
 
@@ -41,9 +49,9 @@ Each track must contain observations from at least three genuine views. `fitOrth
 
 These are intentionally limited image cues. They do not label a pixel as a face, hair, arm, torso, skirt, or leg; do not infer topology; and do not make the user's manually drawn `/temp/results/` comparison outlines part of runtime processing. Those marked images are review evidence only. The actual application uses the original selected photos and remains fully client-side.
 
-### Local depth support after global validation
+### Local depth support: global tracks and pair-only evidence
 
-Only globally accepted tracks populate the per-view depth maps. The existing bounded Delaunay rasterizer creates triangles from samples belonging to the same exact camera pair and appearance/height region. It rejects long edges, degenerate triangles, and high depth spread; it interpolates only inside the contributing photograph's foreground mask. Points that cannot form safe triangles retain radius-limited local patches.
+Global 3+ view tracks and separately validated pair-only matches can populate per-view depth maps. Global tracks may carry a shared part-region identity; pair-only samples never receive one. The bounded Delaunay rasterizer groups samples by exact camera pair and local image region, rejects long edges, degenerate triangles, and high depth spread, and interpolates only inside the contributing photograph's foreground mask. Pair-only groups require at least six mutual matches and two local triangles, use reduced confidence, and are never merged into a global track. Unsupported points retain only radius-limited local patches.
 
 The volume carver still requires two distinct depth-map views to agree that a voxel is behind their observed surfaces. It also keeps the 45% maximum occupancy-loss guard and restores the original silhouette hull when depth evidence is weak or the extracted surface is empty/non-watertight. These safeguards prevent unsupported local matches from punching arbitrary holes, but cannot turn sparse patches into a complete global surface.
 
@@ -69,3 +77,13 @@ The volume carver still requires two distinct depth-map views to agree that a vo
 ## Export
 
 OBJ colors remain source sRGB. GLB/Three.js vertex attributes cross the color-space boundary to linear-light RGB. Full-precision GLB and compact `KHR_mesh_quantization` GLB remain available. `.obj.gz` and `.glb.gz` are gzip archives and must be decompressed before import into applications that do not support gzip-wrapped model files.
+
+## Guarded pair-local depth evidence (v0.6.2)
+
+The 3+ genuine-view landmark fitter remains the only route to a shared cross-view region identity. A separate local path now retains mutually matched feature pairs that cannot be assembled into a 3+ view candidate. These pair-only matches are not upgraded into global tracks and cannot assign anatomical or shared part labels.
+
+A camera pair contributes pair-only depth only when at least six matches survive descriptor uniqueness, foreground appearance checks, normalized-height tolerance, turntable triangulation, and containment inside every genuine silhouette. The matches must belong to one bounded pair of per-view CIELab components and form at least two local Delaunay triangles under the same edge-length and depth-spread limits used by the depth-map rasterizer. Pair-only samples receive a reduced confidence weight and remain keyed to their exact camera pair and local image region. The rasterizer stays inside the source foreground mask.
+
+Pair-only maps do not bypass the two-independent-camera occlusion vote, the maximum 45% occupancy-loss guard, or the requirement that the extracted surface remain watertight. When the evidence cannot satisfy all gates, the original silhouette volume is restored. Diagnostics keep 3+ view shared tracks and pair-only local tracks separate so a larger sample count cannot be mistaken for stronger global correspondence.
+
+This improves the use of measured geometry where a surface is visible in two adjacent views, but it is still sparse orthographic depth over a visual hull—not full photogrammetry, semantic reconstruction, or a learned image-to-3D model. Hidden concavities, unseen back-side details, facial anatomy, and continuous gaming/sculpting-grade surfaces remain unobserved unless the source images provide evidence. Synthetic regression fixtures verify that pair-only patches alter the volume without breaking topology; the maintained character still requires visual review.

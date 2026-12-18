@@ -42,6 +42,17 @@ function patchPrepareAudit() {
 function patchTurntableDepth() {
   const file = 'src/core/turntable-depth.js';
   let source = read(file);
+  // v0.6.2 keeps global 3+ view identities while adding a separately gated
+  // two-view local-surface path. Its complete marker set means the source has
+  // already passed through the newer patch; do not try to reapply the v0.6.0
+  // textual insertion sequence over a newer geometry pipeline.
+  const hasGuardedPairwiseDepth = source.includes('const pairwiseEdgesByPair = new Map();')
+    && source.includes('pairwiseOnlyDepthSampleCount')
+    && source.includes("global-three-view-identities-plus-guarded-two-view-local-depth");
+  if (hasGuardedPairwiseDepth) {
+    console.log('✓ Preserved audited guarded pair-local depth implementation; 3+ view region identity rules remain unchanged.');
+    return;
+  }
   const matcherImport = source.match(/^import \{ matchPartAwareFeatures \} from '\.\/part-correspondence\.js\?v=\d+\.\d+\.\d+';\n/m)?.[0];
   if (!matcherImport) throw new Error('Could not find the part-correspondence import in turntable-depth.js.');
   source = insertAfterOnce(
@@ -318,14 +329,22 @@ function patchAuditCore() {
 function patchDocumentation() {
   const readmeFile = 'README.md';
   let readme = read(readmeFile);
-  readme = readme.replace(/\*\*Current baseline: v\d+\.\d+\.\d+\.\*\*/, '**Current baseline: v0.6.0.**');
-  if (!readme.includes('Part-aware region correspondence')) {
+  readme = readme.replace(/\*\*Current baseline: v\d+\.\d+\.\d+\.\*\*/, `**Current baseline: v${version}.**`);
+  if (!readme.toLowerCase().includes('part-aware region correspondence')) {
     const anchor = '- Uses v0.5.9 multi-view landmark tracks for production orthographic depth support.';
     const at = readme.indexOf(anchor);
     if (at >= 0) {
       const end = readme.indexOf('\n', at);
       const bullet = '- Adds **part-aware region correspondence**: edge-bounded CIELab components are segmented in each genuine view, landmark features are balanced across those components, and a shared region identity is accepted only when at least two independent 3D point tracks connect it across three or more views. Local depth triangles are constrained to those shared region groups; uncertain regions retain the existing conservative fallback. This remains deterministic image segmentation, not semantic AI or anatomical naming.\n';
       readme = `${readme.slice(0, end + 1)}${bullet}${readme.slice(end + 1)}`;
+    }
+  }
+  if (!readme.toLowerCase().includes('guarded pair-local depth')) {
+    const marker = '- Requires at least two independent depth maps to agree before carving behind a measured surface.';
+    const at = readme.indexOf(marker);
+    if (at >= 0) {
+      const bullet = '- Adds **guarded pair-local depth**: camera-pair matches that cannot be assembled into a 3+ view track may contribute only when at least six matches in the same two-view image-region group form at least two bounded local triangles. These patches receive reduced confidence, remain tied to their exact camera pair, and never create shared part identities. The two-map vote, 45% carving cap, and watertight fallback remain in force. This is additional measured local geometry, not a complete model.\n';
+      readme = `${readme.slice(0, at)}${bullet}${readme.slice(at)}`;
     }
   }
   readme = readme.replace(
@@ -345,8 +364,26 @@ function patchDocumentation() {
   const roadmapFile = 'ROADMAP.md';
   let roadmap = read(roadmapFile);
   roadmap = roadmap.replace(/^\*\*Current application baseline:\*\*.*$/m,
-    '**Current application baseline:** `v0.6.0` — introduces edge-bounded image-component segmentation, region-balanced landmark selection, and shared cross-view region tracks. A component identity is accepted only when multiple independent 3+ view 3D landmark tracks support it without merging two regions from one view. Part-linked depth triangles are constrained to those groups; unsupported regions retain the previous fallback. Visual validation on the maintained character remains pending.');
+    `**Current application baseline:** ` + '`v' + version + '`' + ` — retains globally fitted 3+ view tracks for shared region identity and adds guarded 2-view local depth patches only when a camera-pair / image-region group forms multiple bounded triangles. The pair-local path never creates a shared part identity; occupancy changes still require independent camera-map agreement, the 45% carving cap, and a watertight result. Visual validation on the maintained character remains pending.`);
   roadmap = roadmap.replace('## Experiment — v0.5.10 side-to-front wrap preview', '## Withdrawn — v0.5.10 side-to-front wrap preview');
+  roadmap = roadmap.replace('## Upcoming — v0.6.0: part-aware shape reconstruction and global alignment', '## Next major target — globally regularized, part-aware 3D surface reconstruction');
+  if (!roadmap.includes('## Implemented — v0.6.2 guarded pair-local depth')) {
+    const section = `## Implemented — v${version} guarded pair-local depth (synthetic validation passed; maintained character review pending)
+
+- [x] Preserve the strict 3+ genuine-view fitter for shared landmark tracks and cross-view part-region identity.
+- [x] Retain otherwise-unlinked, mutual pair matches only when they pass the existing appearance, vertical, triangulation, and all-silhouette checks.
+- [x] Require at least six matches in the same two-view segmented-region pair and at least two bounded local Delaunay triangles before admitting pair-only depth.
+- [x] Keep pair-only samples separate from 3+ view identities, lower their confidence, and key them to the exact camera pair and local source regions.
+- [x] Preserve the two-independent-map carving vote, 45% volume-loss limit, and watertight-mesh fallback.
+- [x] Add regression tests proving pair-only local patches alter the production occupancy volume while keeping the exported mesh closed.
+- [ ] Review the maintained character at front, diagonal, side, and rear angles. Synthetic tests do not prove that its face, hair, limbs, or clothing are correct.
+- [ ] Build a globally regularized, connected, part-aware surface only after real multi-angle captures support stable component identity and depth.
+
+`;
+    const anchor = '## Implemented — v0.6.0 part-region correspondence foundation';
+    if (roadmap.includes(anchor)) roadmap = roadmap.replace(anchor, `${section}${anchor}`);
+    else roadmap = `${section}\n${roadmap}`;
+  }
   if (!roadmap.includes('## Implemented — v0.6.0 part-region correspondence foundation')) {
     const anchor = '## Completed — v0.4.8 multi-view color continuity';
     const section = `## Implemented — v0.6.0 part-region correspondence foundation (visual validation pending)
@@ -369,7 +406,7 @@ function patchDocumentation() {
   const handoffFile = 'HANDOFF.md';
   let handoff = read(handoffFile);
   handoff = handoff.replace(/^> \*\*Application baseline:\*\*.*$/m,
-    '> **Application baseline:** v0.6.0 · **Current capability:** the production silhouette hull now has an edge-bounded part-region correspondence stage. Each genuine view is segmented into CIELab components; FAST/BRIEF features are balanced across components; component identities are linked only when at least two independent globally fitted 3+ view 3D landmark tracks support the same cross-view region graph. Local Delaunay depth groups use shared region identity when available and retain the prior appearance/height fallback otherwise. The previous viewport-only side-wrap overlay is removed from production. These are image components, not semantic labels or a complete anatomical model. Processing remains local, deterministic, and free of APIs or hosted AI. Visual validation remains mandatory.');
+    `> **Application baseline:** v${version} · **Current capability:** the production mesh remains a silhouette hull refined by guarded orthographic local depth. 3+ view landmark tracks alone assign shared part-region identities. Separate 2-view tracks may add depth only when at least six matches in the same local region produce multiple bounded Delaunay triangles; they never create a global part identity. Two independent depth-map views must still agree, and the 45% occupancy cap plus watertight fallback remain mandatory. This is deterministic image geometry, not semantic AI or complete anatomy. Visual validation remains mandatory.`);
   if (!handoff.includes('**v0.6.0 part-region correspondence rule:**')) {
     const anchor = '- **v0.5.9 shared landmark-track rule:**';
     const at = handoff.indexOf(anchor);
@@ -387,12 +424,21 @@ function patchDocumentation() {
     '- `src/core/front-side-wrap.js` — viewport-only quarter-arc side-profile sheets that intentionally meet/overlap at the Front centerline.',
     '- `src/core/front-side-wrap.js` — retired viewport-only side-wrap experiment; it is isolated from production geometry.'
   );
+  if (!handoff.includes('**v0.6.2 guarded pair-local depth rule:**')) {
+    const ruleAnchor = '- **v0.6.1 visible-surface projection rule:**';
+    const at = handoff.indexOf(ruleAnchor);
+    if (at >= 0) {
+      const end = handoff.indexOf('\n', at);
+      const rule = '- **v0.6.2 guarded pair-local depth rule:** retain only pair matches that cannot be assembled into a 3+ view candidate for the separate local path. Require at least six matches in the same two-view region group and at least two bounded local triangles; limit them to the exact camera pair and source foreground mask. Use reduced confidence, keep the pair-only count separate from global 3+ view tracks, and preserve the two-map vote, 45% carving cap, and watertight fallback. Pair-only matches never assign shared part identity.\n';
+      handoff = `${handoff.slice(0, end + 1)}${rule}${handoff.slice(end + 1)}`;
+    }
+  }
   write(handoffFile, handoff);
 
   const docsFile = 'docs/reconstruction-pipeline.md';
   let docs = read(docsFile);
-  docs = docs.replace('# Unflatten reconstruction pipeline — v0.5.10', '# Unflatten reconstruction pipeline — v0.6.0');
-  const title = '# Unflatten reconstruction pipeline — v0.6.0\n';
+  docs = docs.replace(/^# Unflatten reconstruction pipeline — v\d+\.\d+\.\d+$/m, `# Unflatten reconstruction pipeline — v${version}`);
+  const title = `# Unflatten reconstruction pipeline — v${version}\n`;
   if (!docs.includes('## v0.6.0: edge-bounded part-region graph')) {
     const section = `
 ## v0.6.0: edge-bounded part-region graph
@@ -409,6 +455,20 @@ This is a deterministic, local image-vision stage—not semantic AI. The identit
 `;
     docs = docs.replace(title, `${title}${section}`);
   }
+  if (!docs.includes('## Guarded pair-local depth evidence (v0.6.2)')) {
+    const pairwiseSection = `
+## Guarded pair-local depth evidence (v${version})
+
+The 3+ genuine-view landmark fitter remains the only route to a shared cross-view region identity. A separate local path now retains mutually matched feature pairs that cannot be assembled into a 3+ view candidate. These pair-only matches are not upgraded into global tracks and cannot assign anatomical or shared part labels.
+
+A camera pair contributes pair-only depth only when at least six matches survive descriptor uniqueness, foreground appearance checks, normalized-height tolerance, turntable triangulation, and containment inside every genuine silhouette. The matches must belong to one bounded pair of per-view CIELab components and form at least two local Delaunay triangles under the same edge-length and depth-spread limits used by the depth-map rasterizer. Pair-only samples receive a reduced confidence weight and remain keyed to their exact camera pair and local image region. The rasterizer stays inside the source foreground mask.
+
+Pair-only maps do not bypass the two-independent-camera occlusion vote, the maximum 45% occupancy-loss guard, or the requirement that the extracted surface remain watertight. When the evidence cannot satisfy all gates, the original silhouette volume is restored. Diagnostics keep 3+ view shared tracks and pair-only local tracks separate so a larger sample count cannot be mistaken for stronger global correspondence.
+
+This improves the use of measured geometry where a surface is visible in two adjacent views, but it is still sparse orthographic depth over a visual hull—not full photogrammetry, semantic reconstruction, or a learned image-to-3D model. Hidden concavities, unseen back-side details, facial anatomy, and continuous gaming/sculpting-grade surfaces remain unobserved unless the source images provide evidence. Synthetic regression fixtures verify that pair-only patches alter the volume without breaking topology; the maintained character still requires visual review.
+`;
+    docs += pairwiseSection;
+  }
   write(docsFile, docs);
 }
 
@@ -418,4 +478,4 @@ patchReconstructor();
 patchViewer();
 patchAuditCore();
 patchDocumentation();
-console.log(`✓ v${version} part-aware preflight applied: edge-bounded regions, balanced landmarks, conflict-safe cross-view region tracks, and part-constrained local depth.`);
+console.log(`✓ v${version} reconstruction preflight applied: edge-bounded regions, conflict-safe 3+ view identities, and guarded pair-local depth.`);

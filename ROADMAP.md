@@ -2,7 +2,7 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.6.0` — introduces edge-bounded image-component segmentation, region-balanced landmark selection, and shared cross-view region tracks. A component identity is accepted only when multiple independent 3+ view 3D landmark tracks support it without merging two regions from one view. Part-linked depth triangles are constrained to those groups; unsupported regions retain the previous fallback. Visual validation on the maintained character remains pending.
+**Current application baseline:** `v0.6.2` — uses occlusion-aware per-camera surface projection and guarded pair-local depth. Global 3+ view tracks alone assign shared region identity; 2-view samples can contribute only bounded local triangles and remain separately counted. The two-map vote, 45% occupancy cap, and watertight fallback remain mandatory. Maintained-character visual validation is pending.
 
 ## Withdrawn — v0.5.10 side-to-front wrap preview
 
@@ -11,6 +11,25 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Intentionally allow both side sheets to overlap each other and the front-facing surface at the centerline so the transition can be inspected directly while orbiting.
 - [x] Keep this experiment separate from occupancy carving, the production hull, and OBJ/GLB exports; expose side angles, overlay vertex/triangle counts, and front-overlap counts in the viewer.
 - [ ] Visually review the maintained character from front, both 45° transitions, and both side rotations before deciding whether to keep, reshape, or remove the experiment.
+
+## Implemented — v0.6.2 guarded pair-local depth (synthetic validation passed; maintained character review pending)
+
+- [x] Preserve the strict 3+ genuine-view fitter for shared landmark tracks and cross-view part-region identity.
+- [x] Retain otherwise-unlinked mutual pair matches only after descriptor, appearance, vertical, triangulation, and all-silhouette checks.
+- [x] Require at least six matches in the same two-view segmented-region pair and at least two bounded local Delaunay triangles before admitting pair-only depth.
+- [x] Keep pair-only samples separate from 3+ view identities, reduce their confidence, and key them to the exact camera pair and source regions.
+- [x] Preserve the two-independent-map carving vote, 45% volume-loss cap, and watertight-mesh fallback.
+- [x] Add synthetic regressions proving pair-only patches change the production occupancy volume without opening the exported surface.
+- [ ] Review the maintained character at front, diagonal, side, and rear angles. Synthetic tests do not establish correct face, hair, limb, or clothing geometry.
+
+## Implemented — v0.6.1 occlusion-aware visible-surface projection (visual validation pending)
+
+- [x] Correct per-view z-buffer horizontal projection to use the shared half-height scale required by turntable coordinates; the prior utility incorrectly used the foreground half-width.
+- [x] Build a compact mesh depth buffer for every usable source view after isosurface extraction.
+- [x] Reject color samples from mesh vertices that are behind the visible surface in the selected camera.
+- [x] Fail closed when the projected pixel has no rasterized surface coverage; use a one-pixel neighborhood only to absorb raster-edge quantization.
+- [x] Keep visible-view color consensus, front/back vertical-face fallback, OBJ/GLB color values, and the actual mesh geometry/export path unchanged.
+- [ ] Verify that the maintained head no longer shows duplicated/ghosted face details and compare front, diagonals, both profiles, and rear before claiming visual success.
 
 ## Implemented — v0.6.0 part-region correspondence foundation (visual validation pending)
 
@@ -139,14 +158,14 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Add deterministic tests for local Lab sampling, strong color mismatch rejection, appearance-region grouping, exact three-view point recovery, reprojection residuals, five-view/diagonal support, pair-only-match rejection, the existing dense/sparse cardinal cases, and local Delaunay patches.
 - [ ] Run the full GitHub Actions audit and review a fresh browser reconstruction of the maintained character across front, diagonal, side, and rear rotations. Do not mark the output visually improved until it is demonstrably no longer a one-sided/ghosted model.
 
-## Upcoming — v0.6.0: part-aware shape reconstruction and global alignment
+## Next major target — globally regularized, part-aware 3D surface reconstruction
 
 - [ ] Build persistent shared 3D feature tracks and refine both camera parameters and 3D points with robust global bundle adjustment. The v0.5.9 known-angle point fit is not camera-pose bundle adjustment.
 - [ ] Track multiple foreground runs vertically and across cameras so hair, face, shoulders, arms, hands, torso, clothing, and legs receive distinct but connected geometric constraints.
 - [ ] Use cross-view region topology and silhouette boundaries to build separate component-aware surface constraints; join regions only when multiple views support the same physical connection.
 - [ ] Develop view-consistent part-aware profile lofting that avoids the failed global ellipse/superellipse approach.
 - [ ] Select orthographic versus perspective camera models and estimate elevation / scale only when image evidence supports them.
-- [ ] Replace isolated local depth patches with globally regularized surfaces and evaluate Marching Cubes / dual contouring against the existing topology tests.
+- [ ] Replace isolated pair-local depth patches with globally regularized, connected surfaces and evaluate TSDF fusion, adaptive resolution, and dual contouring against the existing topology tests.
 - [ ] Verify every geometry change on the maintained character at multiple azimuths. Watertightness and synthetic tests alone are not visual acceptance criteria.
 
 ## Deferred — v0.7.0 textures and richer asset support

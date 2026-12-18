@@ -61,12 +61,11 @@ function removeRecoveryWorkflowInjectionFromLegacyPatcher() {
   }
 }
 
-
 function makeLegacyPreviewPatchRecognizePartAwareStatus() {
   const file = 'scripts/apply-v048.mjs';
   let source = read(file);
   const statusMarker = '  const modernProfileStatus = ';
-  const newStatusCheck = "  const modernPartAwareStatus = source.includes('mesh.depthFusion?.partRegionDiagnostics?.regionConstrainedDepthSampleCount')\n    && source.includes('PART-AWARE DEPTH HULL');\n";
+  const newStatusCheck = "  const modernPartAwareStatus = source.includes('mesh.depthFusion?.partRegionDiagnostics?.regionConstrainedDepthSampleCount')\n    && source.includes('MULTI-VIEW DEPTH HULL');\n";
   if (!source.includes('const modernPartAwareStatus =')) {
     const at = source.indexOf(statusMarker);
     if (at < 0 || source.indexOf(statusMarker, at + statusMarker.length) >= 0) {
@@ -127,6 +126,22 @@ removeRecoveryWorkflowInjectionFromLegacyPatcher();
 makeLegacyPreviewPatchRecognizePartAwareStatus();
 synchronizeSourceModuleVersions();
 synchronizeReleaseLabels();
-await import('./apply-front-side-wrap.mjs');
+
+// The side-wrap experiment was retired by v0.6.0 and removed from both the
+// reconstructor and viewer. Do not run its old patcher against that newer tree:
+// it would reinsert the overlay and then fail while trying to patch obsolete
+// viewer cleanup code. Keep compatibility for any older tree that still has it.
+const reconstructorSource = read('src/core/reconstructor.js');
+const viewerSource = read('src/ui/app.js');
+const sideWrapStillActive = reconstructorSource.includes('buildFrontCenteredSideWrap')
+  || reconstructorSource.includes('sideWrapExperiment')
+  || viewerSource.includes('wrapObject')
+  || viewerSource.includes('SIDE_WRAP_EXPERIMENT_OVERLAY');
+if (sideWrapStillActive) {
+  await import('./apply-front-side-wrap.mjs');
+} else {
+  console.log('✓ Skipped retired side-wrap patcher; v0.6.0 production source has no side-wrap overlay.');
+}
 await import('./apply-part-aware-reconstruction.mjs');
-console.log(`✓ Audit preflight prepared: dynamic v${version} cache checks; part-aware reconstruction patches applied.`);
+await import('./apply-visible-surface-projection.mjs');
+console.log(`✓ Audit preflight prepared: dynamic v${version} cache checks; part-aware and visible-surface patches applied.`);
