@@ -1,4 +1,16 @@
-# Unflatten reconstruction pipeline — v0.5.10
+# Unflatten reconstruction pipeline — v0.6.0
+
+## v0.6.0: edge-bounded part-region graph
+
+The previous side-wrap overlay has been removed from the production viewer because it never changed the exported mesh. The new stage changes the evidence used by orthographic depth fusion instead of drawing a separate diagnostic sheet.
+
+For each genuine foreground view, buildPartRegionMap downsamples to a bounded working resolution and constructs a four-neighbor CIELab pixel graph. A Felzenszwalb-Huttenlocher component criterion preserves strong color/line-art boundaries and merges weak neighboring differences. The compact region labels remain at working resolution; source-photo feature coordinates are mapped into that grid on demand to keep mobile memory bounded. The feature budget is then distributed round-robin across detected regions so plaid, repeated linework, or other high-frequency textures cannot monopolize the FAST/BRIEF matches.
+
+A component does not receive a shared identity merely because two patches have similar color. Candidate 3D landmark tracks must first pass the existing three-genuine-view requirement, least-squares orthographic fit, vertical/reprojection limits, and all-silhouette containment. The region graph then counts independent accepted 3D point tracks between component pairs. It accepts a link only with at least two independent point tracks and refuses any union that would place two different components from one image in the same group. Only groups spanning three or more views become shared part-region tracks.
+
+When building local Delaunay depth maps, samples with a verified shared part-region identity are grouped by that identity and exact camera-pair key. This prevents a triangle from bridging unrelated image components merely because they share a broad hue/height band. Samples without enough component evidence retain the previous appearance/height grouping; weak new evidence cannot disable the silhouette fallback or force a guessed part identity. The viewer reports detected components, linked groups, supporting 3D tracks, and balanced feature counts per direction.
+
+This is a deterministic, local image-vision stage—not semantic AI. The identities do not intrinsically mean eye, eyebrow, nose, face, hair, sleeve, or leg. Semantic naming, reliable part-boundary correspondence, dense continuous surface fitting, and maintained-character visual acceptance remain future work. A region count or watertight mesh is not proof of correct anatomy.
 
 ## v0.5.10: side-to-front quarter-arc preview
 

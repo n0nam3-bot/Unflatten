@@ -2,15 +2,27 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.5.10` — adds a viewport-only side-to-front quarter-arc experiment. Genuine Right/Left profile sheets sweep from the shared Front centerline toward the front silhouette edges and deliberately overlap the front surface. The existing silhouette/depth hull remains unchanged and exports omit the overlay. Global multi-view track validation from v0.5.9 remains active; visual verification is pending.
+**Current application baseline:** `v0.6.0` — introduces edge-bounded image-component segmentation, region-balanced landmark selection, and shared cross-view region tracks. A component identity is accepted only when multiple independent 3+ view 3D landmark tracks support it without merging two regions from one view. Part-linked depth triangles are constrained to those groups; unsupported regions retain the previous fallback. Visual validation on the maintained character remains pending.
 
-## Experiment — v0.5.10 side-to-front wrap preview
+## Withdrawn — v0.5.10 side-to-front wrap preview
 
 - [x] Build a translucent curved sheet from each genuine 90° / 270° side silhouette.
 - [x] Map the face-facing edge of each side row onto the shared centerline of the Front image, then sweep the remaining side profile outward along a quarter-circle arc using the Front silhouette width.
 - [x] Intentionally allow both side sheets to overlap each other and the front-facing surface at the centerline so the transition can be inspected directly while orbiting.
 - [x] Keep this experiment separate from occupancy carving, the production hull, and OBJ/GLB exports; expose side angles, overlay vertex/triangle counts, and front-overlap counts in the viewer.
 - [ ] Visually review the maintained character from front, both 45° transitions, and both side rotations before deciding whether to keep, reshape, or remove the experiment.
+
+## Implemented — v0.6.0 part-region correspondence foundation (visual validation pending)
+
+- [x] Segment each genuine foreground view into deterministic CIELab edge-bounded image components at a mobile-safe working resolution.
+- [x] Balance FAST/BRIEF feature selection over image components so high-frequency clothing patterns cannot monopolize the correspondence budget.
+- [x] Link components across views only through at least two independent, globally fitted 3+ view 3D landmark tracks.
+- [x] Reject region-graph unions that would assign two different components from the same view to one shared part identity.
+- [x] Constrain local Delaunay depth groups to a shared cross-view part-region identity when one is supported; preserve the prior appearance-region fallback elsewhere.
+- [x] Report segmented component counts, linked region groups, supporting 3D tracks, and per-view feature balancing in the viewer.
+- [x] Retire the viewport-only side-wrap overlay from production; it never altered exported geometry.
+- [ ] Inspect the maintained character's head, face/hair boundary, torso, sleeves, skirt, and legs from front, diagonal, side, and rear angles. Synthetic graph tests do not prove these components are anatomically correct.
+- [ ] Extend stable part-region boundaries into a globally regularized connected surface only after the maintained-character evidence confirms region identity is reliable.
 
 ## Completed — v0.4.8 multi-view color continuity
 

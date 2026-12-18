@@ -61,6 +61,31 @@ function removeRecoveryWorkflowInjectionFromLegacyPatcher() {
   }
 }
 
+
+function makeLegacyPreviewPatchRecognizePartAwareStatus() {
+  const file = 'scripts/apply-v048.mjs';
+  let source = read(file);
+  const statusMarker = '  const modernProfileStatus = ';
+  const newStatusCheck = "  const modernPartAwareStatus = source.includes('mesh.depthFusion?.partRegionDiagnostics?.regionConstrainedDepthSampleCount')\n    && source.includes('PART-AWARE DEPTH HULL');\n";
+  if (!source.includes('const modernPartAwareStatus =')) {
+    const at = source.indexOf(statusMarker);
+    if (at < 0 || source.indexOf(statusMarker, at + statusMarker.length) >= 0) {
+      throw new Error('Could not safely extend the legacy preview compatibility check for the part-aware viewer.');
+    }
+    source = source.slice(0, at) + newStatusCheck + source.slice(at);
+  }
+  const oldCondition = 'if (modernDepthStatus || modernProfileStatus) {';
+  const newCondition = 'if (modernDepthStatus || modernProfileStatus || modernPartAwareStatus) {';
+  if (!source.includes(newCondition)) {
+    const first = source.indexOf(oldCondition);
+    if (first < 0 || source.indexOf(oldCondition, first + oldCondition.length) >= 0) {
+      throw new Error('Could not safely update the legacy preview compatibility condition.');
+    }
+    source = source.slice(0, first) + newCondition + source.slice(first + oldCondition.length);
+  }
+  write(file, source);
+}
+
 function synchronizeSourceModuleVersions() {
   const visit = (directory) => {
     for (const entry of fs.readdirSync(path.join(ROOT, directory), { withFileTypes: true })) {
@@ -99,7 +124,9 @@ function synchronizeReleaseLabels() {
 
 updateAuditCore();
 removeRecoveryWorkflowInjectionFromLegacyPatcher();
+makeLegacyPreviewPatchRecognizePartAwareStatus();
 synchronizeSourceModuleVersions();
 synchronizeReleaseLabels();
 await import('./apply-front-side-wrap.mjs');
-console.log(`✓ Audit preflight prepared: dynamic v${version} cache checks; deleted recovery workflow is not required.`);
+await import('./apply-part-aware-reconstruction.mjs');
+console.log(`✓ Audit preflight prepared: dynamic v${version} cache checks; part-aware reconstruction patches applied.`);

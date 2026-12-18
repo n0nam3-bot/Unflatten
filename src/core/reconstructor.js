@@ -2,10 +2,9 @@ import { createSilhouetteMask, getMaskBounds, mirrorSilhouetteView } from '../ut
 import { normalizeViewAngles } from '../utils/photo-collection.js';
 import { blendFacingViewColors } from '../utils/color-projection.js';
 import { createProtectedNegativeSpaceMask, preserveProtectedAirChannels } from '../utils/negative-space.js';
-import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.5.10';
-import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth } from './turntable-depth.js?v=0.5.10';
-import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.5.10';
-import { buildFrontCenteredSideWrap } from './front-side-wrap.js?v=0.5.10';
+import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.6.0';
+import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth } from './turntable-depth.js?v=0.6.0';
+import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.6.0';
 
 const STAGES = Object.freeze([
   { id: 'segment', label: 'Remove backgrounds' },
@@ -565,7 +564,7 @@ export async function reconstructFromImages(images, options = {}) {
     const dimensions = estimateModelDimensions(views);
     const depthFusion = await estimateTurntableDepthFusion(views, dimensions, {
       featuresByView: options.cameraGeometry?.detectedFeatures,
-      maxFeatures: options.depthFeatureOptions?.maxFeatures ?? 360,
+      maxFeatures: options.depthFeatureOptions?.maxFeatures ?? 480,
       featureThreshold: options.depthFeatureOptions?.threshold ?? 12,
       minimumPairMatches: options.depthFeatureOptions?.minimumPairMatches ?? 6,
       minimumTotalSamples: options.depthFeatureOptions?.minimumTotalSamples ?? 24,
@@ -651,8 +650,6 @@ export async function reconstructFromImages(images, options = {}) {
       mesh = await createSurfaceMesh(occupancy, views, resolution, dimensions, options.onProgress, protectedAir);
     }
     if (!mesh.indices.length) throw new Error('No visible surface could be generated from these photos.');
-    // Viewport-only test: curve genuine side profiles onto the Front centerline.
-    const sideWrapExperiment = buildFrontCenteredSideWrap(views, dimensions, { maxSide: 192 });
     mesh.depthFusion = {
       active: depthFusionStatus.active,
       reason: depthFusionStatus.reason,
@@ -667,7 +664,8 @@ export async function reconstructFromImages(images, options = {}) {
       carvedVoxelCount: depthFusionStatus.active ? depthCarvedVoxelCount : 0,
       poseRotationErrorDegrees: depthFusionStatus.poseRotationErrorDegrees ?? null,
       poseTranslationErrorDegrees: depthFusionStatus.poseTranslationErrorDegrees ?? null,
-      pairDiagnostics: depthFusionStatus.pairDiagnostics || []
+      pairDiagnostics: depthFusionStatus.pairDiagnostics || [],
+      partRegionDiagnostics: depthFusionStatus.partRegionDiagnostics || null
     };
     mesh.profileFusion = {
       active: false,
@@ -695,7 +693,6 @@ export async function reconstructFromImages(images, options = {}) {
         : 'directional-turntable-visual-hull',
       depthFusion: mesh.depthFusion,
       profileFusion: mesh.profileFusion,
-      sideWrapExperiment,
       dimensions,
       silhouetteCleanup: views.map((view, index) => ({
         view: index + 1,
@@ -707,7 +704,7 @@ export async function reconstructFromImages(images, options = {}) {
         'Orthographic turntable depth uses the assigned cardinal azimuths and registered silhouette bounds; perspective/elevation calibration is not estimated.',
         'When one side profile is missing, its silhouette is mirrored from the supplied opposite-side photo.',
         'Automatic segmentation is edge-aware color processing, not semantic person recognition or hair matting.',
-        'Experimental global and head-only profile shaping were withdrawn after the maintained character comparisons showed distorted face/body contours; production uses the original silhouette/depth hull until component-aware correspondences are available.',
+        'Global and head-only profile shaping remain withdrawn. Part-region correspondences now constrain supported local depth patches, but do not claim semantic labels or complete hidden-surface recovery.',
         'The visual hull cannot recover concave details hidden from every silhouette or infer anatomy that is not observable in the supplied views.',
         depthFusionStatus.active
           ? 'Orthographic turntable depth constraints were fused only where multiple real cardinal-view pairs passed same-height landmark checks; uncovered regions remain silhouette-hull estimates.'

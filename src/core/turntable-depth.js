@@ -10,9 +10,10 @@
  * consistency, not semantic anatomy, dense photogrammetry, or hidden-surface
  * inference.
  */
-import { detectBriefFeatures } from './camera-geometry.js?v=0.5.10';
-import { imagePixelToHeightNormalizedPoint, projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.5.10';
-import { matchPartAwareFeatures } from './part-correspondence.js?v=0.5.10';
+import { detectBriefFeatures } from './camera-geometry.js?v=0.6.0';
+import { imagePixelToHeightNormalizedPoint, projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.6.0';
+import { matchPartAwareFeatures } from './part-correspondence.js?v=0.6.0';
+import { buildPartRegionMap, balanceFeaturesByPartRegions, buildCrossViewPartTracks } from './part-regions.js?v=0.6.0';
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const radians = (degrees) => degrees * Math.PI / 180;
@@ -316,7 +317,8 @@ function buildTurntableDepthMap(view, samples, options = {}) {
   // unrelated camera pairs or different coarse color/height regions.
   const groups = new Map();
   for (const sample of samples) {
-    const key = `${sample.pairKey || 'legacy'}|${sample.partKey || 'unknown'}`;
+    const correspondenceKey = sample.partTrackId ? `part:${sample.partTrackId}` : (sample.partKey || 'unknown');
+    const key = `${sample.pairKey || 'legacy'}|${correspondenceKey}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(sample);
   }
@@ -452,6 +454,41 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
   }
 
   const pairs = [];
+  // Segment genuine views and balance the feature budget across components.
+  const partRegions = new Map();
+  const balancedFeatureSets = new Map();
+  let segmentedRegionCount = 0;
+  let regionBoundaryPixelCount = 0;
+  for (let regionIndex = 0; regionIndex < usableViews.length; regionIndex += 1) {
+    const view = usableViews[regionIndex];
+    const regionMap = buildPartRegionMap(view, {
+      maxSide: options.partRegionOptions?.maxSide ?? 192,
+      scaleThreshold: options.partRegionOptions?.scaleThreshold ?? 22,
+      minimumRegionSize: options.partRegionOptions?.minimumRegionSize ?? 8
+    });
+    partRegions.set(view.index, regionMap);
+    segmentedRegionCount += regionMap.regionCount;
+    regionBoundaryPixelCount += regionMap.boundaryPixelCount;
+    balancedFeatureSets.set(view.index, balanceFeaturesByPartRegions(
+      featureSets[view.index] || [], regionMap, options.maxFeatures ?? 480
+    ));
+    options.onProgress?.({
+      overall: (regionIndex + 1) / usableViews.length,
+      message: 'Segmenting view ' + (regionIndex + 1) + ' of ' + usableViews.length + ' into edge-bounded parts and balancing landmarks…'
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  const partSegmentationStats = {
+    segmentedViewCount: partRegions.size,
+    segmentedRegionCount,
+    boundaryPixelCount: regionBoundaryPixelCount,
+    featureCounts: usableViews.map((view) => ({
+      angleDegrees: view.angleDegrees,
+      detected: (featureSets[view.index] || []).length,
+      balanced: (balancedFeatureSets.get(view.index) || []).length
+    }))
+  };
+
   for (let first = 0; first < usableViews.length; first += 1) {
     for (let second = first + 1; second < usableViews.length; second += 1) {
       const a = usableViews[first];
@@ -463,7 +500,8 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
   }
   if (pairs.length < 2) {
     return makeFallback('Not enough non-opposed genuine view pairs are available for turntable depth matching.', {
-      candidatePairCount: pairs.length
+      candidatePairCount: pairs.length,
+      partRegionDiagnostics: { ...partSegmentationStats, partTrackCount: 0, trackedRegionCount: 0 }
     });
   }
 
@@ -472,10 +510,14 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
   let appearanceRejectedMatchCount = 0;
   for (let pairIndex = 0; pairIndex < pairs.length; pairIndex += 1) {
     const { a, b, gap } = pairs[pairIndex];
-    const firstFeatures = featureSets[a.index] || [];
-    const secondFeatures = featureSets[b.index] || [];
+    const firstFeatures = balancedFeatureSets.get(a.index) || [];
+    const secondFeatures = balancedFeatureSets.get(b.index) || [];
     const matching = matchPartAwareFeatures(firstFeatures, secondFeatures, a, b, options.matchOptions);
     const matches = matching.matches;
+    for (const match of matches) {
+      match.firstRegionId = Number.isInteger(match.first.regionId) ? match.first.regionId : -1;
+      match.secondRegionId = Number.isInteger(match.second.regionId) ? match.second.regionId : -1;
+    }
     appearanceRejectedMatchCount += matching.appearanceRejectedCount;
     const pairKey = `${a.index}:${b.index}`;
     let candidateMatches = 0;
@@ -484,8 +526,8 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
       if (!triangulated || triangulated.verticalError > Number(options.maximumVerticalError ?? 0.04)) continue;
       if (!pointInsideAllSilhouettes(triangulated.point, usableViews)) continue;
       pairEdges.push({
-        firstNode: { id: `${a.index}:${match.firstIndex}`, view: a, featureIndex: match.firstIndex, feature: match.first },
-        secondNode: { id: `${b.index}:${match.secondIndex}`, view: b, featureIndex: match.secondIndex, feature: match.second },
+        firstNode: { id: `${a.index}:${match.firstIndex}`, view: a, featureIndex: match.firstIndex, feature: match.first, regionId: match.firstRegionId },
+        secondNode: { id: `${b.index}:${match.secondIndex}`, view: b, featureIndex: match.secondIndex, feature: match.second, regionId: match.secondRegionId },
         pairKey,
         match,
         initialPoint: triangulated.point
@@ -536,6 +578,9 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
     reprojectionErrorSum += fitted.rmsReprojectionPixels;
   }
 
+  // Shared region identity needs two independent 3+ view point tracks.
+  const partTrackInfo = buildCrossViewPartTracks(validTracks, { minimumSharedPointTracks: 2 });
+
   const samplesByView = new Map(usableViews.map((view) => [view.index, []]));
   const edgesPerPair = new Map();
   for (const track of validTracks) {
@@ -552,7 +597,11 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
           confidence: track.confidence,
           pairKey: edge.pairKey,
           partKey: track.partKey,
-          trackId: track.fitted.point.join(':')
+          trackId: track.fitted.point.join(':'),
+          regionId: Number.isInteger(node.regionId) ? node.regionId : -1,
+          partTrackId: Number.isInteger(node.regionId) && node.regionId >= 0
+            ? (partTrackInfo.regionTrackByNode.get(`${node.view.index}:${node.regionId}`) || null)
+            : null
         });
       }
     }
@@ -596,6 +645,18 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
   const meanTrackReprojectionPixels = validTracks.length ? reprojectionErrorSum / validTracks.length : 0;
   const minimumTotalSamples = clamp(Math.floor(options.minimumTotalSamples ?? 24), 12, 400);
   const sampleCount = validTracks.length;
+  const partRegionDiagnostics = {
+    method: 'edge-aware-cielab-regions-with-three-view-track-links',
+    ...partSegmentationStats,
+    partTrackCount: partTrackInfo.partTrackCount,
+    trackedRegionCount: partTrackInfo.trackedRegionCount,
+    candidateRegionLinkCount: partTrackInfo.candidateRegionLinkCount,
+    acceptedRegionLinkCount: partTrackInfo.acceptedRegionLinkCount,
+    eligiblePointTrackCount: partTrackInfo.eligiblePointTrackCount,
+    supportedPointTrackCount: partTrackInfo.supportedPointTrackCount,
+    regionConstrainedDepthSampleCount: [...samplesByView.values()].reduce((sum, samples) => sum + samples.filter((sample) => sample.partTrackId).length, 0),
+    minimumSharedPointTracks: partTrackInfo.minimumSharedPointTracks
+  };
   if (acceptedPairCount < 2 || maps.length < 3 || multiViewObservationCount < minimumTotalSamples) {
     const bestPairs = pairDiagnostics.map((pair) =>
       `${pair.fromAngle}°→${pair.toAngle}°: ${pair.sharedTrackMatches} shared tracks`
@@ -615,7 +676,8 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
         densePixelCount,
         triangulatedTriangleCount,
         triangulatedPixelCount,
-        pairDiagnostics
+        pairDiagnostics,
+        partRegionDiagnostics
       }
     );
   }
@@ -623,7 +685,7 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
   return {
     active: true,
     mode: 'orthographic-turntable',
-    reason: 'Appearance-region-consistent landmarks were globally fitted across three or more genuine views before local depth patches were accepted.',
+    reason: 'Edge-bounded image regions were linked only by independent, globally fitted 3+ view landmark tracks before part-constrained local depth patches were accepted.',
     maps,
     dimensions,
     sampleCount,
@@ -637,6 +699,7 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
     candidatePairCount: pairs.length,
     acceptedPairCount,
     pairDiagnostics,
+    partRegionDiagnostics,
     // Local Delaunay remains pair-local; its inputs are now admitted only
     // after shared multi-view track validation.
     supportMode: triangulatedTriangleCount ? 'pair-local-delaunay-depth-surface' : 'localized-triangulated-landmark-patches',
