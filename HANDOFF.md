@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.7.6 · **Current production path:** corrected directional visual hull, guarded local depth, constrained yaw calibration, and graph-regularized observed-depth surface fitting. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. Measured vertices must face and be visible in a genuine source camera. Their normal-direction corrections are regularized only across immediate existing mesh edges with compatible normals and bounded edge lengths. Unmeasured direct neighbors may receive a small correction capped at 0.3 source voxels; no second-ring propagation, disconnected-component bridging, new faces, hidden-anatomy inference, or global surface completion is allowed. Local triangle-flip/collapse checks remain mandatory. Maintained-character visual validation remains mandatory.
+> **Application baseline:** v0.7.7 · **Current production path:** corrected directional visual hull, guarded local depth, constrained yaw calibration, and graph-regularized observed-depth surface fitting. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. Measured vertices must face and be visible in a genuine source camera. Their normal-direction corrections are regularized only across immediate existing mesh edges with compatible normals and bounded edge lengths. Unmeasured direct neighbors may receive a small correction capped at 0.3 source voxels; no second-ring propagation, disconnected-component bridging, new faces, hidden-anatomy inference, or global surface completion is allowed. Local triangle-flip/collapse checks remain mandatory. Maintained-character visual validation remains mandatory.
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages.
 
 ## Required reading order
@@ -14,6 +14,7 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - Template profile measurements use only genuine views and a shared character-height scale. Mirrored photos must never be counted as independent observations.
 - The v0.7.1 fitter derives left/right sleeve and leg centerlines from detached front/back foreground runs. Correct the rear-view horizontal sign before combining observations; side views constrain depth but do not independently establish lateral limb identity.
 - The template proxy is one smooth-union signed-distance surface extracted with marching tetrahedra. Keep the head/neck/trunk/garment core continuous and blend contour-guided limbs, face, hands, and shoes into it; do not restore independent capped component shells.
+- For the template core, use genuine Right (90°) and Left (270°) silhouette bounds to fit a per-height depth radius and fore/aft centre. Convert both side-camera screen directions into canonical +Z before combining them; cap the centre offset, interpolate only unsupported height gaps, and retain the previous symmetric profile when no real side evidence exists.
 - Template color projection must use the same right-handed horizontal transform as `projectHeightNormalizedPoint`: `X*cos(angle) + Z*sin(angle)`. Do not independently reverse the side-view Z sign; Right (90°) and Left (270°) must remain opposed consistently.
 - For template vertex colors, sample only foreground mask pixels using sub-pixel interpolation. Reject distant mask misses, blend compatible views in linear light around the strongest-facing camera, and reject conflicting colors; keep source sRGB in reconstruction arrays.
 - For template arms, front/back photos determine canonical left/right X tracks. Genuine 90°/270° side photos constrain only a bounded, unsigned silhouette half-depth; include the complete side foreground row when the sleeve touches the torso, and never require a detached side run. Do not infer anatomical left/right arms or front/back side sign from a profile image.
@@ -99,7 +100,7 @@ Never ask the user to paste source code or manually edit files. Keep the single 
 
 ## FILES TO DELETE
 
-- None in v0.7.6. Retired side-wrap and profile-fusion experiments remain isolated because their files and regression tests are still referenced by the audit; no path is safe to delete in this release.
+- None in v0.7.7. Retired side-wrap and profile-fusion experiments remain isolated because their files and regression tests are still referenced by the audit; no path is safe to delete in this release.
 
 ## Required close-out
 

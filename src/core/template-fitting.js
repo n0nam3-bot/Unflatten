@@ -381,6 +381,68 @@ function smoothValues(values) {
  * Measure normalized front/side/diagonal profiles. Profile radii are expressed
  * in units of target character height, so all camera directions share scale.
  */
+/**
+ * Measure asymmetric fore/aft silhouette bounds from genuine cardinal side
+ * photographs. Right (90°) and Left (270°) screen coordinates are converted
+ * into one canonical +Z-facing frame before observations are combined.
+ * Each height section retains its own centre and radius; no global ellipse is
+ * imposed on the complete character. Mirrored views are excluded upstream.
+ */
+function fitAsymmetricSideProfiles(views, targetHeight, sampleCount) {
+  const observations = Array.from({ length: sampleCount }, () => []);
+  let contributingViewCount = 0;
+
+  for (const view of views) {
+    const angle = ((Number(view.angleDegrees ?? view.angle) % 360) + 360) % 360;
+    const rightDistance = Math.min(Math.abs(angle - 90), Math.abs(angle - 450));
+    const leftDistance = Math.min(Math.abs(angle - 270), Math.abs(angle - 630));
+    if (Math.min(rightDistance, leftDistance) > 2) continue;
+
+    const screenToWorldSign = Math.sin(angle * Math.PI / 180) >= 0 ? 1 : -1;
+    const centerX = Number.isFinite(view.templateCenterX)
+      ? view.templateCenterX : estimateViewCenterline(view);
+    const scale = targetHeight / Math.max(1, view.bounds.height);
+    let viewContributed = false;
+
+    for (let index = 0; index < sampleCount; index += 1) {
+      const t = index / Math.max(1, sampleCount - 1);
+      const bodyY = view.bounds.minY + t * Math.max(1, view.bounds.height - 1);
+      const band = Math.max(1, Math.round(view.bounds.height * 0.004));
+      const rowBounds = [];
+
+      for (const y of [bodyY - band, bodyY, bodyY + band]) {
+        const runs = scanRuns(view, y);
+        if (!runs.length) continue;
+        const central = runs.find((run) => run.left <= centerX && run.right >= centerX)
+          || [...runs].sort((a, b) => Math.abs(a.center - centerX) - Math.abs(b.center - centerX))[0];
+        const first = (central.left - centerX) * scale * screenToWorldSign;
+        const second = (central.right - centerX) * scale * screenToWorldSign;
+        rowBounds.push({ back: Math.min(first, second), front: Math.max(first, second) });
+      }
+
+      if (!rowBounds.length) continue;
+      observations[index].push({
+        back: median(rowBounds.map((item) => item.back)),
+        front: median(rowBounds.map((item) => item.front))
+      });
+      viewContributed = true;
+    }
+
+    if (viewContributed) contributingViewCount += 1;
+  }
+
+  const sections = observations.map((items) => ({
+    viewCount: items.length,
+    backZ: items.length ? median(items.map((item) => item.back)) : null,
+    frontZ: items.length ? median(items.map((item) => item.front)) : null
+  }));
+  return {
+    sections,
+    supportedSections: sections.filter((item) => item.viewCount > 0).length,
+    contributingViewCount
+  };
+}
+
 export function fitTemplateProfiles(inputViews, options = {}) {
   const views = (Array.isArray(inputViews) ? inputViews : []).filter(validView);
   if (views.length < 3) {
@@ -441,6 +503,38 @@ export function fitTemplateProfiles(inputViews, options = {}) {
     profiles[index].outerDepth = Math.max(depth[index], outerDepth[index]);
   }
 
+  // A side silhouette is not generally symmetric around the torso axis:
+  // the face projects anteriorly while hair, garments, and footwear extend
+  // behind it. Preserve that measured offset section-by-section instead of
+  // forcing both side profiles into one centred ellipse.
+  const sideProfileFit = fitAsymmetricSideProfiles(registered, targetHeight, sampleCount);
+  const hasSideProfileEvidence = sideProfileFit.supportedSections > 0;
+  const backTrack = hasSideProfileEvidence
+    ? interpolateSeries(sideProfileFit.sections.map((item) => Number.isFinite(item.backZ) ? item.backZ : null), 0)
+    : profiles.map((profile) => -profile.depth);
+  const frontTrack = hasSideProfileEvidence
+    ? interpolateSeries(sideProfileFit.sections.map((item) => Number.isFinite(item.frontZ) ? item.frontZ : null), 0)
+    : profiles.map((profile) => profile.depth);
+  const smoothBack = smoothValues(backTrack);
+  const smoothFront = smoothValues(frontTrack);
+  for (let index = 0; index < profiles.length; index += 1) {
+    let backZ = smoothBack[index];
+    let frontZ = smoothFront[index];
+    if (!(frontZ - backZ > 0.024)) {
+      backZ = -profiles[index].depth;
+      frontZ = profiles[index].depth;
+    }
+    const radius = clamp((frontZ - backZ) * 0.5, 0.012, targetHeight * 0.42);
+    const centerLimit = Math.min(targetHeight * 0.12, radius * 0.42);
+    profiles[index].depth = radius;
+    profiles[index].depthCenter = clamp((frontZ + backZ) * 0.5, -centerLimit, centerLimit);
+    profiles[index].outerDepth = Math.max(profiles[index].outerDepth, Math.abs(backZ), Math.abs(frontZ));
+  }
+  const sideProfileDiagnostics = {
+    supportedSections: sideProfileFit.supportedSections,
+    contributingViewCount: sideProfileFit.contributingViewCount
+  };
+
   return {
     profiles,
     views: registered,
@@ -449,6 +543,7 @@ export function fitTemplateProfiles(inputViews, options = {}) {
     conditionedSections,
     realViewCount: registered.length,
     contourTracks,
+    sideProfileDiagnostics,
     dimensions: {
       width: Math.max(...profiles.map((profile) => profile.outerWidth)) * 2,
       height: targetHeight,
@@ -463,7 +558,7 @@ function profileAt(profiles, t) {
   const high = Math.min(profiles.length - 1, low + 1);
   const amount = coordinate - low;
   const output = { t };
-  for (const key of ['width', 'depth', 'outerWidth', 'outerDepth']) {
+  for (const key of ['width', 'depth', 'outerWidth', 'outerDepth', 'depthCenter']) {
     output[key] = profiles[low][key] * (1 - amount) + profiles[high][key] * amount;
   }
   return output;
@@ -888,7 +983,7 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
   const faceCenter = [
     0,
     (0.5 - 0.155) * targetHeight,
-    Math.max(0.035, faceProfile.depth * 0.62)
+    faceProfile.depthCenter + Math.max(0.035, faceProfile.depth * 0.62)
   ];
   // Keep the face volume mostly inside the head envelope. The prior 0.67 +
   // 0.56 depth ratio projected a large ellipsoid well beyond the hair/head
@@ -927,6 +1022,7 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
       core: {
         rx: Math.max(0.006, p.width * coreScale(sampleT)),
         rz: Math.max(0.006, p.depth * coreDepthScale(sampleT)),
+        cz: p.depthCenter * coreDepthScale(sampleT),
         insideY: t >= coreSection.start && t <= coreSection.end
       },
       arms: armSections.map((section) => ({
@@ -967,7 +1063,7 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
       for (let iz = 0; iz < nz; iz += 1) {
         const z = gridZ(iz);
         let distance = cappedEllipticalDistance(
-          x, z, 0, 0, section.core.rx, section.core.rz, rawT, coreSection.start, coreSection.end
+          x, z, 0, section.core.cz, section.core.rx, section.core.rz, rawT, coreSection.start, coreSection.end
         );
         for (let limb = 0; limb < 2; limb += 1) {
           const arm = section.arms[limb];
@@ -1291,11 +1387,14 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
       realViewCount: fitted.realViewCount,
       profileSamples: fitted.sampleCount,
       conditionedSections: fitted.conditionedSections,
+      sideProfileDiagnostics: fitted.sideProfileDiagnostics,
       contourDiagnostics: {
         genuineCardinalViews: tracks.genuineCardinalViews,
         supportedArmSamples: tracks.supportedArmSamples,
         supportedLegSamples: tracks.supportedLegSamples,
         supportedArmDepthSamples: tracks.supportedArmDepthSamples,
+        sideProfileSections: fitted.sideProfileDiagnostics.supportedSections,
+        sideProfileViews: fitted.sideProfileDiagnostics.contributingViewCount,
         leftArmSamples: tracks.arms.left.supportedSamples,
         rightArmSamples: tracks.arms.right.supportedSamples,
         leftLegSamples: tracks.legs.left.supportedSamples,

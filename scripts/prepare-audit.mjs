@@ -105,8 +105,8 @@ function synchronizeSourceModuleVersions() {
 function synchronizeReleaseLabels() {
   const htmlFile = 'index.html';
   let html = read(htmlFile);
-  html = html.replace(/(href="styles\.css\?v=)[^"]+(")/, `$1${version}$2`);
-  html = html.replace(/(src="src\/ui\/app\.js\?v=)[^"]+(")/, `$1${version}$2`);
+  html = html.replace(/(href="styles\.css\?v=)[^"]+(\")/, `$1${version}$2`);
+  html = html.replace(/(src="src\/ui\/app\.js\?v=)[^"]+(\")/, `$1${version}$2`);
   html = html.replace(/(BROWSER PREVIEW · v)\d+\.\d+\.\d+/, `$1${version}`);
   write(htmlFile, html);
 
@@ -185,4 +185,5 @@ if (/^0\.7\.(?:3|4|5|6|[7-9]|\d{2,})$/.test(version)) {
 }
 await import('./apply-template-quality.mjs');
 await import('./apply-v076.mjs');
-console.log(`✓ Audit preflight prepared: dynamic v${JSON.parse(read('package.json')).version} cache checks; part-aware, visible-surface, free-space, unified-template, foreground-safe colors, connected-side silhouette depth, and consistent template camera projection applied.`);
+await import('./apply-v077.mjs');
+console.log(`✓ Audit preflight prepared: dynamic v${JSON.parse(read('package.json')).version} cache checks; part-aware, visible-surface, free-space, unified-template, foreground-safe colors, connected-side silhouette depth, consistent camera projection, and asymmetric side-profile geometry applied.`);

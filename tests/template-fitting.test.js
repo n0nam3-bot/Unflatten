@@ -278,6 +278,67 @@ export async function runTemplateFittingTests() {
   assert.ok(Math.abs(rightProjectionColor[0] - leftProjectionColor[0]) > 0.08,
     'opposed side cameras must not silently reuse mirrored horizontal texels');
 
+  // A side silhouette is intentionally asymmetric above the torso: the
+  // character's face projects forward while the rear hair extends backward.
+  // Right and Left source images must normalize to the same canonical +Z shape.
+  const makeAsymmetricSideView = (angleDegrees) => {
+    const view = makeView(angleDegrees, 24, [165, 170, 185]);
+    view.mask.fill(0);
+    const top = 14;
+    const bottom = 145;
+    const leftHead = angleDegrees === 90 ? -18 : -34;
+    const rightHead = angleDegrees === 90 ? 34 : 18;
+    const leftBody = -18;
+    const rightBody = 18;
+    for (let y = top; y <= bottom; y += 1) {
+      const isHead = y <= 52;
+      const left = 64 + (isHead ? leftHead : leftBody);
+      const right = 64 + (isHead ? rightHead : rightBody);
+      for (let x = left; x <= right; x += 1) {
+        const offset = y * view.width + x;
+        view.mask[offset] = 1;
+        view.pixels.set([165, 170, 185, 255], offset * 4);
+      }
+    }
+    view.bounds = {
+      minX: 30, maxX: 98, minY: top, maxY: bottom,
+      width: 69, height: bottom - top + 1, centerX: 64
+    };
+    return view;
+  };
+  const asymmetricSideViews = [
+    makeView(0, 24, [220, 150, 135]),
+    makeAsymmetricSideView(90),
+    makeView(180, 24, [205, 145, 130]),
+    makeAsymmetricSideView(270)
+  ];
+  const asymmetricProfileFit = fitTemplateProfiles(asymmetricSideViews, {
+    targetHeight: 1.8, profileSamples: 36
+  });
+  const headProfileIndex = Math.round(0.15 * (asymmetricProfileFit.profiles.length - 1));
+  const torsoProfileIndex = Math.round(0.45 * (asymmetricProfileFit.profiles.length - 1));
+  assert.equal(asymmetricProfileFit.sideProfileDiagnostics.contributingViewCount, 2,
+    'both genuine opposed side views must contribute to the asymmetric profile');
+  assert.ok(asymmetricProfileFit.sideProfileDiagnostics.supportedSections >= 24,
+    'side silhouettes must constrain a broad set of height sections');
+  assert.ok(asymmetricProfileFit.profiles[headProfileIndex].depthCenter > 0.05,
+    'the measured head/face profile must retain its anterior offset instead of being centred');
+  assert.ok(Math.abs(asymmetricProfileFit.profiles[torsoProfileIndex].depthCenter) < 0.025,
+    'a centred torso must not inherit the head-only anterior offset');
+  const reversedAsymmetricFit = fitTemplateProfiles([...asymmetricSideViews].reverse(), {
+    targetHeight: 1.8, profileSamples: 36
+  });
+  assert.ok(Math.abs(reversedAsymmetricFit.profiles[headProfileIndex].depthCenter
+    - asymmetricProfileFit.profiles[headProfileIndex].depthCenter) < 1e-5,
+  'side-profile fitting must not depend on whether Right or Left was uploaded first');
+  const asymmetricSideMesh = await reconstructTemplateGuidedMesh(asymmetricSideViews, {
+    resolution: 48, profileSamples: 36
+  });
+  assert.ok(asymmetricSideMesh.templateFit.faceCore.center[2] > 0.08,
+    'the generated face core must follow the measured anterior head offset');
+  assert.equal(asymmetricSideMesh.surfaceDiagnostics.watertight, true,
+    'asymmetric side-profile fitting must preserve the closed unified surface');
+
   const progress = [];
   const mesh = await reconstructTemplateGuidedMesh(views, {
     resolution: 96,

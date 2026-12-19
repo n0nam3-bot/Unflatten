@@ -2,9 +2,19 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.7.6` — replaces independent observed-depth vertex nudges with a confidence-weighted one-ring mesh-graph solve. Direct depth constraints still require front-facing, camera-visible existing vertices and nearby validated measurements. Corrections are regularized only over short existing triangle edges with compatible normals; the immediate unsupported neighbor ring can move by at most 0.3 source voxels, and no second-ring propagation is allowed. Disconnected components and sharp normal transitions are not joined. The v0.6.5 local triangle-preservation guard and the v0.6.4 first-visible free-space rule / two-map vote / 45% cap / watertight rollback remain active; the v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. This is local connected-mesh fitting, not global TSDF completion or a learned shape prior. Maintained-character visual validation remains pending.
+**Current application baseline:** `v0.7.7` — replaces independent observed-depth vertex nudges with a confidence-weighted one-ring mesh-graph solve. Direct depth constraints still require front-facing, camera-visible existing vertices and nearby validated measurements. Corrections are regularized only over short existing triangle edges with compatible normals; the immediate unsupported neighbor ring can move by at most 0.3 source voxels, and no second-ring propagation is allowed. Disconnected components and sharp normal transitions are not joined. The v0.6.5 local triangle-preservation guard and the v0.6.4 first-visible free-space rule / two-map vote / 45% cap / watertight rollback remain active; the v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. This is local connected-mesh fitting, not global TSDF completion or a learned shape prior. Maintained-character visual validation remains pending.
 
-## In progress — v0.7.6 consistent template side-camera projection (full audit and maintained-photo review pending)
+## Implemented — v0.7.7 asymmetric side-profile body fitting (synthetic regression passed; maintained-character visual review pending)
+
+- [x] Measure per-height fore/aft silhouette bounds from genuine 90° and 270° views and transform both into the same canonical depth axis.
+- [x] Preserve a measured depth centre as well as radius, rather than forcing the head, torso, and garment profiles to remain centred on one symmetric depth plane.
+- [x] Apply the measured profile centre to the unified implicit body core and move the face core with the fitted head profile.
+- [x] Bound offsets, retain the symmetric fallback where side evidence is missing, and keep the directional visual-hull default unchanged.
+- [x] Add tests for opposed-side consistency, upload-order independence, head/torso profile differences, and watertight unified output.
+- [ ] Review the maintained character from front, both diagonals, both sides, and rear before marking the geometry visually accepted.
+- [ ] Continue toward a validated deformable base mesh, anatomically meaningful part fitting, and a real UV texture atlas.
+
+## Implemented — v0.7.6 consistent template side-camera projection (synthetic regression passed; maintained-photo visual review still required)
 
 - [x] Align template-view horizontal photo projection with the shared turntable coordinate transform: X·cos(θ) + Z·sin(θ).
 - [x] Correct the reversed horizontal Z contribution for genuine Right (90°) and Left (270°) template photo samples.

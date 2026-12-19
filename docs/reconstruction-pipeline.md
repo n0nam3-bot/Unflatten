@@ -1,4 +1,12 @@
-# Unflatten reconstruction pipeline — 0.7.6
+# Unflatten reconstruction pipeline — 0.7.7
+## v0.7.7: asymmetric side-profile body fitting
+
+The v0.7.6 maintained-character export still showed a front-dominated proxy. The template path measured one centred half-depth per height row, which discarded the profile's fore/aft offset: the face extends anteriorly while hair and clothing can extend posteriorly. v0.7.7 samples the central foreground run in each genuine 90° and 270° side silhouette at every normalized height. The Right camera maps increasing image X to canonical +Z; the Left camera maps decreasing image X to the same +Z. Left/right observations are combined only after this sign correction, so their results do not depend on upload order.
+
+The robust per-height anterior/rear bounds produce a depth radius (frontZ - backZ) / 2 and centre (frontZ + backZ) / 2. Short unsupported gaps are interpolated from measured sections; where no side evidence exists, the previous symmetric depth profile remains. The centre shift is capped relative to the fitted depth radius and target height. The unified core SDF uses the shifted ellipse at each height, and the face core follows the measured head centre. The independent arm/leg contour tracks, smooth-union joint blending, boundary repair, mobile grid limits, and watertight checks remain in place.
+
+This is a silhouette-derived shape prior, not semantic anatomy or complete photogrammetry. Side masks that merge the arm into the torso still constrain the outer profile, so the core may include those merged contours. It does not recover unseen cavities, facial landmarks, separated hair strands, hidden anatomy, bones, weights, or UV textures. Synthetic tests validate coordinate signs and topology; the maintained character still needs a fresh orbit review.
+
 ## v0.7.6: consistent template side-camera photo projection
 
 The maintained v0.7.5 capture showed color smearing on the template-guided proxy. The template sampler projected a model point with `X*cos(angle) - Z*sin(angle)`, while the shared turntable coordinate system uses `X*cos(angle) + Z*sin(angle)`. This reversed horizontal sampling for both cardinal side cameras: Right (90°) and Left (270°). The template projector now uses the shared transform, so the positive model-depth direction maps to opposite image-horizontal directions in the two opposed profile photographs, matching the silhouette and landmark coordinate convention.
