@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.6.2';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.6.2';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.6.2';
-import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.6.2';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.6.3';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.6.3';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.6.3';
+import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.6.3';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -17,7 +17,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.6.2';
+} from '../utils/photo-collection.js?v=0.6.3';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -144,6 +144,15 @@ function showMesh(mesh) {
       ? `Local depth active · ${mesh.depthFusion.sharedTrackCount.toLocaleString()} global 3+ view tracks · ${mesh.depthFusion.pairwiseLocalTrackCount.toLocaleString()} guarded 2-view local tracks · ${mesh.depthFusion.acceptedPairCount} camera pairs · ${mesh.depthFusion.supportedViewCount} views · ${mesh.depthFusion.carvedVoxelCount.toLocaleString()} voxels refined.`
       : `No depth fusion · ${mesh.depthFusion?.reason || 'insufficient reliable overlap'} The current model is a silhouette hull, not a complete photogrammetry reconstruction.`)
       + ' Profile-shape experiments remain disabled; part IDs are linked only when independent 3D tracks agree across views.';
+  }
+  if (elements.depthDiagnostics && mesh.depthFusion?.cameraAngleCalibration) {
+    const calibration = mesh.depthFusion.cameraAngleCalibration;
+    elements.depthDiagnostics.textContent += calibration.applied
+      ? ' Global turntable yaw calibration · ' + calibration.trackCount + ' shared tracks · reprojection '
+        + calibration.rmsBeforePixels.toFixed(2) + ' → ' + calibration.rmsAfterPixels.toFixed(2) + ' px · '
+        + Math.max(0, ...calibration.corrections.map((item) => Math.abs(item.correctionDegrees))).toFixed(2)
+        + '° maximum correction; first genuine camera anchored.'
+      : ' Global turntable yaw calibration withheld · ' + (calibration.reason || 'insufficient independent angle evidence');
   }
   elements.modelState.classList.add('ready');
 
@@ -615,6 +624,9 @@ async function runReconstruction() {
     const depthFusionMessage = mesh.depthFusion?.active
       ? ` Local orthographic depth ACTIVE: ${(mesh.depthFusion.sharedTrackCount || 0).toLocaleString()} globally fitted 3+ view tracks plus ${(mesh.depthFusion.pairwiseLocalTrackCount || 0).toLocaleString()} guarded 2-view local tracks from ${mesh.depthFusion.acceptedPairCount} camera pairs; ${(mesh.depthFusion.triangulatedTriangleCount || 0).toLocaleString()} bounded triangles cover ${(mesh.depthFusion.triangulatedPixelCount || 0).toLocaleString()} foreground pixels across ${mesh.depthFusion.supportedViewCount} views; ${mesh.depthFusion.carvedVoxelCount.toLocaleString()} voxels refined. Pair-only matches never assign a shared part identity. Unobserved regions remain silhouette-hull estimates.`
       : ` Orthographic turntable depth fusion withheld: ${mesh.depthFusion?.reason || 'insufficient reliable overlap'}. The silhouette fallback was preserved.`;
+    const yawCalibrationMessage = mesh.depthFusion?.cameraAngleCalibration?.applied
+      ? ` Global yaw calibration refined ${mesh.depthFusion.cameraAngleCalibration.trackCount} shared landmark tracks; reprojection ${mesh.depthFusion.cameraAngleCalibration.rmsBeforePixels.toFixed(2)} → ${mesh.depthFusion.cameraAngleCalibration.rmsAfterPixels.toFixed(2)} px with a fixed first-camera reference.`
+      : '';
     const profileFusionMessage = ' Experimental global and head-only profile shaping are withdrawn after the v0.5.5/v0.5.6 visual regressions; the original silhouette/depth hull is retained.';
     const hasGenuineDiagonalViews = viewAngles.some((angle) => {
       const normalized = ((angle % 360) + 360) % 360;
@@ -626,7 +638,7 @@ async function runReconstruction() {
     const duplicateMessage = duplicateScan.duplicates.length
       ? ` Ignored ${duplicateScan.duplicates.length} byte-identical duplicate photo${duplicateScan.duplicates.length === 1 ? '' : 's'}: ${duplicateScan.duplicates.map(({ index, duplicateOf }) => `${selectedPhotos[index].file.name} duplicates ${selectedPhotos[duplicateOf].file.name}`).join('; ')}. A copied image does not create a new camera angle; use genuine diagonal photographs for additional shape coverage.`
       : '';
-    setStatus(`Model ready from ${mesh.effectiveViewCount} unique directional silhouettes. Drag to inspect and export.${duplicateMessage}${mirrorMessage}${geometryMessage}${graphError}${cameraCoverageWarning}${surfaceMessage}${negativeSpaceMessage}${profileFusionMessage}${depthFusionMessage}${faceCoverageMessage}${optimizationMessage} Unobserved regions remain silhouette-hull estimates.`);
+    setStatus(`Model ready from ${mesh.effectiveViewCount} unique directional silhouettes. Drag to inspect and export.${duplicateMessage}${mirrorMessage}${geometryMessage}${graphError}${cameraCoverageWarning}${surfaceMessage}${negativeSpaceMessage}${profileFusionMessage}${depthFusionMessage}${yawCalibrationMessage}${faceCoverageMessage}${optimizationMessage} Unobserved regions remain silhouette-hull estimates.`);
   } catch (error) {
     elements.modelState.textContent = 'RECONSTRUCTION FAILED';
     elements.meshStats.textContent = 'No mesh';

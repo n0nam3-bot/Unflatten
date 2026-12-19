@@ -2,7 +2,18 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.6.2` — uses occlusion-aware per-camera surface projection and guarded pair-local depth. Global 3+ view tracks alone assign shared region identity; 2-view samples can contribute only bounded local triangles and remain separately counted. The two-map vote, 45% occupancy cap, and watertight fallback remain mandatory. Maintained-character visual validation is pending.
+**Current application baseline:** `v0.6.3` — adds constrained yaw-only camera-angle refinement from persistent 3+ genuine-view tracks. The first camera is anchored, corrections are bounded to ±6°, and calibration is withheld for underconstrained layouts (including cardinal-only views). Corrected angles feed global track fitting, local depth, silhouette carving, and photo projection. It does not estimate camera translation, elevation, focal length, or perspective. Maintained-character visual validation is pending.
+
+## Implemented — v0.6.3 constrained turntable yaw bundle adjustment (synthetic validation passed; maintained-character review pending)
+
+- [x] Fit each persistent 3+ view landmark with robust Huber-reweighted orthographic least squares, retaining maximum residuals for strict track rejection.
+- [x] Jointly refine small per-camera azimuth offsets against shared tracks, with the first genuine camera fixed as the global yaw reference.
+- [x] Bound the per-camera correction to ±6° and each iteration to 1.5°; retain the assigned angles when the correction does not lower reprojection error.
+- [x] Check the projection-design matrix before calibration and explicitly withhold yaw changes for cardinal-only / underconstrained camera layouts.
+- [x] Require sufficient shared-track observations in every camera, including the fixed yaw anchor, before optimizing any camera offset.
+- [x] Apply accepted camera angles consistently to depth-map generation, 3D silhouette carving, mirrored-side orientation, and visible-surface color projection.
+- [x] Add regressions for offset recovery, exact-angle no-op, robust outlier weighting, cardinal-only fallback, and end-to-end depth fusion.
+- [ ] Review the maintained character with genuine diagonal photographs to confirm camera-angle corrections improve the head/body proportions rather than overfit repeated 2D details.
 
 ## Withdrawn — v0.5.10 side-to-front wrap preview
 

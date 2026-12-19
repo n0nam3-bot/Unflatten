@@ -50,6 +50,10 @@ export function runReleasePreflightTests() {
     const readme = fs.readFileSync(path.join(temporaryRoot, 'README.md'), 'utf8');
     const roadmap = fs.readFileSync(path.join(temporaryRoot, 'ROADMAP.md'), 'utf8');
     const handoff = fs.readFileSync(path.join(temporaryRoot, 'HANDOFF.md'), 'utf8');
+    const roadmapInput = fs.readFileSync(path.join(ROOT, 'ROADMAP.md'), 'utf8');
+    const handoffInput = fs.readFileSync(path.join(ROOT, 'HANDOFF.md'), 'utf8');
+    const roadmapCapability = roadmapInput.match(/^\*\*Current application baseline:\*\* `v\d+\.\d+\.\d+`(.*)$/m)?.[1];
+    const handoffCapability = handoffInput.match(/^> \*\*Application baseline:\*\* v\d+\.\d+\.\d+(.*)$/m)?.[1];
     const reconstructor = fs.readFileSync(path.join(temporaryRoot, 'src/core/reconstructor.js'), 'utf8');
     const depth = fs.readFileSync(path.join(temporaryRoot, 'src/core/turntable-depth.js'), 'utf8');
 
@@ -57,6 +61,14 @@ export function runReleasePreflightTests() {
     assert.ok(readme.includes(`Current baseline: v${packageVersion}.`));
     assert.ok(roadmap.includes(`Current application baseline:** ` + '`v' + packageVersion + '`'));
     assert.ok(handoff.includes(`Application baseline:** v${packageVersion}`));
+    assert.ok(roadmap.includes(roadmapCapability),
+      'preflight patchers must preserve the newer roadmap capability summary');
+    assert.ok(handoff.includes(handoffCapability),
+      'preflight patchers must preserve the newer handoff capability summary');
+    assert.ok(roadmap.includes('constrained yaw-only camera-angle refinement'),
+      'release preparation must not roll the roadmap back to the v0.6.2 summary');
+    assert.ok(handoff.includes('constrained yaw-only camera-angle refinement'),
+      'release preparation must not roll the handoff back to the v0.6.2 summary');
     assert.ok(reconstructor.includes('sampleVisibleColorPixel'),
       'legacy color patch must not remove the visible-surface sampler');
     assert.ok(depth.includes('pairwiseLocalTrackCount'),

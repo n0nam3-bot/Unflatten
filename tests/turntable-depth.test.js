@@ -42,7 +42,7 @@ function makeViews(angles = [0, 90, 180]) {
   });
 }
 
-function makeFeatures(views) {
+function makeFeatures(views, cameraOffsets = []) {
   const points = [];
   for (let row = 0; row < 8; row += 1) {
     for (let column = 0; column < 8; column += 1) {
@@ -65,7 +65,7 @@ function makeFeatures(views) {
     return values;
   });
   return views.map((view) => {
-    const angle = view.angleDegrees * Math.PI / 180;
+    const angle = (view.angleDegrees + (cameraOffsets[view.index] || 0)) * Math.PI / 180;
     const bounds = view.bounds;
     return points.map((point) => {
       const projectedX = point.x * Math.cos(angle) + point.z * Math.sin(angle);
@@ -476,6 +476,37 @@ export async function runSparseTurntableDepthIntegrationTests() {
     carvedVoxels: mesh.depthFusion.carvedVoxelCount,
     localSurfaceTriangles: mesh.depthFusion.triangulatedTriangleCount,
     localSurfacePixels: mesh.depthFusion.triangulatedPixelCount,
+    triangles: mesh.faceCount,
+    watertight: mesh.surfaceDiagnostics.watertight
+  };
+}
+
+export async function runTurntableCameraCalibrationIntegrationTests() {
+  const angles = [0, 45, 90, 180, 270];
+  const offsets = [0, 3.5, -2.8, 4.2, -1.5];
+  const views = makeViews(angles);
+  const features = makeFeatures(views, offsets);
+  const mesh = await reconstructFromImages([{}, {}, {}, {}, {}], {
+    resolution: 32,
+    viewAngles: angles,
+    preparedViews: makePreparedViews(views),
+    cameraGeometry: { detectedFeatures: features }
+  });
+  const calibration = mesh.depthFusion.cameraAngleCalibration;
+  assert.equal(calibration?.applied, true,
+    `the production reconstructor should accept identifiable camera yaw corrections (${calibration?.reason || 'missing diagnostics'})`);
+  assert.ok(calibration.rmsAfterPixels < calibration.rmsBeforePixels * 0.20,
+    'global camera adjustment must improve shared-track reprojection before depth carving');
+  assert.ok(mesh.depthFusion.carvedVoxelCount > 0,
+    'calibrated camera angles must feed the actual reconstruction volume');
+  assert.equal(mesh.surfaceDiagnostics.watertight, true,
+    'camera-calibrated depth must preserve a watertight export surface');
+  return {
+    applied: calibration.applied,
+    tracks: calibration.trackCount,
+    rmsBeforePixels: calibration.rmsBeforePixels,
+    rmsAfterPixels: calibration.rmsAfterPixels,
+    carvedVoxels: mesh.depthFusion.carvedVoxelCount,
     triangles: mesh.faceCount,
     watertight: mesh.surfaceDiagnostics.watertight
   };

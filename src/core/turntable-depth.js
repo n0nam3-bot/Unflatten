@@ -10,13 +10,24 @@
  * consistency, not semantic anatomy, dense photogrammetry, or hidden-surface
  * inference.
  */
-import { detectBriefFeatures } from './camera-geometry.js?v=0.6.2';
-import { imagePixelToHeightNormalizedPoint, projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.6.2';
-import { matchPartAwareFeatures } from './part-correspondence.js?v=0.6.2';
-import { buildPartRegionMap, balanceFeaturesByPartRegions, buildCrossViewPartTracks } from './part-regions.js?v=0.6.2';
+import { detectBriefFeatures } from './camera-geometry.js?v=0.6.3';
+import { imagePixelToHeightNormalizedPoint, projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.6.3';
+import { matchPartAwareFeatures } from './part-correspondence.js?v=0.6.3';
+import { buildPartRegionMap, balanceFeaturesByPartRegions, buildCrossViewPartTracks } from './part-regions.js?v=0.6.3';
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const radians = (degrees) => degrees * Math.PI / 180;
+
+function assignedAngle(view, cameraAngles = null) {
+  const candidate = cameraAngles instanceof Map
+    ? cameraAngles.get(view?.index)
+    : Array.isArray(cameraAngles)
+      ? cameraAngles[view?.index]
+      : cameraAngles && typeof cameraAngles === 'object'
+        ? cameraAngles[view?.index]
+        : undefined;
+  return Number.isFinite(Number(candidate)) ? Number(candidate) : Number(view?.angleDegrees);
+}
 const wrapDegrees = (value) => ((Number(value) % 360) + 360) % 360;
 const angleGap = (a, b) => {
   const difference = Math.abs(wrapDegrees(a) - wrapDegrees(b));
@@ -41,10 +52,10 @@ function normalizedFeature(feature, view) {
  * Intersect two registered orthographic turntable rays using their known angles.
  * `x` and `z` use the same normalized coordinates as the silhouette carver.
  */
-export function triangulateTurntableFeatureMatch(first, second, firstView, secondView) {
+export function triangulateTurntableFeatureMatch(first, second, firstView, secondView, cameraAngles = null) {
   if (!first || !second || !firstView || !secondView) return null;
-  const angleA = radians(firstView.angleDegrees);
-  const angleB = radians(secondView.angleDegrees);
+  const angleA = radians(assignedAngle(firstView, cameraAngles));
+  const angleB = radians(assignedAngle(secondView, cameraAngles));
   const determinant = Math.sin(angleB - angleA);
   if (!Number.isFinite(determinant) || Math.abs(determinant) < 0.45) return null;
 
@@ -63,51 +74,294 @@ export function triangulateTurntableFeatureMatch(first, second, firstView, secon
  * Fit one shared orthographic 3D point to three or more view observations.
  * Horizontal residuals are returned in each source photo's pixel units.
  */
-export function fitOrthographicLandmarkTrack(observations) {
+export function fitOrthographicLandmarkTrack(observations, options = {}) {
   if (!Array.isArray(observations) || observations.length < 3) return null;
-  let xx = 0;
-  let xz = 0;
-  let zz = 0;
-  let xp = 0;
-  let zp = 0;
   const normalized = [];
   for (const observation of observations) {
-    const angle = radians(observation.view?.angleDegrees);
+    const angleDegrees = assignedAngle(observation.view, options.cameraAngles);
+    const angle = radians(angleDegrees);
     const cosine = Math.cos(angle);
     const sine = Math.sin(angle);
     const coordinate = normalizedFeature(observation.feature, observation.view);
-    if (![cosine, sine, coordinate.p, coordinate.y].every(Number.isFinite)) return null;
-    xx += cosine * cosine;
-    xz += cosine * sine;
-    zz += sine * sine;
-    xp += cosine * coordinate.p;
-    zp += sine * coordinate.p;
-    normalized.push({ ...observation, cosine, sine, coordinate });
+    if (![angleDegrees, cosine, sine, coordinate.p, coordinate.y].every(Number.isFinite)) return null;
+    normalized.push({ ...observation, angleDegrees, cosine, sine, coordinate });
   }
-  const determinant = xx * zz - xz * xz;
-  if (!Number.isFinite(determinant) || determinant < 0.18) return null;
-  const x = (xp * zz - zp * xz) / determinant;
-  const z = (xx * zp - xz * xp) / determinant;
+
+  const robustIterations = clamp(Math.floor(options.robustIterations ?? 4), 0, 4);
+  const huberThresholdPixels = clamp(Number(options.huberThresholdPixels ?? 2.5), 0.5, 12);
+  let weights = new Float64Array(normalized.length).fill(1);
+  let x = 0;
+  let z = 0;
+  const solveWeightedPoint = () => {
+    let xx = 0;
+    let xz = 0;
+    let zz = 0;
+    let xp = 0;
+    let zp = 0;
+    for (let index = 0; index < normalized.length; index += 1) {
+      const item = normalized[index];
+      const weight = weights[index];
+      xx += weight * item.cosine * item.cosine;
+      xz += weight * item.cosine * item.sine;
+      zz += weight * item.sine * item.sine;
+      xp += weight * item.cosine * item.coordinate.p;
+      zp += weight * item.sine * item.coordinate.p;
+    }
+    const determinant = xx * zz - xz * xz;
+    if (!Number.isFinite(determinant) || determinant < 0.18) return false;
+    x = (xp * zz - zp * xz) / determinant;
+    z = (xx * zp - xz * xp) / determinant;
+    return Number.isFinite(x) && Number.isFinite(z);
+  };
+
+  for (let iteration = 0; iteration <= robustIterations; iteration += 1) {
+    if (!solveWeightedPoint()) return null;
+    if (iteration === robustIterations) break;
+    for (let index = 0; index < normalized.length; index += 1) {
+      const item = normalized[index];
+      const residual = Math.abs(x * item.cosine + z * item.sine - item.coordinate.p);
+      const pixels = residual * Math.max(1, Number(item.view.bounds?.halfHeight) || (item.view.height - 1) * 0.5);
+      weights[index] = pixels <= huberThresholdPixels ? 1 : huberThresholdPixels / Math.max(pixels, 1e-8);
+    }
+  }
+
   const ys = normalized.map((item) => item.coordinate.y).sort((a, b) => a - b);
   const middle = Math.floor(ys.length / 2);
   const y = ys.length % 2 ? ys[middle] : (ys[middle - 1] + ys[middle]) * 0.5;
   if (![x, y, z].every(Number.isFinite) || Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) > 1.08) return null;
 
   let squaredError = 0;
+  let weightedSquaredError = 0;
+  let totalWeight = 0;
   let maximumErrorPixels = 0;
-  for (const item of normalized) {
+  let inlierObservationCount = 0;
+  for (let index = 0; index < normalized.length; index += 1) {
+    const item = normalized[index];
     const projected = x * item.cosine + z * item.sine;
     const pixelError = Math.abs(projected - item.coordinate.p)
       * Math.max(1, Number(item.view.bounds?.halfHeight) || (item.view.height - 1) * 0.5);
     squaredError += pixelError * pixelError;
+    weightedSquaredError += weights[index] * pixelError * pixelError;
+    totalWeight += weights[index];
     maximumErrorPixels = Math.max(maximumErrorPixels, pixelError);
+    if (pixelError <= huberThresholdPixels) inlierObservationCount += 1;
   }
   return {
     point: [x, y, z],
     rmsReprojectionPixels: Math.sqrt(squaredError / normalized.length),
+    weightedRmsReprojectionPixels: Math.sqrt(weightedSquaredError / Math.max(1e-8, totalWeight)),
     maximumReprojectionPixels: maximumErrorPixels,
     verticalSpread: Math.max(...ys) - Math.min(...ys),
-    viewCount: normalized.length
+    viewCount: normalized.length,
+    inlierObservationCount
+  };
+}
+
+/**
+ * Constrained orthographic turntable bundle adjustment. It jointly refines each
+ * genuine view's yaw (within a small prior-bounded range) and the shared 3D
+ * landmarks, while anchoring the first camera to remove the global-yaw gauge.
+ * It does not estimate translation, elevation, focal length, or perspective.
+ */
+export function optimizeTurntableAzimuths(tracks, views, options = {}) {
+  const usableViews = (Array.isArray(views) ? views : [])
+    .filter((view) => Number.isFinite(Number(view?.angleDegrees)) && Number.isInteger(view?.index));
+  const assignedAngles = new Map(usableViews.map((view) => [view.index, Number(view.angleDegrees)]));
+  const identityResult = (reason) => ({
+    applied: false,
+    reason,
+    anchorViewIndex: usableViews[0]?.index ?? null,
+    iterations: 0,
+    trackCount: 0,
+    observationCount: 0,
+    rmsBeforePixels: 0,
+    rmsAfterPixels: 0,
+    angularDesignDeterminant: 0,
+    corrections: usableViews.map((view) => ({
+      viewIndex: view.index,
+      assignedAngleDegrees: Number(view.angleDegrees),
+      angleDegrees: Number(view.angleDegrees),
+      correctionDegrees: 0,
+      observationCount: 0
+    })),
+    cameraAngles: new Map(assignedAngles)
+  });
+
+  if (usableViews.length < 4 || !Array.isArray(tracks) || tracks.length < Math.max(8, Number(options.minimumTracks ?? 12))) {
+    return identityResult('Insufficient globally connected 3+ view tracks for safe camera calibration.');
+  }
+
+  // Cardinal-only captures contain just two distinct projection axes. Their
+  // yaw corrections are not identifiable from unknown X/Z points, so require
+  // a well-conditioned spread of at least three independent azimuth axes.
+  let maximumDesignDeterminant = 0;
+  const designRows = usableViews.map((view) => {
+    const angle = radians(Number(view.angleDegrees));
+    const cosine = Math.cos(angle);
+    const sine = Math.sin(angle);
+    return [cosine * cosine, 2 * cosine * sine, sine * sine];
+  });
+  for (let first = 0; first < designRows.length; first += 1) {
+    for (let second = first + 1; second < designRows.length; second += 1) {
+      for (let third = second + 1; third < designRows.length; third += 1) {
+        const [a, b, c] = [designRows[first], designRows[second], designRows[third]];
+        const determinant = a[0] * (b[1] * c[2] - b[2] * c[1])
+          - a[1] * (b[0] * c[2] - b[2] * c[0])
+          + a[2] * (b[0] * c[1] - b[1] * c[0]);
+        maximumDesignDeterminant = Math.max(maximumDesignDeterminant, Math.abs(determinant));
+      }
+    }
+  }
+  if (maximumDesignDeterminant < Number(options.minimumAngularDesignDeterminant ?? 0.035)) {
+    return { ...identityResult('Camera yaw is underconstrained by the supplied azimuths; cardinal-only or nearly collinear directions keep their assigned angles.'), angularDesignDeterminant: maximumDesignDeterminant };
+  }
+
+  const anchorViewIndex = Number.isInteger(options.anchorViewIndex)
+    && assignedAngles.has(options.anchorViewIndex)
+    ? options.anchorViewIndex : usableViews[0].index;
+  const angles = new Map(assignedAngles);
+  const corrections = new Map(usableViews.map((view) => [view.index, 0]));
+  const maximumCorrection = radians(clamp(Number(options.maximumCorrectionDegrees ?? 6), 0.5, 10));
+  const maximumStep = radians(clamp(Number(options.maximumStepDegrees ?? 1.5), 0.1, 3));
+  const damping = clamp(Number(options.damping ?? 0.65), 0.15, 1);
+  const priorWeight = clamp(Number(options.priorWeight ?? 0.025), 0, 0.5);
+  const huberThresholdPixels = clamp(Number(options.huberThresholdPixels ?? 2.5), 0.5, 12);
+  const minimumObservations = clamp(Math.floor(options.minimumObservationsPerView ?? 8), 4, 64);
+  const maximumIterations = clamp(Math.floor(options.iterations ?? 8), 2, 16);
+
+  const fitTrack = (track) => fitOrthographicLandmarkTrack(
+    [...(track.observations?.values?.() || [])].map((node) => ({ feature: node.feature, view: node.view })),
+    { cameraAngles: angles, robustIterations: 3, huberThresholdPixels }
+  );
+  const measureResiduals = () => {
+    let squared = 0;
+    let count = 0;
+    for (const track of tracks) {
+      const fitted = fitTrack(track);
+      if (!fitted) continue;
+      for (const node of track.observations.values()) {
+        const coordinate = normalizedFeature(node.feature, node.view);
+        const angle = radians(angles.get(node.view.index));
+        const predicted = fitted.point[0] * Math.cos(angle) + fitted.point[2] * Math.sin(angle);
+        const error = (predicted - coordinate.p)
+          * Math.max(1, Number(node.view.bounds?.halfHeight) || (node.view.height - 1) * 0.5);
+        squared += error * error;
+        count += 1;
+      }
+    }
+    return { rms: count ? Math.sqrt(squared / count) : 0, count };
+  };
+
+  const before = measureResiduals();
+  const observationsPerView = new Map(usableViews.map((view) => [view.index, 0]));
+  for (const track of tracks) {
+    for (const viewIndex of track.observations?.keys?.() || []) {
+      if (observationsPerView.has(viewIndex)) {
+        observationsPerView.set(viewIndex, observationsPerView.get(viewIndex) + 1);
+      }
+    }
+  }
+  const underObservedViews = usableViews
+    .filter((view) => (observationsPerView.get(view.index) || 0) < minimumObservations)
+    .map((view) => `${view.angleDegrees}° (${observationsPerView.get(view.index) || 0})`);
+  if (before.count < minimumObservations * (usableViews.length - 1) || underObservedViews.length) {
+    return {
+      ...identityResult('The global track graph does not provide enough shared observations in every camera, including the fixed yaw anchor; assigned directions were retained.'),
+      trackCount: tracks.length,
+      observationCount: before.count,
+      rmsBeforePixels: before.rms,
+      rmsAfterPixels: before.rms,
+      angularDesignDeterminant: maximumDesignDeterminant,
+      observationCounts: Object.fromEntries(observationsPerView),
+      underObservedViews
+    };
+  }
+
+  let iterationsRun = 0;
+  for (let iteration = 0; iteration < maximumIterations; iteration += 1) {
+    const accumulators = new Map(usableViews.map((view) => [view.index, { numerator: 0, denominator: 0, observations: 0 }]));
+    for (const track of tracks) {
+      const fitted = fitTrack(track);
+      if (!fitted) continue;
+      const [x, , z] = fitted.point;
+      for (const node of track.observations.values()) {
+        const viewIndex = node.view.index;
+        if (viewIndex === anchorViewIndex || !accumulators.has(viewIndex)) continue;
+        const coordinate = normalizedFeature(node.feature, node.view);
+        if (!Number.isFinite(coordinate.p)) continue;
+        const angle = radians(angles.get(viewIndex));
+        const cosine = Math.cos(angle);
+        const sine = Math.sin(angle);
+        const predicted = x * cosine + z * sine;
+        const residual = coordinate.p - predicted;
+        const halfHeight = Math.max(1, Number(node.view.bounds?.halfHeight) || (node.view.height - 1) * 0.5);
+        const residualPixels = Math.abs(residual) * halfHeight;
+        const robustWeight = residualPixels <= huberThresholdPixels
+          ? 1 : huberThresholdPixels / Math.max(residualPixels, 1e-8);
+        const depthDerivative = -x * sine + z * cosine;
+        const accumulator = accumulators.get(viewIndex);
+        accumulator.numerator += robustWeight * depthDerivative * residual;
+        accumulator.denominator += robustWeight * depthDerivative * depthDerivative;
+        accumulator.observations += 1;
+      }
+    }
+
+    let maximumChange = 0;
+    for (const view of usableViews) {
+      const viewIndex = view.index;
+      if (viewIndex === anchorViewIndex) continue;
+      const accumulator = accumulators.get(viewIndex);
+      if (!accumulator || accumulator.observations < minimumObservations || accumulator.denominator < 0.02) continue;
+      const currentCorrection = corrections.get(viewIndex) || 0;
+      const step = (accumulator.numerator - priorWeight * currentCorrection)
+        / (accumulator.denominator + priorWeight);
+      const boundedStep = clamp(step, -maximumStep, maximumStep);
+      const nextCorrection = clamp(currentCorrection + boundedStep * damping, -maximumCorrection, maximumCorrection);
+      maximumChange = Math.max(maximumChange, Math.abs(nextCorrection - currentCorrection));
+      corrections.set(viewIndex, nextCorrection);
+      angles.set(viewIndex, assignedAngles.get(viewIndex) + nextCorrection * 180 / Math.PI);
+    }
+    iterationsRun = iteration + 1;
+    if (maximumChange < radians(0.025)) break;
+  }
+
+  const after = measureResiduals();
+  const nonAnchorCorrections = [...corrections.entries()]
+    .filter(([viewIndex]) => viewIndex !== anchorViewIndex)
+    .map(([, value]) => Math.abs(value));
+  const meaningfulCorrection = nonAnchorCorrections.some((value) => value >= radians(0.1));
+  const improved = after.count > 0 && after.rms < before.rms - Math.max(0.02, before.rms * 0.005);
+  if (!meaningfulCorrection || !improved) {
+    return {
+      ...identityResult(!meaningfulCorrection
+        ? 'Assigned turntable angles already fit the global landmarks; no camera correction was needed.'
+        : 'Camera-angle refinement did not improve robust reprojection error; assigned directions were retained.'),
+      trackCount: tracks.length,
+      observationCount: before.count,
+      rmsBeforePixels: before.rms,
+      rmsAfterPixels: before.rms,
+      angularDesignDeterminant: maximumDesignDeterminant
+    };
+  }
+
+  return {
+    applied: true,
+    reason: 'Small yaw corrections reduced global landmark reprojection error; the first genuine view remains the yaw reference.',
+    anchorViewIndex,
+    iterations: iterationsRun,
+    trackCount: tracks.length,
+    observationCount: after.count,
+    rmsBeforePixels: before.rms,
+    rmsAfterPixels: after.rms,
+    angularDesignDeterminant: maximumDesignDeterminant,
+    corrections: usableViews.map((view) => ({
+      viewIndex: view.index,
+      assignedAngleDegrees: assignedAngles.get(view.index),
+      angleDegrees: angles.get(view.index),
+      correctionDegrees: corrections.get(view.index) * 180 / Math.PI,
+      observationCount: tracks.filter((track) => track.observations.has(view.index)).length
+    })),
+    cameraAngles: angles
   };
 }
 
@@ -127,9 +381,11 @@ function sampleMaskNear(view, x, y, radius = 3) {
   return false;
 }
 
-function pointInsideAllSilhouettes(point, views) {
+function pointInsideAllSilhouettes(point, views, cameraAngles = null) {
   for (const view of views) {
-    const projected = projectHeightNormalizedPoint(point, view);
+    const angleDegrees = assignedAngle(view, cameraAngles);
+    const projected = projectHeightNormalizedPoint(point, angleDegrees === Number(view.angleDegrees)
+      ? view : { ...view, angleDegrees });
     if (!projected || !sampleMaskNear(view, projected.x, projected.y, 4)) return false;
   }
   return true;
@@ -556,6 +812,17 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
 
   const minimumPairMatches = clamp(Math.floor(options.minimumPairMatches ?? 6), 5, 120);
   const candidateTracks = createNonConflictingTracks(pairEdges);
+  const cameraAngleCalibration = optimizeTurntableAzimuths(candidateTracks, usableViews, options.cameraCalibrationOptions);
+  const calibratedAngleByView = cameraAngleCalibration.cameraAngles;
+  const calibratedViews = usableViews.map((view) => ({
+    ...view,
+    angleDegrees: calibratedAngleByView.get(view.index) ?? view.angleDegrees
+  }));
+  for (let index = 0; index < pairDiagnostics.length; index += 1) {
+    const pair = pairs[index];
+    pairDiagnostics[index].calibratedFromAngle = calibratedAngleByView.get(pair.a.index) ?? pair.a.angleDegrees;
+    pairDiagnostics[index].calibratedToAngle = calibratedAngleByView.get(pair.b.index) ?? pair.b.angleDegrees;
+  }
   // Edges that participate in a 3+ view candidate remain governed by the
   // stricter global fitter, even when that candidate later fails validation.
   // Only genuinely pair-local correspondences can use the guarded 2-view path.
@@ -605,10 +872,10 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
   let reprojectionErrorSum = 0;
   for (const track of candidateTracks) {
     const observations = [...track.observations.values()].map((node) => ({ feature: node.feature, view: node.view }));
-    const fitted = fitOrthographicLandmarkTrack(observations);
+    const fitted = fitOrthographicLandmarkTrack(observations, { cameraAngles: calibratedAngleByView });
     if (!fitted || fitted.maximumReprojectionPixels > maximumTrackError
       || fitted.verticalSpread > maximumTrackVerticalSpread
-      || !pointInsideAllSilhouettes(fitted.point, usableViews)) continue;
+      || !pointInsideAllSilhouettes(fitted.point, calibratedViews)) continue;
     const regionCounts = new Map();
     for (const edge of track.edges) {
       const key = edge.match.partKey || 'unknown';
@@ -634,7 +901,7 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
     for (const edge of track.edges) {
       edgesPerPair.set(edge.pairKey, (edgesPerPair.get(edge.pairKey) || 0) + 1);
       for (const node of [edge.firstNode, edge.secondNode]) {
-        const angle = radians(node.view.angleDegrees);
+        const angle = radians(calibratedAngleByView.get(node.view.index) ?? node.view.angleDegrees);
         const depth = -x * Math.sin(angle) + z * Math.cos(angle);
         samplesByView.get(node.view.index).push({
           x: node.feature.x,
@@ -660,9 +927,14 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
   let pairwiseLocalTrackCount = 0;
   for (const [pairKey, edges] of pairwiseEdgesByPair) {
     for (const edge of edges) {
-      const [x, , z] = edge.initialPoint;
+      const calibratedPoint = triangulateTurntableFeatureMatch(
+        edge.firstNode.feature, edge.secondNode.feature, edge.firstNode.view, edge.secondNode.view, calibratedAngleByView
+      );
+      if (!calibratedPoint || calibratedPoint.verticalError > Number(options.maximumVerticalError ?? 0.04)
+        || !pointInsideAllSilhouettes(calibratedPoint.point, calibratedViews)) continue;
+      const [x, , z] = calibratedPoint.point;
       for (const node of [edge.firstNode, edge.secondNode]) {
-        const angle = radians(node.view.angleDegrees);
+        const angle = radians(calibratedAngleByView.get(node.view.index) ?? node.view.angleDegrees);
         const depth = -x * Math.sin(angle) + z * Math.cos(angle);
         samplesByView.get(node.view.index).push({
           x: node.feature.x,
@@ -706,7 +978,7 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
   }
 
   const maps = [];
-  for (const view of usableViews) {
+  for (const view of calibratedViews) {
     const samples = samplesByView.get(view.index) || [];
     if (samples.length < minimumPairMatches) continue;
     const map = buildTurntableDepthMap(view, samples, options.mapOptions);
@@ -760,7 +1032,8 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
         triangulatedTriangleCount,
         triangulatedPixelCount,
         pairDiagnostics,
-        partRegionDiagnostics
+        partRegionDiagnostics,
+        cameraAngleCalibration: { ...cameraAngleCalibration, cameraAngles: undefined }
       }
     );
   }
@@ -785,6 +1058,7 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
     acceptedPairCount,
     pairDiagnostics,
     partRegionDiagnostics,
+    cameraAngleCalibration: { ...cameraAngleCalibration, cameraAngles: undefined },
     // Local Delaunay is always camera-pair and image-region bounded. Only
     // shared semantic-free region IDs require the stricter 3+ view point tracks.
     supportMode: triangulatedTriangleCount ? 'pair-local-delaunay-depth-surface' : 'localized-triangulated-landmark-patches',

@@ -251,8 +251,7 @@ function patchDocumentation() {
 
   const roadmapFile = 'ROADMAP.md';
   let roadmap = read(roadmapFile);
-  roadmap = roadmap.replace(/^\*\*Current application baseline:\*\*.*$/m,
-    `**Current application baseline:** ` + '`v' + version + '`' + ` — uses occlusion-aware per-camera surface projection and guarded pair-local depth. Global 3+ view tracks alone assign shared region identity; 2-view samples can contribute only bounded local triangles and remain separately counted. The two-map vote, 45% occupancy cap, and watertight fallback remain mandatory. Maintained-character visual validation is pending.`);
+  roadmap = roadmap.replace(/^(\*\*Current application baseline:\*\* `v)\d+\.\d+\.\d+(`)/m, `$1${version}$2`);
   if (!roadmap.includes('## Implemented — v0.6.1 occlusion-aware visible-surface projection')) {
     const anchorRoadmap = '## Implemented — v0.6.0 part-region correspondence foundation';
     const section = `## Implemented — v0.6.1 occlusion-aware visible-surface projection (visual validation pending)
@@ -272,8 +271,7 @@ function patchDocumentation() {
 
   const handoffFile = 'HANDOFF.md';
   let handoff = read(handoffFile);
-  handoff = handoff.replace(/^> \*\*Application baseline:\*\*.*$/m,
-    `> **Application baseline:** v${version} · **Current production path:** directional silhouette/turntable mesh with occlusion-aware photo projection and guarded two-view local depth. Per-camera z-buffers reject hidden color samples. Pair-only depth is accepted only for multiple bounded triangles within one two-view image-region pair and never receives a shared 3D part identity. The 3+ view fitter remains the global identity path; two independent camera maps, the 45% volume-loss cap, and watertight rollback remain mandatory. This is local geometry, not semantic AI or complete gaming-ready anatomy.`);
+  handoff = handoff.replace(/^(> \*\*Application baseline:\*\* )v\d+\.\d+\.\d+/m, `$1v${version}`);
   handoff = handoff.replace(
     '- Keep mesh color values in source sRGB within reconstruction data. Convert to linear-light RGB only when creating Three.js / GLB vertex attributes; OBJ vertex-color extension values remain sRGB. Multi-view vertex colors are blended from positive-facing camera samples in linear light, with the existing front/back fallback for vertical faces. This is a color-consistency heuristic, not a geometric occlusion test.',
     '- Keep mesh color values in source sRGB within reconstruction data. Convert to linear-light RGB only when creating Three.js / GLB vertex attributes; OBJ vertex-color extension values remain sRGB. Multi-view vertex colors are blended from positive-facing camera samples in linear light, with a per-camera mesh z-buffer rejecting occluded surfaces before sampling. The front/back fallback for vertical faces uses the same visibility test.'

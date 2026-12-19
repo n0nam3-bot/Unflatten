@@ -1,4 +1,12 @@
-# Unflatten reconstruction pipeline — v0.6.2
+# Unflatten reconstruction pipeline — v0.6.3
+## Constrained turntable yaw bundle adjustment (v0.6.3)
+
+The camera-angle calibration stage uses only persistent landmark tracks observed in at least three genuine views. Each track is robustly fitted in the common height-normalized orthographic frame with Huber reweighting; the maximum raw reprojection residual remains available to reject inconsistent tracks. The optimizer then alternates between refitting shared 3D points and updating small per-camera yaw corrections from the global reprojection residuals. Every camera, including the fixed reference camera, must have enough shared-track observations; a well-populated set of non-anchor cameras cannot compensate for an unobserved reference.
+
+The first genuine camera is fixed as the global yaw reference. Corrections are bounded to ±6° total and 1.5° per iteration, with a prior toward the user-assigned azimuth. The optimizer also checks the projection-design matrix: cardinal-only front/right/back/left views contain only two independent projection axes and cannot identify individual yaw offsets when the 3D points are unknown, so calibration is explicitly withheld. Assigned angles are retained if the robust reprojection objective does not improve.
+
+When accepted, the same corrected angles are used for global track fitting, pair-local depth re-triangulation, per-view depth maps, silhouette volume carving, mirrored-side orientation, and visible-surface photo projection. Pair-only matches cannot calibrate cameras. The calibration is deliberately yaw-only: camera translation, vertical tilt/elevation, focal length, and perspective are not estimated. It is a constrained turntable adjustment, not full six-degree photogrammetric bundle adjustment.
+
 ## v0.6.1: visible-surface color projection
 
 The v0.6.0 region graph constrained some sparse depth samples, but the production color sampler still accepted any foreground pixel under a projected vertex. A point on the far side of the head could therefore project into a foreground eye/face pixel even though the near side of the head occluded that point in the source camera. The existing visibility helper was not connected to production and also projected horizontal coordinates using each silhouette's half-width, violating the shared half-height scale used by the voxel reconstructor. On portrait references this produced a substantial registration error.

@@ -363,8 +363,7 @@ function patchDocumentation() {
 
   const roadmapFile = 'ROADMAP.md';
   let roadmap = read(roadmapFile);
-  roadmap = roadmap.replace(/^\*\*Current application baseline:\*\*.*$/m,
-    `**Current application baseline:** ` + '`v' + version + '`' + ` — retains globally fitted 3+ view tracks for shared region identity and adds guarded 2-view local depth patches only when a camera-pair / image-region group forms multiple bounded triangles. The pair-local path never creates a shared part identity; occupancy changes still require independent camera-map agreement, the 45% carving cap, and a watertight result. Visual validation on the maintained character remains pending.`);
+  roadmap = roadmap.replace(/^(\*\*Current application baseline:\*\* `v)\d+\.\d+\.\d+(`)/m, `$1${version}$2`);
   roadmap = roadmap.replace('## Experiment — v0.5.10 side-to-front wrap preview', '## Withdrawn — v0.5.10 side-to-front wrap preview');
   roadmap = roadmap.replace('## Upcoming — v0.6.0: part-aware shape reconstruction and global alignment', '## Next major target — globally regularized, part-aware 3D surface reconstruction');
   if (!roadmap.includes('## Implemented — v0.6.2 guarded pair-local depth')) {
@@ -405,8 +404,7 @@ function patchDocumentation() {
 
   const handoffFile = 'HANDOFF.md';
   let handoff = read(handoffFile);
-  handoff = handoff.replace(/^> \*\*Application baseline:\*\*.*$/m,
-    `> **Application baseline:** v${version} · **Current capability:** the production mesh remains a silhouette hull refined by guarded orthographic local depth. 3+ view landmark tracks alone assign shared part-region identities. Separate 2-view tracks may add depth only when at least six matches in the same local region produce multiple bounded Delaunay triangles; they never create a global part identity. Two independent depth-map views must still agree, and the 45% occupancy cap plus watertight fallback remain mandatory. This is deterministic image geometry, not semantic AI or complete anatomy. Visual validation remains mandatory.`);
+  handoff = handoff.replace(/^(> \*\*Application baseline:\*\* )v\d+\.\d+\.\d+/m, `$1v${version}`);
   if (!handoff.includes('**v0.6.0 part-region correspondence rule:**')) {
     const anchor = '- **v0.5.9 shared landmark-track rule:**';
     const at = handoff.indexOf(anchor);

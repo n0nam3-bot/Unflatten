@@ -49,6 +49,7 @@
 - `tests/reconstruction-quality.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/reconstruction-quality.test.js
 - `tests/release-preflight.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/release-preflight.test.js
 - `tests/silhouette-cleanup.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/silhouette-cleanup.test.js
+- `tests/turntable-calibration.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/turntable-calibration.test.js
 - `tests/turntable-depth.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/turntable-depth.test.js
 - `tests/view-visibility.test.js` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/tests/view-visibility.test.js
 - `uploads/.gitkeep` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/uploads/.gitkeep

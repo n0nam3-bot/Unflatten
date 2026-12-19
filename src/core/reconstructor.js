@@ -1,11 +1,11 @@
 import { createSilhouetteMask, getMaskBounds, mirrorSilhouetteView } from '../utils/image-processing.js';
 import { normalizeViewAngles } from '../utils/photo-collection.js';
 import { blendFacingViewColors } from '../utils/color-projection.js';
-import { createViewDepthBuffer, isPointVisibleInView } from '../utils/view-visibility.js?v=0.6.2';
+import { createViewDepthBuffer, isPointVisibleInView } from '../utils/view-visibility.js?v=0.6.3';
 import { createProtectedNegativeSpaceMask, preserveProtectedAirChannels } from '../utils/negative-space.js';
-import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.6.2';
-import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth } from './turntable-depth.js?v=0.6.2';
-import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.6.2';
+import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.6.3';
+import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth } from './turntable-depth.js?v=0.6.3';
+import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.6.3';
 
 const STAGES = Object.freeze([
   { id: 'segment', label: 'Remove backgrounds' },
@@ -610,6 +610,17 @@ export async function reconstructFromImages(images, options = {}) {
       mapOptions: options.depthFeatureOptions?.mapOptions,
       onProgress: ({ overall, message }) => report(options.onProgress, 'carve', overall * 0.08, 18 + overall * 5, message)
     });
+    if (depthFusion.cameraAngleCalibration?.applied) {
+      const corrections = new Map(depthFusion.cameraAngleCalibration.corrections
+        .map((item) => [item.viewIndex, Number(item.correctionDegrees) || 0]));
+      for (const view of views) {
+        const correction = corrections.get(view.mirrored ? view.sourceIndex : view.index) || 0;
+        if (!correction) continue;
+        view.angleDegrees = ((view.angleDegrees + correction) % 360 + 360) % 360;
+        view.angle = (view.angleDegrees * Math.PI) / 180;
+        view.cameraDirection = viewDirection(view.angle);
+      }
+    }
     const volumeSize = resolution ** 3;
     const occupancy = new Uint8Array(volumeSize);
     const silhouetteOccupancy = depthFusion.active ? new Uint8Array(volumeSize) : null;
@@ -707,7 +718,8 @@ export async function reconstructFromImages(images, options = {}) {
       poseRotationErrorDegrees: depthFusionStatus.poseRotationErrorDegrees ?? null,
       poseTranslationErrorDegrees: depthFusionStatus.poseTranslationErrorDegrees ?? null,
       pairDiagnostics: depthFusionStatus.pairDiagnostics || [],
-      partRegionDiagnostics: depthFusionStatus.partRegionDiagnostics || null
+      partRegionDiagnostics: depthFusionStatus.partRegionDiagnostics || null,
+      cameraAngleCalibration: depthFusionStatus.cameraAngleCalibration || null
     };
     mesh.profileFusion = {
       active: false,
@@ -743,7 +755,7 @@ export async function reconstructFromImages(images, options = {}) {
         ...view.cleanup
       })),
       limitations: [
-        'Orthographic turntable depth uses the assigned cardinal azimuths and registered silhouette bounds; perspective/elevation calibration is not estimated.',
+        'Turntable azimuths may receive a bounded yaw-only global adjustment when 3+ view tracks and diverse angles make it identifiable. Translation, elevation, focal length, and perspective are not estimated.',
         'When one side profile is missing, its silhouette is mirrored from the supplied opposite-side photo.',
         'Automatic segmentation is edge-aware color processing, not semantic person recognition or hair matting.',
         'Global and head-only profile shaping remain withdrawn. Part-region correspondences now constrain supported local depth patches, but do not claim semantic labels or complete hidden-surface recovery.',

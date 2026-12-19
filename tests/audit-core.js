@@ -118,7 +118,7 @@ async function validateModuleExports() {
   const expected = [
     ['src/core/reconstructor.js', ['reconstructFromImages', 'getReconstructionStages', 'estimateModelDimensions', 'selectFacingView']],
     ['src/core/depth-fusion.js', ['estimateDenseDepthFusion', 'isDepthCarvingWithinSafetyLimit', 'isVoxelOccludedByDepth', 'triangulateDepthMatch']],
-    ['src/core/turntable-depth.js', ['estimateTurntableDepthFusion', 'isVoxelOccludedByTurntableDepth', 'triangulateTurntableFeatureMatch', 'triangulateLocalDepthSamples']],
+    ['src/core/turntable-depth.js', ['estimateTurntableDepthFusion', 'isVoxelOccludedByTurntableDepth', 'triangulateTurntableFeatureMatch', 'triangulateLocalDepthSamples', 'fitOrthographicLandmarkTrack', 'optimizeTurntableAzimuths']],
     ['src/core/turntable-coordinates.js', ['estimateSilhouetteCenterX', 'imagePixelToHeightNormalizedPoint', 'projectHeightNormalizedPoint', 'normalizedVolumePointToHeightUnits']],
     ['src/core/front-side-wrap.js', ['buildFrontCenteredSideWrap']],
     ['src/core/part-regions.js', ['buildPartRegionMap', 'getPartRegionAt', 'balanceFeaturesByPartRegions', 'buildCrossViewPartTracks']],
@@ -171,12 +171,18 @@ async function runTests() {
     console.log(`✓ Legacy perspective-stereo helpers passed (${result.semiDenseSamples} synthetic samples; ${result.densePixels} supported pixels; ${result.supportedViews} views; safety fallback verified).`);
   } catch (error) { fail(`Legacy depth utility tests failed: ${error.stack || error.message}`); }
   try {
-    const { runTurntableDepthTests, runTurntableDepthIntegrationTests, runSparseTurntableDepthIntegrationTests } = await import('./turntable-depth.test.js');
+    const { runTurntableDepthTests, runTurntableDepthIntegrationTests, runSparseTurntableDepthIntegrationTests, runTurntableCameraCalibrationIntegrationTests } = await import('./turntable-depth.test.js');
     const result = await runTurntableDepthTests();
     const integration = await runTurntableDepthIntegrationTests();
     const sparseIntegration = await runSparseTurntableDepthIntegrationTests();
-    console.log(`✓ Orthographic turntable depth fusion passed (${result.depthSamples} global landmarks; ${result.pairwiseOnlyLocalTracks} guarded pair-only tracks / ${result.pairwiseOnlyTriangles} bounded local triangles / ${result.pairwiseCarvedVoxels} production voxels carved; sparse case ${result.sparseDepthSamples} landmarks / ${result.sparsePairCount} pairs / ${result.sparseDensePixels} local pixels; ${result.sparseSupportedViews} views; standard production ${integration.carvedVoxels} voxels carved; sparse production ${sparseIntegration.carvedVoxels} voxels carved; ${sparseIntegration.triangles.toLocaleString()} triangles; watertight=${sparseIntegration.watertight}; weak-view fallback verified).`);
+    const calibrationIntegration = await runTurntableCameraCalibrationIntegrationTests();
+    console.log(`✓ Orthographic turntable depth fusion passed (${result.depthSamples} global landmarks; ${result.pairwiseOnlyLocalTracks} guarded pair-only tracks / ${result.pairwiseOnlyTriangles} bounded local triangles / ${result.pairwiseCarvedVoxels} production voxels carved; sparse case ${result.sparseDepthSamples} landmarks / ${result.sparsePairCount} pairs / ${result.sparseDensePixels} local pixels; ${result.sparseSupportedViews} views; standard production ${integration.carvedVoxels} voxels carved; sparse production ${sparseIntegration.carvedVoxels} voxels carved; ${sparseIntegration.triangles.toLocaleString()} triangles; watertight=${sparseIntegration.watertight}; calibrated yaw ${calibrationIntegration.rmsBeforePixels.toFixed(2)} → ${calibrationIntegration.rmsAfterPixels.toFixed(2)} px / ${calibrationIntegration.carvedVoxels} voxels / watertight=${calibrationIntegration.watertight}; weak-view fallback verified).`);
   } catch (error) { fail(`Turntable depth fusion tests failed: ${error.stack || error.message}`); }
+  try {
+    const { runTurntableCalibrationTests } = await import('./turntable-calibration.test.js');
+    const result = runTurntableCalibrationTests();
+    console.log(`✓ Constrained turntable yaw bundle adjustment passed (${result.tracks} global tracks; reprojection ${result.rmsBeforePixels.toFixed(2)} → ${result.rmsAfterPixels.toFixed(2)} px; cardinal-only underconstrained fallback; robust outlier fit; fixed-camera observation coverage guard).`);
+  } catch (error) { fail(`Turntable camera calibration tests failed: ${error.stack || error.message}`); }
   try {
     const { runPartRegionTests } = await import('./part-regions.test.js');
     const result = runPartRegionTests();
@@ -223,7 +229,7 @@ async function main() {
     'FILE_INDEX.md', 'index.html', 'styles.css', 'src/ui/app.js', 'src/core/reconstructor.js',
     'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'src/utils/photo-collection.js', 'src/utils/color-projection.js', 'tests/audit.js',
     'src/utils/view-visibility.js', 'src/utils/negative-space.js', 'src/core/depth-fusion.js', 'src/core/turntable-depth.js', 'src/core/turntable-coordinates.js', 'src/core/front-side-wrap.js', 'src/core/part-regions.js', 'src/core/profile-fusion.js',
-    'tests/release-preflight.test.js', 'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/negative-space.test.js', 'tests/depth-fusion.test.js', 'tests/turntable-depth.test.js', 'tests/part-regions.test.js', 'tests/view-visibility.test.js', 'tests/front-side-wrap.test.js', 'tests/profile-fusion.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'
+    'tests/release-preflight.test.js', 'tests/turntable-calibration.test.js', 'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/negative-space.test.js', 'tests/depth-fusion.test.js', 'tests/turntable-depth.test.js', 'tests/part-regions.test.js', 'tests/view-visibility.test.js', 'tests/front-side-wrap.test.js', 'tests/profile-fusion.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'
   ];
   for (const file of required) if (!fs.existsSync(path.join(ROOT, file))) fail(`Required project file is missing: ${file}`);
   const htmlPath = path.join(ROOT, 'index.html');

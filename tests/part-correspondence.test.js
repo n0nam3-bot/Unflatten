@@ -117,7 +117,7 @@ export async function runPartCorrespondenceTests() {
   });
   assert.equal(globalFusion.active, true,
     `coherent five-view features should survive shared-track fitting (${globalFusion.reason})`);
-  assert.equal(globalFusion.correspondenceMode, 'global-multiview-part-region-tracks');
+  assert.equal(globalFusion.correspondenceMode, 'global-three-view-identities-plus-guarded-two-view-local-depth');
   assert.ok(globalFusion.sharedTrackCount >= 24,
     'depth support must be founded on many landmarks shared by at least three cameras');
   assert.ok(globalFusion.multiViewObservationCount >= globalFusion.sharedTrackCount * 3,
@@ -126,6 +126,35 @@ export async function runPartCorrespondenceTests() {
     'the known-angle matcher must include genuine diagonal view pairs');
   assert.ok(globalFusion.triangulatedTriangleCount > 0,
     'globally validated correspondences should form bounded local surface triangles');
+
+  // Camera yaw is calibrated jointly with 3D tracks when a diagonal view makes
+  // the azimuth design identifiable. The first genuine view anchors global yaw.
+  const yawOffsets = [0, 3.5, -2.8, 4.2, -1.5];
+  const shiftedFeatures = wideViews.map((view, viewIndex) => worldPoints.map((point, index) => {
+    const angle = (view.angleDegrees + yawOffsets[viewIndex]) * Math.PI / 180;
+    return {
+      x: view.bounds.centerX + (point[0] * Math.cos(angle) + point[2] * Math.sin(angle)) * view.bounds.halfHeight,
+      y: view.bounds.centerY - point[1] * view.bounds.halfHeight,
+      descriptor: descriptorFor(index)
+    };
+  }));
+  const calibratedFusion = await estimateTurntableDepthFusion(wideViews, {
+    width: 0.9, height: 1.8, depth: 0.9
+  }, {
+    featuresByView: shiftedFeatures,
+    minimumPairMatches: 6,
+    minimumTotalSamples: 24,
+    matchOptions: { verticalTolerance: 0.04, maxHamming: 100, ratio: 0.995, minimumUniqueness: 0 }
+  });
+  assert.equal(calibratedFusion.active, true,
+    `camera-calibrated correspondences should still produce guarded depth (${calibratedFusion.reason})`);
+  assert.equal(calibratedFusion.cameraAngleCalibration?.applied, true,
+    'the production depth pipeline should refine identifiable camera yaw from shared 3+ view tracks');
+  assert.ok(calibratedFusion.cameraAngleCalibration.rmsAfterPixels
+    < calibratedFusion.cameraAngleCalibration.rmsBeforePixels * 0.20,
+  'camera calibration must materially reduce global track reprojection error');
+  assert.ok(Math.abs(calibratedFusion.cameraAngleCalibration.corrections[1].correctionDegrees - yawOffsets[1]) < 1.0,
+    'the production result should report a bounded calibrated diagonal camera angle');
 
   // Pair-local agreement alone is insufficient: the same descriptor in two
   // photos must not activate depth when no third view confirms the landmark.
@@ -155,6 +184,9 @@ export async function runPartCorrespondenceTests() {
     reprojectionResidual: true,
     globalFiveViewTracks: globalFusion.sharedTrackCount,
     globalPairCount: globalFusion.acceptedPairCount,
+    calibratedFiveViewTracks: calibratedFusion.sharedTrackCount,
+    yawCalibrationApplied: calibratedFusion.cameraAngleCalibration.applied,
+    calibratedRmsImprovement: calibratedFusion.cameraAngleCalibration.rmsBeforePixels / calibratedFusion.cameraAngleCalibration.rmsAfterPixels,
     diagonalViews: true,
     pairOnlyDepthRejected: true
   };
