@@ -2,7 +2,7 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable directional mesh from reference photos locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current baseline: v0.7.7.** The production mesh now fits validated observed-depth samples with a confidence-weighted, one-ring mesh-graph regularizer. A vertex must still face a genuine source camera, pass its mesh visibility buffer, and lie near a supported first-visible depth sample. Corrections are solved over existing triangle edges only; smoothing is suppressed across sharp normal changes and long edges. Measured vertices retain strong data terms, while only their immediate unsupported neighbors may receive a small, capped transition correction. The update cannot propagate into a second ring, add faces, bridge separate components, or infer hidden anatomy. Local triangle-flip/collapse checks, the first-visible free-space rule, two-map vote, 45% occupancy cap, and watertight fallback remain intact. This is a more coherent local fit, not global surface completion or verified gaming/sculpting-grade reconstruction; maintained-character visual validation remains pending.
+> **Current baseline: v0.7.8.** The production mesh now fits validated observed-depth samples with a confidence-weighted, one-ring mesh-graph regularizer. A vertex must still face a genuine source camera, pass its mesh visibility buffer, and lie near a supported first-visible depth sample. Corrections are solved over existing triangle edges only; smoothing is suppressed across sharp normal changes and long edges. Measured vertices retain strong data terms, while only their immediate unsupported neighbors may receive a small, capped transition correction. The update cannot propagate into a second ring, add faces, bridge separate components, or infer hidden anatomy. Local triangle-flip/collapse checks, the first-visible free-space rule, two-map vote, 45% occupancy cap, and watertight fallback remain intact. This is a more coherent local fit, not global surface completion or verified gaming/sculpting-grade reconstruction; maintained-character visual validation remains pending.
 
 ## What it currently does
 
@@ -27,6 +27,12 @@
 - Processes photos in the browser; source images are never sent to a reconstruction server.
 
 ## v0.7.0 template-guided component profiles (experimental)
+
+### v0.7.8 measured volumetric arm and leg depth
+
+The v0.7.7 capture still showed narrow, sheet-like sleeves and lower limbs. Their front/back widths were contour-fitted, but the side silhouette supplied only a very small arm radius and the legs used a fixed fraction of the central body depth. v0.7.8 fits independent arm and leg depth tracks from genuine Right (90°) and Left (270°) silhouettes. The side-camera screen directions are used only to measure a shared unsigned radius; they never assign anatomical left/right identity. The arm depth remains partially embedded at the shoulder, while the legs retain their existing mirrored near/far stagger.
+
+The measured radii are bounded by target height and use conservative priors where side rows are missing. This changes the opt-in template proxy geometry only; the directional visual-hull default, mobile grid dimensions, smooth-union topology, and fallback behavior remain unchanged. Synthetic checks cover both side directions, connected sleeve/torso masks, measured lower-limb depth, and a watertight integrated output. The maintained character still needs a new multi-angle visual review.
 
 ### v0.7.7 asymmetric side-profile body fitting
 
@@ -106,7 +112,7 @@ The v0.6.6 release adds a one-ring graph-regularized depth-fit over the v0.6.4 f
 3. Enable **Unflatten CI and Deploy** in the Actions tab.
 4. Open the Pages URL after a successful workflow deployment.
 
-The active workflow has four dependent stages: Upload → Audit → Make Pages → Deploy Pages. The Upload stage validates and extracts direct-child ZIPs from `/uploads/`. Audit regenerates the raw URL index and runs the complete test suite before committing and cleaning up the ZIPs. Make Pages assembles the static site, then Deploy Pages publishes its `github-pages` artifact. If Upload or Audit fails, the original ZIP remains on `main`. If Pages packaging/deployment fails after the audit commit, use the primary workflow's `workflow_dispatch` retry rather than re-uploading the same ZIP.
+The active workflow has four dependent stages: Upload → Audit → Make Pages → Deploy Pages. Upload validates ZIPs and extracts them only inside its temporary Actions runner, then passes an expanded source snapshot to Audit. This extraction is not a repository commit: extracted files become visible on `main` only after Audit passes and commits them. If Upload or Audit fails, the original ZIP remains in `/uploads/` for retry. Make Pages assembles the audited source, then Deploy Pages publishes its `github-pages` artifact. If Pages packaging/deployment fails after the audit commit, use the primary workflow's `workflow_dispatch` retry rather than re-uploading the same ZIP.
 
 ## ZIP-only source updates
 

@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.7.7 · **Current production path:** corrected directional visual hull, guarded local depth, constrained yaw calibration, and graph-regularized observed-depth surface fitting. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. Measured vertices must face and be visible in a genuine source camera. Their normal-direction corrections are regularized only across immediate existing mesh edges with compatible normals and bounded edge lengths. Unmeasured direct neighbors may receive a small correction capped at 0.3 source voxels; no second-ring propagation, disconnected-component bridging, new faces, hidden-anatomy inference, or global surface completion is allowed. Local triangle-flip/collapse checks remain mandatory. Maintained-character visual validation remains mandatory.
+> **Application baseline:** v0.7.8 · **Current production path:** corrected directional visual hull, guarded local depth, constrained yaw calibration, and graph-regularized observed-depth surface fitting. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. Measured vertices must face and be visible in a genuine source camera. Their normal-direction corrections are regularized only across immediate existing mesh edges with compatible normals and bounded edge lengths. Unmeasured direct neighbors may receive a small correction capped at 0.3 source voxels; no second-ring propagation, disconnected-component bridging, new faces, hidden-anatomy inference, or global surface completion is allowed. Local triangle-flip/collapse checks remain mandatory. Maintained-character visual validation remains mandatory.
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages.
 
 ## Required reading order
@@ -9,8 +9,9 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 
 ## Architecture invariants
 
+- ZIP extraction is runner-local: the Upload job expands direct-child `/uploads/*.zip` archives into its temporary workspace and passes an extracted snapshot to Audit. The ZIP itself remains on `main` until the complete Audit passes; extracted source files become visible on `main` only after the Audit commit. A successful Upload job alone does not publish or commit extracted files.
 - Reconstruction is free and local in the visitor's browser. Never introduce a hosted image upload, AI generation service, paid inference, API key, required account, or backend.
-- The v0.7.5 Template-guided components selector remains opt-in; the directional visual-hull path remains the default. The current template is a browser-generated proxy, not a licensed pre-rigged humanoid asset.
+- The v0.7.8 Template-guided components selector remains opt-in; the directional visual-hull path remains the default. The current template is a browser-generated proxy, not a licensed pre-rigged humanoid asset.
 - Template profile measurements use only genuine views and a shared character-height scale. Mirrored photos must never be counted as independent observations.
 - The v0.7.1 fitter derives left/right sleeve and leg centerlines from detached front/back foreground runs. Correct the rear-view horizontal sign before combining observations; side views constrain depth but do not independently establish lateral limb identity.
 - The template proxy is one smooth-union signed-distance surface extracted with marching tetrahedra. Keep the head/neck/trunk/garment core continuous and blend contour-guided limbs, face, hands, and shoes into it; do not restore independent capped component shells.
@@ -18,9 +19,10 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - Template color projection must use the same right-handed horizontal transform as `projectHeightNormalizedPoint`: `X*cos(angle) + Z*sin(angle)`. Do not independently reverse the side-view Z sign; Right (90°) and Left (270°) must remain opposed consistently.
 - For template vertex colors, sample only foreground mask pixels using sub-pixel interpolation. Reject distant mask misses, blend compatible views in linear light around the strongest-facing camera, and reject conflicting colors; keep source sRGB in reconstruction arrays.
 - For template arms, front/back photos determine canonical left/right X tracks. Genuine 90°/270° side photos constrain only a bounded, unsigned silhouette half-depth; include the complete side foreground row when the sleeve touches the torso, and never require a detached side run. Do not infer anatomical left/right arms or front/back side sign from a profile image.
+- For template appendages, fit separate bounded side-depth radii for arms and legs from genuine 90° / 270° silhouettes. Side views constrain unsigned depth magnitude only; front/back views retain bilateral left/right identity. Keep the arm radius partially embedded at the shoulder, preserve the mirrored leg stagger, interpolate unsupported rows only, and retain bounded priors where side evidence is absent.
 - Keep the template face core shallow and mostly inside the measured head envelope; do not use a large forward-projecting ellipsoid as a substitute for facial landmarks or texture detail.
 - The template isosurface may cap only simple closed boundary loops of at most eight edges and a radius no greater than 4.5 grid cells. Leave larger or branched boundaries visible in diagnostics; never report a mesh as closed unless the post-repair indexed topology check passes.
-- The v0.7.5 proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas. Maintain the stable visual-hull fallback until maintained-character comparison verifies connected-side depth, shoulder placement, face envelope, and topology.
+- The v0.7.8 proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas. Maintain the stable visual-hull fallback until maintained-character comparison verifies side-depth appendages, shoulder placement, face envelope, and topology.
 - Template profile measurements use only genuine views and a shared character-height scale. Mirrored photos must never be counted as independent observations.
 - Preserve GitHub Pages compatibility: native HTML/CSS/JavaScript ES modules, no bundler or required local install.
 - Three.js handles the viewport and geometry export, not the reconstruction algorithm. It is loaded as a pinned ESM dependency from jsDelivr.
@@ -100,7 +102,7 @@ Never ask the user to paste source code or manually edit files. Keep the single 
 
 ## FILES TO DELETE
 
-- None in v0.7.7. Retired side-wrap and profile-fusion experiments remain isolated because their files and regression tests are still referenced by the audit; no path is safe to delete in this release.
+- None in v0.7.8. Retired side-wrap and profile-fusion experiments remain isolated because their files and regression tests are still referenced by the audit; no path is safe to delete in this release.
 
 ## Required close-out
 

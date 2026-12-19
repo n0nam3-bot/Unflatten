@@ -105,8 +105,8 @@ function synchronizeSourceModuleVersions() {
 function synchronizeReleaseLabels() {
   const htmlFile = 'index.html';
   let html = read(htmlFile);
-  html = html.replace(/(href="styles\.css\?v=)[^"]+(\")/, `$1${version}$2`);
-  html = html.replace(/(src="src\/ui\/app\.js\?v=)[^"]+(\")/, `$1${version}$2`);
+  html = html.replace(/(href="styles\.css\?v=)[^\"]+(\")/, `$1${version}$2`);
+  html = html.replace(/(src="src\/ui\/app\.js\?v=)[^\"]+(\")/, `$1${version}$2`);
   html = html.replace(/(BROWSER PREVIEW · v)\d+\.\d+\.\d+/, `$1${version}`);
   write(htmlFile, html);
 
@@ -121,16 +121,121 @@ function synchronizeReleaseLabels() {
   write(readmeFile, readme);
 }
 
+
+function makeTemplateQualityHandoffInvariantVersionAgnostic() {
+  const file = 'scripts/apply-template-quality.mjs';
+  let source = read(file);
+  const sentinel = "const limitationVersion = limitationMatch[1].split('.').map(Number);";
+  if (source.includes(sentinel)) {
+    console.log('✓ Template-quality Handoff proxy-version guard already supports newer releases.');
+    return;
+  }
+  const start = source.indexOf('  const limitations = ');
+  const end = source.indexOf('  const oldSideInvariant = ', start);
+  if (start < 0 || end < 0) {
+    throw new Error('Could not uniquely locate the template-quality Handoff proxy-version guard.');
+  }
+  const replacement = String.raw`  const limitations = /- The v(\d+\.\d+\.\d+) proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas\. Maintain the stable visual-hull fallback until [^\n]+\./;
+  const limitationMatch = source.match(limitations);
+  if (!limitationMatch) throw new Error('Could not locate template proxy limitations invariant.');
+  const limitationVersion = limitationMatch[1].split('.').map(Number);
+  if (limitationVersion[0] === 0 && limitationVersion[1] === 7 && limitationVersion[2] < 5) {
+    source = source.replace(limitations,
+      '- The v0.7.5 proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas. Maintain the stable visual-hull fallback until maintained-character comparison verifies connected-side depth, shoulder placement, face envelope, and topology.');
+  }
+`;
+  source = source.slice(0, start) + replacement + source.slice(end);
+  write(file, source);
+  console.log('✓ Repaired template-quality Handoff migration guard; current v0.7.x proxy versions are preserved on repeated preflight.');
+}
+
+function addProxyVersionRepeatabilityRegression() {
+  const file = 'tests/release-preflight.test.js';
+  let source = read(file);
+  const assertion = `    const initialProxyVersion = handoffInput.match(/^- The v(\\d+\\.\\d+\\.\\d+) proxy has no licensed base mesh,/m)?.[1];
+    const preparedProxyVersion = handoff.match(/^- The v(\\d+\\.\\d+\\.\\d+) proxy has no licensed base mesh,/m)?.[1];
+    assert.ok(initialProxyVersion, 'the source Handoff must contain its current template-proxy invariant');
+    assert.equal(preparedProxyVersion, initialProxyVersion,
+      'repeated release preparation must not downgrade the current template-proxy invariant');
+`;
+  if (source.includes('const initialProxyVersion = handoffInput.match(')) {
+    console.log('✓ Proxy-version repeatability regression already present.');
+    return;
+  }
+  const anchor = "    assert.ok(handoff.includes(`Application baseline:** v${packageVersion}`));\n";
+  const first = source.indexOf(anchor);
+  if (first < 0 || source.indexOf(anchor, first + anchor.length) >= 0) {
+    throw new Error('Could not uniquely locate the release-preflight Handoff assertion insertion point.');
+  }
+  source = source.slice(0, first + anchor.length) + assertion + source.slice(first + anchor.length);
+  write(file, source);
+  console.log('✓ Added regression asserting repeated preflight preserves the Handoff proxy version.');
+}
+
+function updateAuditExtractionDocumentation() {
+  const handoffFile = 'HANDOFF.md';
+  let handoff = read(handoffFile);
+  const invariant = '- ZIP extraction is runner-local: the Upload job expands direct-child `/uploads/*.zip` archives into its temporary workspace and passes an extracted snapshot to Audit. The ZIP itself remains on `main` until the complete Audit passes; extracted source files become visible on `main` only after the Audit commit. A successful Upload job alone does not publish or commit extracted files.';
+  if (!handoff.includes(invariant)) {
+    const marker = '- Reconstruction is free and local in the visitor\'s browser.';
+    if (!handoff.includes(marker)) throw new Error('Could not locate the Handoff architecture invariant insertion point.');
+    handoff = handoff.replace(marker, `${invariant}\n${marker}`);
+  }
+  handoff = handoff.replace('None in v0.7.7.', 'None in v0.7.8.');
+  write(handoffFile, handoff);
+
+  const readmeFile = 'README.md';
+  let readme = read(readmeFile);
+  const oldWorkflow = 'The active workflow has four dependent stages: Upload → Audit → Make Pages → Deploy Pages. The Upload stage validates and extracts direct-child ZIPs from `/uploads/`. Audit regenerates the raw URL index and runs the complete test suite before committing and cleaning up the ZIPs. Make Pages assembles the static site, then Deploy Pages publishes its `github-pages` artifact. If Upload or Audit fails, the original ZIP remains on `main`. If Pages packaging/deployment fails after the audit commit, use the primary workflow\'s `workflow_dispatch` retry rather than re-uploading the same ZIP.';
+  const newWorkflow = 'The active workflow has four dependent stages: Upload → Audit → Make Pages → Deploy Pages. Upload validates ZIPs and extracts them only inside its temporary Actions runner, then passes an expanded source snapshot to Audit. This extraction is not a repository commit: extracted files become visible on `main` only after Audit passes and commits them. If Upload or Audit fails, the original ZIP remains in `/uploads/` for retry. Make Pages assembles the audited source, then Deploy Pages publishes its `github-pages` artifact. If Pages packaging/deployment fails after the audit commit, use the primary workflow\'s `workflow_dispatch` retry rather than re-uploading the same ZIP.';
+  if (readme.includes(oldWorkflow)) readme = readme.replace(oldWorkflow, newWorkflow);
+  else if (!readme.includes('This extraction is not a repository commit:')) throw new Error('Could not locate README ZIP pipeline explanation.');
+  write(readmeFile, readme);
+
+  const roadmapFile = 'ROADMAP.md';
+  let roadmap = read(roadmapFile);
+  const section = `## Completed — v0.7.8 ZIP extraction persistence and repeatable audit-preflight repair
+
+- [x] Confirmed Upload validates and extracts ZIP contents successfully in its isolated Actions runner and transfers an expanded source snapshot to Audit.
+- [x] Clarified that extraction is temporary until Audit passes; failed audits leave the original ZIP in uploads/ and do not publish extracted source files to main.
+- [x] Made the template-quality Handoff migration guard preserve current and future proxy-version labels instead of assuming only v0.7.3/v0.7.4 wording.
+- [x] Added a release-preflight regression proving two preparation passes do not downgrade the Handoff proxy invariant.
+- [ ] Verify the repaired v0.7.8 ZIP pair completes the full GitHub Actions audit and Pages deployment.
+
+`;
+  if (!roadmap.includes('## Completed — v0.7.8 ZIP extraction persistence and repeatable audit-preflight repair')) {
+    const marker = '## Implemented — v0.7.7 asymmetric side-profile body fitting';
+    if (!roadmap.includes(marker)) throw new Error('Could not locate ROADMAP v0.7.7 insertion point.');
+    roadmap = roadmap.replace(marker, `${section}${marker}`);
+  }
+  write(roadmapFile, roadmap);
+
+  const pipelineFile = 'docs/reconstruction-pipeline.md';
+  let pipeline = read(pipelineFile);
+  const pipelineSection = `## ZIP upload and audit persistence semantics
+
+The Upload job validates and extracts each direct-child ZIP into its isolated GitHub Actions workspace, then packages the expanded repository snapshot and manifest as a short-lived artifact. This is a temporary runner operation, not a commit to main. The Audit job restores that snapshot, applies release preparation, regenerates the file index, and runs the full test suite. Only after every audit check passes does the workflow remove processed ZIPs and commit the extracted/updated repository tree. Therefore, a successful Upload stage followed by a failed Audit stage leaves the ZIP in uploads/ and does not show its expanded source files in the repository. The correct recovery is to upload a repair ZIP or rerun the pipeline with all required source archives still present; do not assume runner-local extracted files persisted.
+
+`;
+  if (!pipeline.includes('## ZIP upload and audit persistence semantics')) {
+    const marker = /^# Unflatten reconstruction pipeline — [^\n]+\n/m;
+    if (!marker.test(pipeline)) throw new Error('Could not locate reconstruction-pipeline title.');
+    pipeline = pipeline.replace(marker, (match) => `${match}${pipelineSection}`);
+  }
+  write(pipelineFile, pipeline);
+  console.log('✓ Updated Handoff, README, ROADMAP, and pipeline documentation with the runner-local ZIP extraction contract.');
+}
+
+makeTemplateQualityHandoffInvariantVersionAgnostic();
+addProxyVersionRepeatabilityRegression();
 updateAuditCore();
 removeRecoveryWorkflowInjectionFromLegacyPatcher();
 makeLegacyPreviewPatchRecognizePartAwareStatus();
 synchronizeSourceModuleVersions();
 synchronizeReleaseLabels();
 
-// The side-wrap experiment was retired by v0.6.0 and removed from both the
-// reconstructor and viewer. Do not run its old patcher against that newer tree:
-// it would reinsert the overlay and then fail while trying to patch obsolete
-// viewer cleanup code. Keep compatibility for any older tree that still has it.
+// The side-wrap experiment was retired from production; retain only the
+// compatibility patch for older snapshots that still contain its overlay.
 const reconstructorSource = read('src/core/reconstructor.js');
 const viewerSource = read('src/ui/app.js');
 const sideWrapStillActive = reconstructorSource.includes('buildFrontCenteredSideWrap')
@@ -146,12 +251,8 @@ await import('./apply-part-aware-reconstruction.mjs');
 await import('./apply-visible-surface-projection.mjs');
 await import('./apply-depth-free-space-carving.mjs');
 
-// The v0.7.0, v0.7.1, and v0.7.2 template patchers are migration steps for
-// older source snapshots. Re-running them against the already-unified v0.7.2
-// tree after cache-version synchronization is unsafe: the v0.7.0 patcher
-// searches for a literal v0.7.2 import after it has already become v0.7.3,
-// while the v0.7.2 patcher deliberately refuses package versions other than
-// 0.7.2. v0.7.3 and later use the additive template-quality patch below.
+// The v0.7.0–v0.7.2 patchers are one-time migrations. Later releases preserve
+// their audited unified-surface implementation and use additive quality patches.
 if (/^0\.7\.(?:3|4|5|6|[7-9]|\d{2,})$/.test(version)) {
   const appSource = read('src/ui/app.js');
   const templateSource = read('src/core/template-fitting.js');
@@ -171,7 +272,7 @@ if (/^0\.7\.(?:3|4|5|6|[7-9]|\d{2,})$/.test(version)) {
     || !testsSource.includes('cappedLoopCount'))) {
     throw new Error(`v${version} expects side-fitted arm depth and tiny-boundary-loop regressions; refusing an incomplete template release.`);
   }
-  if (['0.7.5', '0.7.6'].includes(version) && (!templateSource.includes("side silhouette's half-depth")
+  if (['0.7.5', '0.7.6', '0.7.7', '0.7.8'].includes(version) && (!templateSource.includes("side silhouette's half-depth")
     || !templateSource.includes('faceCore: { center: faceCenter, radii: faceRadii }')
     || !testsSource.includes('connected side silhouettes must provide arm-depth support')
     || !testsSource.includes('face proxy depth must stay close to the head envelope'))) {
@@ -185,5 +286,15 @@ if (/^0\.7\.(?:3|4|5|6|[7-9]|\d{2,})$/.test(version)) {
 }
 await import('./apply-template-quality.mjs');
 await import('./apply-v076.mjs');
-await import('./apply-v077.mjs');
-console.log(`✓ Audit preflight prepared: dynamic v${JSON.parse(read('package.json')).version} cache checks; part-aware, visible-surface, free-space, unified-template, foreground-safe colors, connected-side silhouette depth, consistent camera projection, and asymmetric side-profile geometry applied.`);
+if (['0.7.5', '0.7.6', '0.7.7'].includes(version)) {
+  await import('./apply-v077.mjs');
+} else {
+  console.log(`✓ Skipped superseded v0.7.7 side-profile migration patcher (audit baseline ${version}).`);
+}
+if (['0.7.5', '0.7.6', '0.7.7', '0.7.8'].includes(version)) {
+  await import('./apply-v078.mjs');
+} else {
+  console.log(`✓ Skipped v0.7.8 appendage-depth migration patcher (audit baseline ${version}).`);
+}
+updateAuditExtractionDocumentation();
+console.log(`✓ Audit preflight prepared: dynamic v${JSON.parse(read('package.json')).version} cache checks; part-aware, visible-surface, free-space, unified-template, foreground-safe colors, connected-side silhouette depth, consistent camera projection, asymmetric side-profile geometry, and side-view limb volume fitting applied when required.`);

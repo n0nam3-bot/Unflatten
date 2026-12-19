@@ -248,10 +248,10 @@ function buildSideTrack(views, part, worldSide, targetHeight, sampleCount) {
 
 
 /**
- * Fit shared arm-depth magnitude from genuine side photographs. Side images
- * may contain one continuous torso/sleeve run, so use the full silhouette
- * envelope rather than requiring a detached component. The estimate is
- * unsigned and shared by both arms; only front/back images establish left/right.
+ * Fit bounded appendage depth radii from genuine side photographs. Arm and leg
+ * calls use separate height intervals and independent radius bounds. A sleeve
+ * touching the torso remains valid complete-envelope evidence; the side views
+ * provide unsigned depth magnitude while front/back views retain left/right identity.
  */
 function buildFrontDepthTrack(views, part, targetHeight, sampleCount) {
   const start = part === 'arm' ? 0.29 : 0.585;
@@ -293,10 +293,17 @@ function buildFrontDepthTrack(views, part, targetHeight, sampleCount) {
       // Place both arms in a shared anterior plane, partially embedded in the
       // torso envelope. Depth magnitude comes from the actual side silhouette;
       // front/back contours remain the sole source of bilateral X identity.
-      const centerZ = clamp(silhouetteHalfDepth * 0.45,
-        targetHeight * 0.025, targetHeight * 0.08);
-      const radiusZ = clamp(silhouetteHalfDepth * 0.16,
-        targetHeight * 0.010, targetHeight * 0.028);
+      // The v0.7.7 radius multiplier left sleeves and calves almost planar:
+      // it frequently collapsed to the minimum clamp despite valid side data.
+      // Use separate, bounded volumetric radii for the two appendage regions.
+      // The side camera still supplies magnitude only, never left/right identity.
+      const centerZ = part === 'arm'
+        ? clamp(silhouetteHalfDepth * 0.36, targetHeight * 0.018, targetHeight * 0.065)
+        : 0;
+      const radiusFactor = part === 'arm' ? 0.34 : 0.36;
+      const radiusMinimum = part === 'arm' ? targetHeight * 0.020 : targetHeight * 0.022;
+      const radiusMaximum = part === 'arm' ? targetHeight * 0.040 : targetHeight * 0.042;
+      const radiusZ = clamp(silhouetteHalfDepth * radiusFactor, radiusMinimum, radiusMaximum);
       centerValues[index] = Number.isFinite(centerValues[index])
         ? median([centerValues[index], centerZ]) : centerZ;
       radiusValues[index] = Number.isFinite(radiusValues[index])
@@ -305,9 +312,9 @@ function buildFrontDepthTrack(views, part, targetHeight, sampleCount) {
     }
   }
 
-  const centers = interpolateSeries(centerValues, targetHeight * 0.072);
-  const radii = interpolateSeries(radiusValues, targetHeight * 0.018).map((value) =>
-    clamp(value, 0.012, 0.04)
+  const centers = interpolateSeries(centerValues, targetHeight * (part === 'arm' ? 0.060 : 0));
+  const radii = interpolateSeries(radiusValues, targetHeight * (part === 'arm' ? 0.030 : 0.032)).map((value) =>
+    clamp(value, targetHeight * 0.018, targetHeight * 0.042)
   );
   const support = observations.map((count) => count > 0 ? 1 : 0);
   return {
@@ -344,14 +351,17 @@ export function fitContourComponentTracks(inputViews, options = {}) {
     right: buildSideTrack(views, 'leg', 1, targetHeight, sampleCount)
   };
   const armDepth = buildFrontDepthTrack(views, 'arm', targetHeight, sampleCount);
+  const legDepth = buildFrontDepthTrack(views, 'leg', targetHeight, sampleCount);
   return {
     arms,
     legs,
     armDepth,
+    legDepth,
     sampleCount,
     supportedArmSamples: arms.left.supportedSamples + arms.right.supportedSamples,
     supportedLegSamples: legs.left.supportedSamples + legs.right.supportedSamples,
     supportedArmDepthSamples: armDepth.supportedSamples,
+    supportedLegDepthSamples: legDepth.supportedSamples,
     genuineCardinalViews: views.filter((view) => {
       const angle = view.angleDegrees;
       return Math.min(Math.abs(angle), Math.abs(angle - 180), Math.abs(angle - 360)) <= 2;
@@ -973,7 +983,14 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
         const attach = 0.62 + 0.38 * smoothStep(0.555, 0.645, t);
         return Math.max(0.014, measured * attach);
       },
-      rz: (p) => Math.max(0.018, Math.min(0.068, p.depth * 0.27)),
+      rz: (p, t) => {
+        const depthTrack = tracks.legDepth;
+        const clampedT = clamp(t, depthTrack.start, depthTrack.end);
+        const support = sampleContourTrack(depthTrack, clampedT, 'support');
+        const measured = sampleContourTrack(depthTrack, clampedT, 'radiusZ');
+        const prior = p.depth * 0.30;
+        return Math.max(0.020, Math.min(0.078, prior * (1 - support) + measured * support));
+      },
       cx: (p, t) => sampleContourTrack(track, clamp(t, track.start, track.end), 'centerX'),
       cz: (p) => (side === 'left' ? -1 : 1) * Math.max(0.018, p.depth * 0.17)
     };
@@ -1366,9 +1383,10 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         sampledPoints: surface.gridSampleCount,
         activeCells: surface.activeCellCount,
         smoothUnionRadius: 0.024,
-        armBlend: 'side-silhouette-depth-and-extended-shoulder-taper',
-        legBlend: 'left-right-depth-stagger-and-extended-hip-taper',
+        armBlend: 'measured-side-depth-volume-and-extended-shoulder-taper',
+        legBlend: 'measured-side-depth-with-left-right-stagger-and-extended-hip-taper',
         armDepthSamples: tracks.supportedArmDepthSamples,
+        legDepthSamples: tracks.supportedLegDepthSamples,
         shoulderBlend: 'broad-at-deltoid-tapering-through-upper-arm',
         hipBlend: 'broad-at-hip-tapering-through-upper-thigh',
         boundaryCappedLoops: surface.boundaryCappedLoopCount,
@@ -1393,6 +1411,7 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         supportedArmSamples: tracks.supportedArmSamples,
         supportedLegSamples: tracks.supportedLegSamples,
         supportedArmDepthSamples: tracks.supportedArmDepthSamples,
+        supportedLegDepthSamples: tracks.supportedLegDepthSamples,
         sideProfileSections: fitted.sideProfileDiagnostics.supportedSections,
         sideProfileViews: fitted.sideProfileDiagnostics.contributingViewCount,
         leftArmSamples: tracks.arms.left.supportedSamples,

@@ -64,6 +64,11 @@ export function runReleasePreflightTests() {
     assert.ok(readme.includes(`Current baseline: v${packageVersion}.`));
     assert.ok(roadmap.includes(`Current application baseline:** ` + '`v' + packageVersion + '`'));
     assert.ok(handoff.includes(`Application baseline:** v${packageVersion}`));
+    const initialProxyVersion = handoffInput.match(/^- The v(\d+\.\d+\.\d+) proxy has no licensed base mesh,/m)?.[1];
+    const preparedProxyVersion = handoff.match(/^- The v(\d+\.\d+\.\d+) proxy has no licensed base mesh,/m)?.[1];
+    assert.ok(initialProxyVersion, 'the source Handoff must contain its current template-proxy invariant');
+    assert.equal(preparedProxyVersion, initialProxyVersion,
+      'repeated release preparation must not downgrade the current template-proxy invariant');
     assert.ok(roadmap.includes(roadmapCapability),
       'preflight patchers must preserve the newer roadmap capability summary');
     assert.ok(handoff.includes(handoffCapability),
@@ -103,6 +108,19 @@ export function runReleasePreflightTests() {
       'surface-refinement tests must prove occluded geometry is not dragged onto a visible surface');
     assert.ok(surfaceRefinementTests.includes('next unsupported ring must remain exactly anchored'),
       'mesh graph fitting must not propagate beyond one edge-connected neighbor ring');
+    const templateFitting = fs.readFileSync(path.join(temporaryRoot, 'src/core/template-fitting.js'), 'utf8');
+    const templateTests = fs.readFileSync(path.join(temporaryRoot, 'tests/template-fitting.test.js'), 'utf8');
+    assert.ok(templateFitting.includes("const legDepth = buildFrontDepthTrack(views, 'leg', targetHeight, sampleCount)"),
+      'release preparation must preserve the independent measured lower-limb depth track');
+    assert.ok(templateFitting.includes('supportedLegDepthSamples'),
+      'release preparation must preserve lower-limb depth diagnostics');
+    assert.ok(templateTests.includes('side-supported lower limbs must use measured depth'),
+      'the limb-depth patch must retain its volumetric side-profile regression');
+    assert.ok(templateTests.includes('connected sleeve/torso masks must still produce a rounded arm-depth envelope'),
+      'connected side masks must retain volumetric sleeve coverage');
+    assert.ok(firstPrepare.includes('side-view limb volume fitting applied')
+      || secondPrepare.includes('side-view limb volume fitting applied'),
+    'release preparation must invoke the v0.7.8 limb-depth patcher');
     assert.ok(firstPrepare.includes('guarded pair-local depth') || secondPrepare.includes('guarded pair-local depth'));
     assert.ok(firstLegacy.includes('Preserved existing color-consensus')
       || secondLegacy.includes('Preserved existing color-consensus'));
@@ -116,6 +134,7 @@ export function runReleasePreflightTests() {
       preservedFirstVisibleFreeSpaceSemantics: true,
       preservedObservedDepthSurfaceRefinement: true,
       preservedMeshGraphRegularization: true,
+      preservedTemplateLimbDepth: true,
       releaseLabelsSynchronized: true
     };
   } finally {

@@ -1,4 +1,16 @@
-# Unflatten reconstruction pipeline — 0.7.7
+# Unflatten reconstruction pipeline — 0.7.8
+## ZIP upload and audit persistence semantics
+
+The Upload job validates and extracts each direct-child ZIP into its isolated GitHub Actions workspace, then packages the expanded repository snapshot and manifest as a short-lived artifact. This is a temporary runner operation, not a commit to main. The Audit job restores that snapshot, applies release preparation, regenerates the file index, and runs the full test suite. Only after every audit check passes does the workflow remove processed ZIPs and commit the extracted/updated repository tree. Therefore, a successful Upload stage followed by a failed Audit stage leaves the ZIP in uploads/ and does not show its expanded source files in the repository. The correct recovery is to upload a repair ZIP or rerun the pipeline with all required source archives still present; do not assume runner-local extracted files persisted.
+
+## v0.7.8: measured volumetric arm and leg depth
+
+The v0.7.7 maintained-character screenshot still showed narrow sleeves and lower limbs. The front/back contour tracks supplied lateral radii, but side-derived arm depth used only 16% of the complete silhouette half-depth and was commonly clamped to its minimum. Lower limbs used a fixed 27% of the core depth radius, so the side photos did not independently shape their cross-sections. v0.7.8 raises the bounded measured sleeve-depth contribution and builds a separate lower-limb depth track from the genuine 90° / 270° rows. Both opposed camera directions are converted into unsigned depth magnitude before combination. A side image never assigns a named left/right limb.
+
+For each sampled height, the fitter takes the robust median of a three-row band and the complete side foreground envelope, then converts pixel extent into target-height units. Arm and leg multipliers and maximum radii are independent; arm centres remain a small positive anterior offset so the sleeves intersect the shoulder/body, while legs preserve their existing opposite depth stagger. Missing side evidence falls back to the existing bounded body-depth prior. The field remains one smooth-union SDF on the same mobile/desktop grid, with the same marching-tetrahedra extraction and topology checks.
+
+This is a controlled volumetric thickness correction, not semantic arm separation, joint articulation, hidden-anatomy recovery, or a rig. Connected side masks remain valid evidence but cannot distinguish a sleeve from an overlapping torso. Synthetic tests cover both side camera labels, arm/leg support, connected masks, bounded radii, and closed integrated geometry; the maintained output still needs visual review.
+
 ## v0.7.7: asymmetric side-profile body fitting
 
 The v0.7.6 maintained-character export still showed a front-dominated proxy. The template path measured one centred half-depth per height row, which discarded the profile's fore/aft offset: the face extends anteriorly while hair and clothing can extend posteriorly. v0.7.7 samples the central foreground run in each genuine 90° and 270° side silhouette at every normalized height. The Right camera maps increasing image X to canonical +Z; the Left camera maps decreasing image X to the same +Z. Left/right observations are combined only after this sign correction, so their results do not depend on upload order.

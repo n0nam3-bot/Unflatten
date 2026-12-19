@@ -214,6 +214,16 @@ export async function runTemplateFittingTests() {
   'rear-camera image mirroring must preserve canonical character left/right assignment');
   assert.ok(contourTracks.supportedArmDepthSamples > 8,
     'genuine side silhouettes should constrain the fore/aft arm placement');
+  assert.ok(contourTracks.supportedLegDepthSamples > 8,
+    'genuine side silhouettes should also constrain the lower-limb depth profile');
+  const supportedArmDepthRadii = contourTracks.armDepth.points
+    .filter((point) => point.observations > 0).map((point) => point.radiusZ);
+  const supportedLegDepthRadii = contourTracks.legDepth.points
+    .filter((point) => point.observations > 0).map((point) => point.radiusZ);
+  assert.ok(supportedArmDepthRadii.length > 8 && Math.max(...supportedArmDepthRadii) >= 0.068,
+    'side-supported sleeves must receive a genuinely volumetric, bounded depth radius');
+  assert.ok(supportedLegDepthRadii.length > 8 && Math.max(...supportedLegDepthRadii) >= 0.050,
+    'side-supported lower limbs must use measured depth instead of a thin fixed fraction');
   const supportedDepthPoints = contourTracks.armDepth.points.filter((point) => point.observations > 0);
   assert.ok(supportedDepthPoints.length > 8
     && supportedDepthPoints.every((point) => point.centerZ > 0 && point.centerZ < 1.8 * 0.12),
@@ -239,6 +249,9 @@ export async function runTemplateFittingTests() {
     'connected side silhouettes must provide arm-depth support without a detached sleeve run');
   assert.ok(connectedSideTracks.armDepth.points.some((point) => point.observations > 0 && point.centerZ > 0),
     'connected side silhouettes must produce a positive, measured anterior arm-depth track');
+  assert.ok(Math.max(...connectedSideTracks.armDepth.points.filter((point) => point.observations > 0)
+    .map((point) => point.radiusZ)) >= 0.068,
+  'connected sleeve/torso masks must still produce a rounded arm-depth envelope');
 
   // Template photo projection must share the same right-handed horizontal
   // transform as projectHeightNormalizedPoint: X*cos(theta) + Z*sin(theta).
@@ -374,8 +387,8 @@ export async function runTemplateFittingTests() {
     assert.equal(mesh.surfaceDiagnostics.nonManifoldEdgeCount, 0);
     assert.equal(mesh.surfaceMethod, 'smooth-union-sdf-marching-tetrahedra');
     assert.ok(mesh.surfaceDiagnostics.implicitGrid.activeCells > 0);
-    assert.equal(mesh.surfaceDiagnostics.implicitGrid.armBlend, 'side-silhouette-depth-and-extended-shoulder-taper');
-    assert.equal(mesh.surfaceDiagnostics.implicitGrid.legBlend, 'left-right-depth-stagger-and-extended-hip-taper');
+    assert.equal(mesh.surfaceDiagnostics.implicitGrid.armBlend, 'measured-side-depth-volume-and-extended-shoulder-taper');
+    assert.equal(mesh.surfaceDiagnostics.implicitGrid.legBlend, 'measured-side-depth-with-left-right-stagger-and-extended-hip-taper');
     assert.equal(mesh.surfaceDiagnostics.implicitGrid.shoulderBlend, 'broad-at-deltoid-tapering-through-upper-arm');
     assert.equal(mesh.surfaceDiagnostics.implicitGrid.hipBlend, 'broad-at-hip-tapering-through-upper-thigh');
     assert.ok(mesh.templateFit.faceCore.radii[2] > 0
@@ -395,6 +408,8 @@ export async function runTemplateFittingTests() {
       resolution: 96, profileSamples: 36
     });
     assert.ok(contourMesh.surfaceDiagnostics.implicitGrid.armDepthSamples >= 8, 'side-image depth measurements must reach generated geometry');
+    assert.ok(contourMesh.surfaceDiagnostics.implicitGrid.legDepthSamples >= 8,
+      'measured leg depth must reach the generated lower-limb geometry');
     assert.ok(contourMesh.templateFit.faceCore.radii[2] > 0 && contourMesh.templateFit.faceCore.radii[2] < fitted.profiles[6].depth * 0.5,
       'four-cardinal face core must remain close to the fitted head envelope');
     assert.equal(contourMesh.templateFit.contourDiagnostics.genuineCardinalViews, 2);
@@ -425,6 +440,7 @@ export async function runTemplateFittingTests() {
       armSamples: contourMesh.templateFit.contourDiagnostics.supportedArmSamples,
       legSamples: contourMesh.templateFit.contourDiagnostics.supportedLegSamples,
       armDepthSamples: contourTracks.supportedArmDepthSamples,
+      legDepthSamples: contourTracks.supportedLegDepthSamples,
       connectedSideArmDepthSamples: connectedSideTracks.supportedArmDepthSamples,
       repairedBoundaryLoops: openTetra.cappedLoopCount,
       vertices: mesh.vertexCount,

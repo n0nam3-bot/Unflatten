@@ -56,7 +56,8 @@ const diagnosticsBlock = `  if (mesh.templateFit?.active) {
         + mesh.templateFit.profileSamples + ' height sections · '
         + 'measured contours: arms ' + (contours.supportedArmSamples || 0)
         + ' / legs ' + (contours.supportedLegSamples || 0)
-        + ' · connected side-depth rows ' + depthFit + ' · '
+        + ' · limb depth rows arms ' + depthFit + ' / legs '
+        + (contours.supportedLegDepthSamples || 0) + ' · '
         + (mesh.templateFit.isUnifiedSurface ? 'one connected component' : 'multiple components') + ' · '
         + topologyText + ' · capped tiny loops ' + repairedLoops + ' · '
         + 'color coverage ' + colorCoverage + '% · ' + mesh.vertexCount.toLocaleString() + ' vertices';
@@ -250,9 +251,11 @@ function updateHandoff() {
   source = source.replace(/(> \*\*Application baseline:\*\* v)\d+\.\d+\.\d+/, `$1${VERSION}`);
   source = source.replace(/- The v0\.7\.[34] Template-guided components selector remains opt-in;/,
     '- The v0.7.5 Template-guided components selector remains opt-in;');
-  const limitations = /- The v0\.7\.[34] proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas\. Maintain the stable visual-hull fallback until [^\n]+\./;
-  if (!source.includes('- The v0.7.5 proxy has no licensed base mesh,')) {
-    if (!limitations.test(source)) throw new Error('Could not locate template proxy limitations invariant.');
+  const limitations = /- The v(\d+\.\d+\.\d+) proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas\. Maintain the stable visual-hull fallback until [^\n]+\./;
+  const limitationMatch = source.match(limitations);
+  if (!limitationMatch) throw new Error('Could not locate template proxy limitations invariant.');
+  const limitationVersion = limitationMatch[1].split('.').map(Number);
+  if (limitationVersion[0] === 0 && limitationVersion[1] === 7 && limitationVersion[2] < 5) {
     source = source.replace(limitations,
       '- The v0.7.5 proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas. Maintain the stable visual-hull fallback until maintained-character comparison verifies connected-side depth, shoulder placement, face envelope, and topology.');
   }
