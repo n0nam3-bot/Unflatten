@@ -1,4 +1,10 @@
-# Unflatten reconstruction pipeline — 0.7.2
+# Unflatten reconstruction pipeline — 0.7.3
+## v0.7.3: foreground-safe color projection and local joint blending
+
+The next maintained-character review found that the unified surface improved the silhouette but the nearest-pixel color picker still produced jagged/blurred boundaries. The template projector now bilinearly samples only mask-valid foreground texels, renormalizes partial foreground coverage, allows only a two-pixel registration fallback, and rejects samples farther outside the mask. Candidate camera samples are compared in linear light against the strongest-facing view; incompatible samples are discarded instead of creating ghosted face/hair/clothing colors. Reconstruction colors remain source sRGB.
+
+Smooth-union blend strength is highest only around proximal shoulder and hip attachment zones, then tapers to a narrow union down the sleeves and legs. The viewer distinguishes one connected component from a watertight manifold and reports boundary, non-manifold, degenerate-triangle, and color-coverage counts. These changes are still a procedural proxy experiment. The maintained-photo crown, face, clothing seams, side silhouette, and rear surface have not yet been visually accepted.
+
 ## v0.7.2: unified smooth-union implicit surface
 
 The v0.7.1 browser capture showed that twelve individually closed lofts still intersected as visible seams. v0.7.2 now evaluates one signed-distance field from the measured body profile, the contour-fitted arms and legs, a shallow face core, hand volumes, and footwear volumes. Smooth-min blending joins overlapping regions before surface extraction, so the neck/shoulder, sleeves/torso, waist, and skirt/thigh junctions no longer depend on independently capped shells.

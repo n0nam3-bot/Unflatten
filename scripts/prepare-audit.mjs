@@ -145,7 +145,30 @@ if (sideWrapStillActive) {
 await import('./apply-part-aware-reconstruction.mjs');
 await import('./apply-visible-surface-projection.mjs');
 await import('./apply-depth-free-space-carving.mjs');
-await import('./apply-template-guided.mjs');
-await import('./apply-template-improvements.mjs');
-await import('./apply-template-union.mjs');
-console.log(`✓ Audit preflight prepared: dynamic v${version} cache checks; part-aware, visible-surface, free-space, template-guided contour fit, and unified smooth-union surface applied.`);
+
+// The v0.7.0, v0.7.1, and v0.7.2 template patchers are migration steps for
+// older source snapshots. Re-running them against the already-unified v0.7.2
+// tree after cache-version synchronization is unsafe: the v0.7.0 patcher
+// searches for a literal v0.7.2 import after it has already become v0.7.3,
+// while the v0.7.2 patcher deliberately refuses package versions other than
+// 0.7.2. v0.7.3 only needs the additive quality patch below.
+if (version === '0.7.3') {
+  const appSource = read('src/ui/app.js');
+  const templateSource = read('src/core/template-fitting.js');
+  const htmlSource = read('index.html');
+  const testsSource = read('tests/template-fitting.test.js');
+  const templateBaselinePresent = appSource.includes('reconstructTemplateGuidedMesh')
+    && templateSource.includes('buildSmoothUnionSurface')
+    && htmlSource.includes('aria-label="Reconstruction method"')
+    && testsSource.includes('runTemplateFittingTests');
+  if (!templateBaselinePresent) {
+    throw new Error('v0.7.3 expects the audited v0.7.2 unified-template baseline; refusing to skip required migration patchers.');
+  }
+  console.log('✓ Skipped superseded v0.7.0–v0.7.2 template migration patchers; verified the unified-template baseline.');
+} else {
+  await import('./apply-template-guided.mjs');
+  await import('./apply-template-improvements.mjs');
+  await import('./apply-template-union.mjs');
+}
+await import('./apply-template-quality.mjs');
+console.log(`✓ Audit preflight prepared: dynamic v${version} cache checks; part-aware, visible-surface, free-space, unified-template, foreground-safe colors, and local joint transitions applied.`);

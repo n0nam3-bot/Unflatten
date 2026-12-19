@@ -2,7 +2,19 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.7.2` — replaces independent observed-depth vertex nudges with a confidence-weighted one-ring mesh-graph solve. Direct depth constraints still require front-facing, camera-visible existing vertices and nearby validated measurements. Corrections are regularized only over short existing triangle edges with compatible normals; the immediate unsupported neighbor ring can move by at most 0.3 source voxels, and no second-ring propagation is allowed. Disconnected components and sharp normal transitions are not joined. The v0.6.5 local triangle-preservation guard and the v0.6.4 first-visible free-space rule / two-map vote / 45% cap / watertight rollback remain active; the v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. This is local connected-mesh fitting, not global TSDF completion or a learned shape prior. Maintained-character visual validation remains pending.
+**Current application baseline:** `v0.7.3` — replaces independent observed-depth vertex nudges with a confidence-weighted one-ring mesh-graph solve. Direct depth constraints still require front-facing, camera-visible existing vertices and nearby validated measurements. Corrections are regularized only over short existing triangle edges with compatible normals; the immediate unsupported neighbor ring can move by at most 0.3 source voxels, and no second-ring propagation is allowed. Disconnected components and sharp normal transitions are not joined. The v0.6.5 local triangle-preservation guard and the v0.6.4 first-visible free-space rule / two-map vote / 45% cap / watertight rollback remain active; the v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. This is local connected-mesh fitting, not global TSDF completion or a learned shape prior. Maintained-character visual validation remains pending.
+
+## Implemented — v0.7.3 foreground-safe color projection and joint transitions (synthetic validation passed; maintained-character review pending)
+
+- [x] Replace nearest-pixel color pickup with masked bilinear interpolation that renormalizes only valid foreground taps.
+- [x] Reject projected color samples that fall more than two source pixels outside the foreground mask.
+- [x] Blend compatible camera samples in linear light around the strongest-facing view and reject conflicting colors to reduce texture ghosting.
+- [x] Restrict the strongest smooth-union blend to proximal shoulder and hip attachment zones so sleeves and lower legs retain clearer separation.
+- [x] Report connected-component count, boundary edges, non-manifold edges, degenerate faces, and projected-color coverage in the viewer.
+- [x] Add regressions for sub-pixel sampling, background-color exclusion, distant-mask rejection, and closed synthetic topology.
+- [ ] Verify crown/hairline detail, face readability, sleeves, skirt hem, side silhouette, and rear appearance on the maintained four-photo character capture.
+- [ ] Replace vertex colors with a real multi-view texture atlas and part-aware UV projection; no UV coordinates are created by this release.
+- [ ] Replace the procedural silhouette proxy with a verified licensed deformable base mesh and skeletal rig when one is available.
 
 ## Implemented — v0.7.2 unified smooth-union surface (synthetic topology validation passed; maintained-character review pending)
 

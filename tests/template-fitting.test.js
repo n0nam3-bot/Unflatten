@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { fitTemplateProfiles, fitContourComponentTracks, reconstructTemplateGuidedMesh } from '../src/core/template-fitting.js';
+import { fitTemplateProfiles, fitContourComponentTracks, sampleTemplateViewColor, reconstructTemplateGuidedMesh } from '../src/core/template-fitting.js';
 
 function makeView(angleDegrees, halfWidth, color) {
   const width = 128;
@@ -121,6 +121,45 @@ export async function runTemplateFittingTests() {
   assert.ok(fitted.dimensions.width > fitted.dimensions.depth, 'front width should exceed side depth for the test subject');
   assert.ok(fitted.profiles.every((item) => item.width > 0 && item.depth > 0));
 
+  // Foreground-only sub-pixel projection should interpolate colors smoothly
+  // without importing transparent/background taps at a silhouette boundary.
+  const gradientView = { ...views[0], templateCenterX: 64,
+    pixels: new Uint8ClampedArray(128 * 160 * 4) };
+  for (let y = 0; y < gradientView.height; y += 1) {
+    for (let x = 0; x < gradientView.width; x += 1) {
+      const offset = (y * gradientView.width + x) * 4;
+      gradientView.pixels[offset] = Math.round(x * 1.5);
+      gradientView.pixels[offset + 1] = Math.round(y * 1.2);
+      gradientView.pixels[offset + 2] = 50;
+      gradientView.pixels[offset + 3] = 255;
+    }
+  }
+  const projected = sampleTemplateViewColor([gradientView],
+    [(0.5 * 1.8) / gradientView.bounds.height,
+      (0.5 - 66.5 / gradientView.bounds.height) * 1.8, 0], [0, 0, 1], 1.8);
+  assert.ok(projected, 'a correctly projected foreground sample should be available');
+  assert.ok(Math.abs(projected[0] - (64.5 * 1.5 / 255)) < 0.01,
+    'sub-pixel red sampling should use bilinear interpolation');
+  assert.ok(Math.abs(projected[1] - (80.5 * 1.2 / 255)) < 0.01,
+    'sub-pixel green sampling should use bilinear interpolation');
+
+  const edgeView = { ...gradientView, mask: new Uint8Array(128 * 160) };
+  edgeView.mask[80 * 128 + 64] = 1;
+  for (let pixel = 0; pixel < 128 * 160; pixel += 1) {
+    edgeView.pixels[pixel * 4] = 255;
+    edgeView.pixels[pixel * 4 + 1] = 0;
+    edgeView.pixels[pixel * 4 + 2] = 0;
+  }
+  const edgeColor = sampleTemplateViewColor([edgeView],
+    [(0.5 * 1.8) / edgeView.bounds.height,
+      (0.5 - 66 / edgeView.bounds.height) * 1.8, 0], [0, 0, 1], 1.8);
+  assert.ok(edgeColor && edgeColor[0] > 0.98 && edgeColor[1] < 0.01,
+    'masked bilinear sampling must not blend background pixels across the silhouette edge');
+  const distantColor = sampleTemplateViewColor([edgeView],
+    [(4 * 1.8) / edgeView.bounds.height,
+      (0.5 - 66 / edgeView.bounds.height) * 1.8, 0], [0, 0, 1], 1.8);
+  assert.equal(distantColor, null, 'color projection must reject pixels more than two pixels outside the mask');
+
   const fourCardinalViews = [
     makeContourView(0, [180, 145, 135]),
     makeContourView(90, [55, 60, 70]),
@@ -175,6 +214,9 @@ export async function runTemplateFittingTests() {
     assert.equal(mesh.surfaceDiagnostics.nonManifoldEdgeCount, 0);
     assert.equal(mesh.surfaceMethod, 'smooth-union-sdf-marching-tetrahedra');
     assert.ok(mesh.surfaceDiagnostics.implicitGrid.activeCells > 0);
+    assert.equal(mesh.surfaceDiagnostics.implicitGrid.armBlend, 'proximal-shoulder-only');
+    assert.equal(mesh.surfaceDiagnostics.implicitGrid.legBlend, 'proximal-hip-only');
+    assert.equal(mesh.surfaceDiagnostics.implicitGrid.colorProjection, 'masked-bilinear-linear-light-consensus');
     const [gridX, gridY, gridZ] = mesh.surfaceDiagnostics.implicitGrid.dimensions;
     assert.ok(gridX <= 116 && gridY <= 264 && gridZ <= 86,
       'implicit surface sampling must stay inside the mobile/desktop memory bounds');

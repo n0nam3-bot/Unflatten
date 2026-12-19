@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.7.2';
-import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.7.2';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.7.2';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.7.2';
-import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.7.2';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.7.3';
+import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.7.3';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.7.3';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.7.3';
+import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.7.3';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -18,7 +18,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.7.2';
+} from '../utils/photo-collection.js?v=0.7.3';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -157,18 +157,25 @@ function showMesh(mesh) {
       : ' Global turntable yaw calibration withheld · ' + (calibration.reason || 'insufficient independent angle evidence');
   }
   if (mesh.templateFit?.active) {
-    elements.modelState.textContent = 'UNIFIED CONTOUR PROXY';
+    elements.modelState.textContent = 'UNIFIED SURFACE · CHECKED';
     elements.modelState.title = mesh.templateFit.warning;
     if (elements.depthDiagnostics) {
       const contours = mesh.templateFit.contourDiagnostics || {};
+      const topology = mesh.surfaceDiagnostics || {};
+      const colorCoverage = Math.round((topology.colorCoverage || 0) * 100);
+      const topologyText = topology.watertight
+        ? 'watertight manifold'
+        : (topology.boundaryEdgeCount || 0) + ' boundary / '
+          + (topology.nonManifoldEdgeCount || 0) + ' non-manifold edges';
       elements.depthDiagnostics.dataset.active = 'true';
       elements.depthDiagnostics.textContent = 'Unified smooth-union surface · '
         + mesh.templateFit.realViewCount + ' genuine views · '
         + mesh.templateFit.profileSamples + ' height sections · '
         + 'measured contour support: arms ' + (contours.supportedArmSamples || 0)
         + ' / legs ' + (contours.supportedLegSamples || 0) + ' · '
-        + (mesh.templateFit.isUnifiedSurface ? 'one connected surface' : 'topology check') + ' · '
-        + mesh.vertexCount.toLocaleString() + ' vertices · smooth-union SDF';
+        + (mesh.templateFit.isUnifiedSurface ? 'one connected component' : 'multiple components') + ' · '
+        + topologyText + ' · color coverage ' + colorCoverage + '% · '
+        + mesh.vertexCount.toLocaleString() + ' vertices';
     }
   }
   elements.modelState.classList.add('ready');
@@ -203,7 +210,11 @@ function showMesh(mesh) {
   const surfaceText = mesh.surfaceMethod === 'gaussian-isosurface-marching-tetrahedra' ? ' · smooth iso' : '';
   const optimizedText = mesh.exportOptimization?.applied ? ` · export optimized ${Math.round((1 - mesh.faceCount / mesh.exportOptimization.originalTriangleCount) * 100)}%` : '';
   const topologyText = mesh.surfaceDiagnostics
-    ? mesh.surfaceDiagnostics.watertight ? ' · closed' : ' · topology check'
+    ? mesh.surfaceDiagnostics.watertight
+      ? ' · manifold/closed'
+      : ' · topology: ' + (mesh.surfaceDiagnostics.boundaryEdgeCount || 0)
+        + ' open, ' + (mesh.surfaceDiagnostics.nonManifoldEdgeCount || 0)
+        + ' non-manifold, ' + (mesh.surfaceDiagnostics.degenerateTriangleCount || 0) + ' degenerate'
     : '';
   elements.meshStats.textContent = `${mesh.vertexCount.toLocaleString()} verts · ${mesh.faceCount.toLocaleString()} tris · ${mesh.resolution}³${sizeText}${mirrorText}${surfaceText}${topologyText}${optimizedText}`;
   elements.exportOBJ.disabled = false;

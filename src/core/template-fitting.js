@@ -442,61 +442,158 @@ function topologyDiagnostics(positions, indices) {
   };
 }
 
-function sampleViewColor(views, position, normal, targetHeight) {
-  let selected = null;
-  let bestFacing = -Infinity;
+function srgbToLinearChannel(value) {
+  return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+}
+
+function linearToSrgbChannel(value) {
+  const channel = clamp(value, 0, 1);
+  return channel <= 0.0031308 ? channel * 12.92 : 1.055 * (channel ** (1 / 2.4)) - 0.055;
+}
+
+/**
+ * Read a sub-pixel photograph color without allowing transparent/background
+ * mask pixels into the interpolation. At a silhouette edge, valid foreground
+ * taps are renormalized; a tiny foreground fraction is rejected rather than
+ * pulling background color into hair, sleeves, or skirt borders.
+ */
+function sampleMaskedBilinear(view, x, y) {
+  const x0 = Math.floor(x), y0 = Math.floor(y);
+  const tx = x - x0, ty = y - y0;
+  const taps = [
+    [x0, y0, (1 - tx) * (1 - ty)],
+    [x0 + 1, y0, tx * (1 - ty)],
+    [x0, y0 + 1, (1 - tx) * ty],
+    [x0 + 1, y0 + 1, tx * ty]
+  ];
+  const rgb = [0, 0, 0];
+  let validWeight = 0;
+  for (const [px, py, weight] of taps) {
+    if (weight <= 1e-8 || px < 0 || py < 0 || px >= view.width || py >= view.height) continue;
+    const index = py * view.width + px;
+    if (!view.mask[index]) continue;
+    const offset = index * 4;
+    rgb[0] += view.pixels[offset] * weight;
+    rgb[1] += view.pixels[offset + 1] * weight;
+    rgb[2] += view.pixels[offset + 2] * weight;
+    validWeight += weight;
+  }
+  if (validWeight >= 0.32) {
+    return { color: rgb.map((value) => value / (255 * validWeight)), support: validWeight, distance: 0 };
+  }
+
+  // Small registration error is common on a coarse proxy. Permit a very local
+  // nearest-foreground fallback, but never the old three-pixel color smearing.
+  let best = -1;
+  let bestDistance = 2.01 * 2.01;
+  const centerX = Math.round(x), centerY = Math.round(y);
+  for (let oy = -2; oy <= 2; oy += 1) {
+    for (let ox = -2; ox <= 2; ox += 1) {
+      const distance = (centerX + ox - x) ** 2 + (centerY + oy - y) ** 2;
+      if (distance >= bestDistance) continue;
+      const px = centerX + ox, py = centerY + oy;
+      if (px < 0 || py < 0 || px >= view.width || py >= view.height) continue;
+      const index = py * view.width + px;
+      if (!view.mask[index]) continue;
+      best = index;
+      bestDistance = distance;
+    }
+  }
+  if (best < 0) return null;
+  const offset = best * 4;
+  return {
+    color: [view.pixels[offset] / 255, view.pixels[offset + 1] / 255, view.pixels[offset + 2] / 255],
+    support: 0.55,
+    distance: Math.sqrt(bestDistance)
+  };
+}
+
+/**
+ * Project a surface sample into every genuine camera that faces it. Bilinear
+ * foreground-only samples are combined around the strongest-facing anchor;
+ * incompatible views are rejected in linear light so face/clothing detail
+ * does not ghost at camera seams. The returned channels stay source sRGB.
+ */
+export function sampleTemplateViewColor(views, position, normal, targetHeight) {
+  if (!Array.isArray(views) || !views.length || !position || !normal
+    || !Number.isFinite(targetHeight) || targetHeight <= 0) return null;
+  const candidates = [];
   let fallback = null;
-  let bestFallback = -Infinity;
-  for (const view of views) {
+  let fallbackScore = -Infinity;
+
+  for (let viewIndex = 0; viewIndex < views.length; viewIndex += 1) {
+    const view = views[viewIndex];
     if (!(view.pixels instanceof Uint8ClampedArray) && !(view.pixels instanceof Uint8Array)) continue;
-    if (view.pixels.length !== view.width * view.height * 4) continue;
+    if (!(view.mask instanceof Uint8Array) || view.pixels.length !== view.width * view.height * 4
+      || view.mask.length !== view.width * view.height) continue;
     const angle = view.angleDegrees * Math.PI / 180;
     const direction = [Math.sin(angle), 0, Math.cos(angle)];
-    const facing = normal[0] * direction[0] + normal[2] * direction[2];
+    const facing = Math.max(0, normal[0] * direction[0] + normal[1] * direction[1] + normal[2] * direction[2]);
     const screenX = position[0] * Math.cos(angle) - position[2] * Math.sin(angle);
     const pixelScale = view.bounds.height / targetHeight;
-    const px = Math.round(view.templateCenterX + screenX * pixelScale);
-    const py = Math.round(view.bounds.minY + (0.5 - position[1] / targetHeight) * view.bounds.height);
-    let pixel = -1;
-    let bestDistance = Infinity;
-    for (let oy = -3; oy <= 3; oy += 1) {
-      for (let ox = -3; ox <= 3; ox += 1) {
-        const distance = ox * ox + oy * oy;
-        if (distance > 9 || distance >= bestDistance) continue;
-        const x = px + ox, y = py + oy;
-        if (x < 0 || x >= view.width || y < 0 || y >= view.height) continue;
-        const candidate = y * view.width + x;
-        if (!view.mask[candidate]) continue;
-        pixel = candidate;
-        bestDistance = distance;
+    const px = view.templateCenterX + screenX * pixelScale;
+    const py = view.bounds.minY + (0.5 - position[1] / targetHeight) * view.bounds.height;
+    if (px < -2 || px > view.width + 1 || py < -2 || py > view.height + 1) continue;
+    const sample = sampleMaskedBilinear(view, px, py);
+    if (!sample) continue;
+
+    const distanceWeight = 1 / (1 + sample.distance * sample.distance * 0.75);
+    const baseWeight = Math.max(0.025, facing) ** 4 * sample.support * distanceWeight;
+    const candidate = {
+      color: sample.color,
+      facing,
+      weight: baseWeight,
+      viewIndex,
+      direction
+    };
+    if (facing > 0.025) candidates.push(candidate);
+
+    // Horizontal cameras cannot fully observe top/bottom surfaces. Preserve
+    // the established front/back fallback, but still require a nearby masked
+    // source pixel and use the closest genuine axial photograph.
+    const normalizedAngle = ((view.angleDegrees % 360) + 360) % 360;
+    const frontBackDistance = Math.min(
+      Math.abs(normalizedAngle), Math.abs(normalizedAngle - 180), Math.abs(normalizedAngle - 360)
+    );
+    if (frontBackDistance <= 2) {
+      const score = 1 - frontBackDistance / 180 - sample.distance * 0.08;
+      if (score > fallbackScore) {
+        fallback = candidate;
+        fallbackScore = score;
       }
     }
-    if (pixel < 0) continue;
-    const score = Math.max(-1, facing) + 0.0001 / (1 + bestDistance);
-    if (facing > bestFacing) {
-      selected = { view, pixel };
-      bestFacing = facing;
-    }
-    const cardinalPreference = Math.min(
-      Math.abs(view.angleDegrees),
-      Math.abs(view.angleDegrees - 180),
-      Math.abs(view.angleDegrees - 360)
-    );
-    const fallbackScore = (1 - cardinalPreference / 180) + 0.0001 / (1 + bestDistance);
-    if (fallbackScore > bestFallback) {
-      fallback = { view, pixel };
-      bestFallback = fallbackScore;
-    }
-    void score;
   }
-  const sample = selected && bestFacing > 0.02 ? selected : fallback;
-  if (!sample) return null;
-  const offset = sample.pixel * 4;
-  return [
-    sample.view.pixels[offset] / 255,
-    sample.view.pixels[offset + 1] / 255,
-    sample.view.pixels[offset + 2] / 255
-  ];
+
+  if (!candidates.length) return fallback ? fallback.color : null;
+  let anchor = candidates[0];
+  for (const candidate of candidates.slice(1)) {
+    if (candidate.weight > anchor.weight + 1e-12) anchor = candidate;
+    else if (Math.abs(candidate.weight - anchor.weight) <= 1e-12) {
+      const currentPriority = Math.abs(anchor.direction[2]) >= Math.abs(anchor.direction[0]) ? 1 : 0;
+      const nextPriority = Math.abs(candidate.direction[2]) >= Math.abs(candidate.direction[0]) ? 1 : 0;
+      if (nextPriority > currentPriority) anchor = candidate;
+    }
+  }
+
+  const anchorLinear = anchor.color.map(srgbToLinearChannel);
+  const sum = [0, 0, 0];
+  let totalWeight = 0;
+  for (const candidate of candidates) {
+    const linear = candidate.color.map(srgbToLinearChannel);
+    const distanceSquared = linear.reduce((total, channel, index) =>
+      total + (channel - anchorLinear[index]) ** 2, 0);
+    if (distanceSquared > 0.18 ** 2) continue;
+    sum[0] += linear[0] * candidate.weight;
+    sum[1] += linear[1] * candidate.weight;
+    sum[2] += linear[2] * candidate.weight;
+    totalWeight += candidate.weight;
+  }
+  if (totalWeight <= 1e-8) return anchor.color;
+  return sum.map((value) => linearToSrgbChannel(value / totalWeight));
+}
+
+function sampleViewColor(views, position, normal, targetHeight) {
+  return sampleTemplateViewColor(views, position, normal, targetHeight);
 }
 
 /** Smooth minimum used to fuse intersecting body and appendage distance fields. */
@@ -660,11 +757,13 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
           const arm = section.arms[limb];
           const armDistance = cappedEllipticalDistance(x, z, arm.cx, arm.rx, arm.rz,
             rawT, arm.start, arm.end);
-          distance = smoothMinimum(distance, armDistance, 0.018);
+          const shoulderBlend = 0.0025 + 0.0215 * (1 - smoothStep(0.315, 0.405, rawT));
+          distance = smoothMinimum(distance, armDistance, shoulderBlend);
           const leg = section.legs[limb];
           const legDistance = cappedEllipticalDistance(x, z, leg.cx, leg.rx, leg.rz,
             rawT, leg.start, leg.end);
-          distance = smoothMinimum(distance, legDistance, 0.014);
+          const hipBlend = 0.0025 + 0.0155 * (1 - smoothStep(0.585, 0.685, rawT));
+          distance = smoothMinimum(distance, legDistance, hipBlend);
         }
         const faceDistance = ellipsoidDistance(x, y, z, faceCenter, faceRadii);
         distance = smoothMinimum(distance, faceDistance, 0.006);
@@ -942,7 +1041,10 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         dimensions: surface.gridDimensions,
         sampledPoints: surface.gridSampleCount,
         activeCells: surface.activeCellCount,
-        smoothUnionRadius: 0.018
+        smoothUnionRadius: 0.024,
+        armBlend: 'proximal-shoulder-only',
+        legBlend: 'proximal-hip-only',
+        colorProjection: 'masked-bilinear-linear-light-consensus'
       }
     },
     templateFit: {
