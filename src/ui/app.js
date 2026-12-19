@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.7.0';
-import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.7.0';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.7.0';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.7.0';
-import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.7.0';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.7.1';
+import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.7.1';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.7.1';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.7.1';
+import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.7.1';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -18,7 +18,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.7.0';
+} from '../utils/photo-collection.js?v=0.7.1';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -157,15 +157,35 @@ function showMesh(mesh) {
       : ' Global turntable yaw calibration withheld · ' + (calibration.reason || 'insufficient independent angle evidence');
   }
   if (mesh.templateFit?.active) {
-    elements.modelState.textContent = 'TEMPLATE-FITTED PROXY';
+    elements.modelState.textContent = 'CONTOUR-FITTED PROXY';
     elements.modelState.title = mesh.templateFit.warning;
     if (elements.depthDiagnostics) {
+      const contours = mesh.templateFit.contourDiagnostics || {};
       elements.depthDiagnostics.dataset.active = 'true';
-      elements.depthDiagnostics.textContent = 'Experimental component-profile fit · '
+      elements.depthDiagnostics.textContent = 'Contour-fitted component proxy · '
         + mesh.templateFit.realViewCount + ' genuine views · '
-        + mesh.templateFit.profileSamples + ' vertical profile sections · '
+        + mesh.templateFit.profileSamples + ' vertical sections · '
+        + 'front/back contour support: arms ' + (contours.supportedArmSamples || 0)
+        + ' / legs ' + (contours.supportedLegSamples || 0) + ' · '
+        + mesh.templateFit.components.length + ' separate closed shells · '
         + mesh.templateFit.componentNames.join(', ')
-        + '. This is a procedural proxy, not a rigged or UV-textured character.';
+        + '. No rig, semantic anatomy, or UV texture atlas.';
+    }
+  }
+  if (mesh.templateFit?.active) {
+    elements.modelState.textContent = 'CONTOUR-FITTED PROXY';
+    elements.modelState.title = mesh.templateFit.warning;
+    if (elements.depthDiagnostics) {
+      const contours = mesh.templateFit.contourDiagnostics || {};
+      elements.depthDiagnostics.dataset.active = 'true';
+      elements.depthDiagnostics.textContent = 'Contour-fitted component proxy · '
+        + mesh.templateFit.realViewCount + ' genuine views · '
+        + mesh.templateFit.profileSamples + ' vertical sections · '
+        + 'front/back contour support: arms ' + (contours.supportedArmSamples || 0)
+        + ' / legs ' + (contours.supportedLegSamples || 0) + ' · '
+        + mesh.templateFit.components.length + ' separate closed shells · '
+        + mesh.templateFit.componentNames.join(', ')
+        + '. No rig, semantic anatomy, or UV texture atlas.';
     }
   }
   elements.modelState.classList.add('ready');

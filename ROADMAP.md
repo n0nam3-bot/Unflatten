@@ -2,7 +2,19 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.7.0` — replaces independent observed-depth vertex nudges with a confidence-weighted one-ring mesh-graph solve. Direct depth constraints still require front-facing, camera-visible existing vertices and nearby validated measurements. Corrections are regularized only over short existing triangle edges with compatible normals; the immediate unsupported neighbor ring can move by at most 0.3 source voxels, and no second-ring propagation is allowed. Disconnected components and sharp normal transitions are not joined. The v0.6.5 local triangle-preservation guard and the v0.6.4 first-visible free-space rule / two-map vote / 45% cap / watertight rollback remain active; the v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. This is local connected-mesh fitting, not global TSDF completion or a learned shape prior. Maintained-character visual validation remains pending.
+**Current application baseline:** `v0.7.1` — replaces independent observed-depth vertex nudges with a confidence-weighted one-ring mesh-graph solve. Direct depth constraints still require front-facing, camera-visible existing vertices and nearby validated measurements. Corrections are regularized only over short existing triangle edges with compatible normals; the immediate unsupported neighbor ring can move by at most 0.3 source voxels, and no second-ring propagation is allowed. Disconnected components and sharp normal transitions are not joined. The v0.6.5 local triangle-preservation guard and the v0.6.4 first-visible free-space rule / two-map vote / 45% cap / watertight rollback remain active; the v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. This is local connected-mesh fitting, not global TSDF completion or a learned shape prior. Maintained-character visual validation remains pending.
+
+## Implemented — v0.7.1 contour-fitted component proxy (maintained-character validation pending)
+
+- [x] Replace fixed arm/leg lateral offsets with measured detached foreground-run centerlines from genuine front/back silhouettes.
+- [x] Correct the rear-view horizontal orientation before assigning canonical left/right contour tracks.
+- [x] Retune vertical profile ranges to the maintained turnaround: short jacket/torso, skirt ending above the thighs, and legs beginning at the observed hem transition.
+- [x] Replace the overlapping torso and lower-garment lofts with one continuous jacket-to-skirt surface to remove the exposed waist cap seam.
+- [x] Add a shallow front-face volume, rounded hand/footwear proxy geometry, and increased head/trunk tessellation for denser vertex-color sampling.
+- [x] Add four-cardinal-view regressions for measured limb traces, rear-camera side assignment, closed component topology, and generated mesh validity.
+- [ ] Inspect the maintained character from front, both profiles, rear, and any genuine diagonal photos. Synthetic contour fixtures do not prove the real photo masks produce correct limb traces.
+- [ ] Replace the procedural proxy with a properly licensed deformable base mesh and a real skeletal rig; v0.7.1 still has no bones, skin weights, or UV textures.
+- [ ] Add texture-atlas projection for facial and clothing detail; increased vertex density is an interim improvement only.
 
 ## Implemented — v0.7.0 template-guided component-profile prototype (visual validation pending)
 

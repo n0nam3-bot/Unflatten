@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { fitTemplateProfiles, reconstructTemplateGuidedMesh } from '../src/core/template-fitting.js';
+import { fitTemplateProfiles, fitContourComponentTracks, reconstructTemplateGuidedMesh } from '../src/core/template-fitting.js';
 
 function makeView(angleDegrees, halfWidth, color) {
   const width = 128;
@@ -29,6 +29,76 @@ function makeView(angleDegrees, halfWidth, color) {
   };
 }
 
+
+
+function makeContourView(angleDegrees, color = [165, 170, 185]) {
+  const width = 128;
+  const height = 160;
+  const mask = new Uint8Array(width * height);
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  const top = 8;
+  const bottom = 151;
+  const addRun = (y, center, radius) => {
+    const left = Math.max(0, Math.floor(center - radius));
+    const right = Math.min(width - 1, Math.ceil(center + radius));
+    for (let x = left; x <= right; x += 1) {
+      const offset = y * width + x;
+      mask[offset] = 1;
+      pixels.set([...color, 255], offset * 4);
+    }
+  };
+  const cardinalFrontBack = Math.min(
+    Math.abs(angleDegrees), Math.abs(angleDegrees - 180), Math.abs(angleDegrees - 360)
+  ) <= 2;
+  for (let y = top; y <= bottom; y += 1) {
+    const t = (y - top) / (bottom - top);
+    if (cardinalFrontBack) {
+      if (t < 0.25) {
+        const u = t / 0.25;
+        addRun(y, 64, 7 + 6 * Math.sin(u * Math.PI));
+      } else if (t < 0.29) addRun(y, 64, 4);
+      else if (t < 0.40) addRun(y, 64, 10 + 3 * Math.sin((t - 0.29) / 0.11 * Math.PI));
+      else if (t < 0.60) addRun(y, 64, 12 + 7 * ((t - 0.40) / 0.20));
+
+      // Distinct sleeve runs, separated from the jacket silhouette.
+      if (t >= 0.30 && t <= 0.60) {
+        const blend = (t - 0.30) / 0.30;
+        const offset = 24 - 5 * blend;
+        const radius = 4.2 - 1.0 * blend;
+        addRun(y, 64 - offset, radius);
+        addRun(y, 64 + offset, radius);
+      }
+      // Independent lower-leg runs after the skirt hem.
+      if (t >= 0.61 && t <= 0.985) {
+        const legRadius = t < 0.78 ? 5.0 : 3.5;
+        addRun(y, 54, legRadius);
+        addRun(y, 74, legRadius);
+      }
+      if (t > 0.965) {
+        addRun(y, 53, 6.2);
+        addRun(y, 75, 6.2);
+      }
+    } else {
+      // Side silhouettes provide depth but do not pretend to separate the
+      // arms from the torso when the source profile cannot observe that gap.
+      const radius = t < 0.25 ? 8 + 2 * Math.sin(t / 0.25 * Math.PI)
+        : t < 0.58 ? 9 : t < 0.755 ? 12 : t < 0.985 ? 5 : 8;
+      addRun(y, 64, radius);
+    }
+  }
+  let minX = width, minY = height, maxX = -1, maxY = -1;
+  for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {
+    if (!mask[y * width + x]) continue;
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+  }
+  return {
+    width, height, mask, pixels, angleDegrees,
+    bounds: { minX, maxX, minY, maxY, width: maxX - minX + 1,
+      height: maxY - minY + 1, centerX: (minX + maxX) / 2 }
+  };
+}
+
 export async function runTemplateFittingTests() {
   const horizontalRadius = 24;
   const depthRadius = 14;
@@ -51,6 +121,25 @@ export async function runTemplateFittingTests() {
   assert.ok(fitted.dimensions.width > fitted.dimensions.depth, 'front width should exceed side depth for the test subject');
   assert.ok(fitted.profiles.every((item) => item.width > 0 && item.depth > 0));
 
+  const fourCardinalViews = [
+    makeContourView(0, [180, 145, 135]),
+    makeContourView(90, [55, 60, 70]),
+    makeContourView(180, [45, 50, 65]),
+    makeContourView(270, [55, 60, 70])
+  ];
+  const contourTracks = fitContourComponentTracks(fourCardinalViews, { targetHeight: 1.8 });
+  assert.equal(contourTracks.genuineCardinalViews, 2,
+    'only genuine front/back photos should drive lateral limb-contour tracks');
+  assert.ok(contourTracks.arms.left.supportedSamples > 8
+    && contourTracks.arms.right.supportedSamples > 8,
+  'front/back horizontal runs should provide separate arm centerlines');
+  assert.ok(contourTracks.legs.left.supportedSamples > 8
+    && contourTracks.legs.right.supportedSamples > 8,
+  'front/back horizontal runs should provide separate leg centerlines');
+  assert.ok(contourTracks.arms.left.points.every((point) => point.centerX < 0)
+    && contourTracks.arms.right.points.every((point) => point.centerX > 0),
+  'rear-camera image mirroring must preserve canonical character left/right assignment');
+
   const progress = [];
   const mesh = await reconstructTemplateGuidedMesh(views, {
     resolution: 96,
@@ -71,16 +160,41 @@ export async function runTemplateFittingTests() {
       'source-photo colors should remain normalized sRGB values');
     assert.ok([...mesh.indices].every((index) => index < mesh.vertexCount), 'all triangle indices should be in range');
     assert.equal(mesh.surfaceDiagnostics.watertight, true, 'each generated component should be a closed shell');
-    assert.equal(mesh.templateFit.components.length, 8, 'each component needs an independent export range');
+    assert.equal(mesh.templateFit.components.length, 12, 'the revised proxy has a face core, continuous trunk, paired limbs, hands, and shoes');
     assert.equal(mesh.templateFit.components.reduce((sum, component) => sum + component.vertexCount, 0), mesh.vertexCount);
     assert.equal(mesh.templateFit.components.reduce((sum, component) => sum + component.triangleCount, 0), mesh.faceCount);
-    assert.ok(mesh.templateFit.componentNames.includes('torso'));
+    assert.ok(mesh.templateFit.componentNames.includes('continuous-torso-and-garment'));
     assert.ok(mesh.templateFit.componentNames.includes('left-arm'));
-    assert.ok(mesh.templateFit.componentNames.includes('right-leg'));
+    assert.ok(mesh.templateFit.componentNames.includes('right-arm'));
+    assert.ok(mesh.templateFit.componentNames.includes('face-core'));
+    assert.ok(mesh.templateFit.componentNames.includes('left-hand'));
+    assert.ok(mesh.templateFit.componentNames.includes('right-shoe'));
+    const leftHandRange = mesh.templateFit.components.find((component) => component.name === 'left-hand');
+    const leftHandY = [];
+    for (let vertex = leftHandRange.vertexStart; vertex < leftHandRange.vertexStart + leftHandRange.vertexCount; vertex += 1) {
+      leftHandY.push(mesh.positions[vertex * 3 + 1]);
+    }
+    const handCenterY = (Math.min(...leftHandY) + Math.max(...leftHandY)) * 0.5;
+    assert.ok(handCenterY > -0.27 && handCenterY < -0.15,
+      'hand proxies must sit at the observed sleeve ends, not down at the knee');
+    assert.ok(!mesh.templateFit.componentNames.includes('lower-garment-or-hip-envelope'),
+      'the exposed overlapping waist cap from the first prototype must be removed');
     assert.equal(mesh.depthFusion.active, false, 'template proxy must not claim stereo depth fusion');
     assert.ok(mesh.surfaceDiagnostics.colorCoverage > 0.5, 'source photo colors should project onto most component vertices');
     assert.equal(mesh.viewCount, 8, 'the proxy should use all eight genuine directional views');
     assert.equal(mesh.templateFit.hasUVs, false, 'the proxy must not claim UV texture support');
+    const contourMesh = await reconstructTemplateGuidedMesh(fourCardinalViews, {
+      resolution: 96, profileSamples: 36
+    });
+    assert.equal(contourMesh.templateFit.contourDiagnostics.genuineCardinalViews, 2);
+    assert.ok(contourMesh.templateFit.contourDiagnostics.supportedArmSamples >= 16,
+      'the four-view contour fixture must affect generated arm positions');
+    assert.ok(contourMesh.templateFit.contourDiagnostics.supportedLegSamples >= 16,
+      'the four-view contour fixture must affect generated leg positions');
+    assert.equal(contourMesh.surfaceDiagnostics.watertight, true,
+      'all contour-fitted body, limb, hand, and shoe shells must remain closed');
+    assert.ok(contourMesh.vertexCount > 5000,
+      'the revised proxy should allocate enough vertices to preserve face and component color detail');
     assert.ok(progress.length >= 5 && progress.at(-1).stage === 'complete');
     assert.ok(progress.every((event, index) => index === 0 || event.overall >= progress[index - 1].overall),
       'reconstruction progress must be monotonic');
@@ -95,6 +209,8 @@ export async function runTemplateFittingTests() {
       views: fitted.realViewCount,
       samples: fitted.sampleCount,
       components: mesh.templateFit.components.length,
+      armSamples: contourMesh.templateFit.contourDiagnostics.supportedArmSamples,
+      legSamples: contourMesh.templateFit.contourDiagnostics.supportedLegSamples,
       vertices: mesh.vertexCount,
       triangles: mesh.faceCount,
       watertight: mesh.surfaceDiagnostics.watertight

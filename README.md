@@ -2,7 +2,7 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable directional mesh from reference photos locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current baseline: v0.7.0.** The production mesh now fits validated observed-depth samples with a confidence-weighted, one-ring mesh-graph regularizer. A vertex must still face a genuine source camera, pass its mesh visibility buffer, and lie near a supported first-visible depth sample. Corrections are solved over existing triangle edges only; smoothing is suppressed across sharp normal changes and long edges. Measured vertices retain strong data terms, while only their immediate unsupported neighbors may receive a small, capped transition correction. The update cannot propagate into a second ring, add faces, bridge separate components, or infer hidden anatomy. Local triangle-flip/collapse checks, the first-visible free-space rule, two-map vote, 45% occupancy cap, and watertight fallback remain intact. This is a more coherent local fit, not global surface completion or verified gaming/sculpting-grade reconstruction; maintained-character visual validation remains pending.
+> **Current baseline: v0.7.1.** The production mesh now fits validated observed-depth samples with a confidence-weighted, one-ring mesh-graph regularizer. A vertex must still face a genuine source camera, pass its mesh visibility buffer, and lie near a supported first-visible depth sample. Corrections are solved over existing triangle edges only; smoothing is suppressed across sharp normal changes and long edges. Measured vertices retain strong data terms, while only their immediate unsupported neighbors may receive a small, capped transition correction. The update cannot propagate into a second ring, add faces, bridge separate components, or infer hidden anatomy. Local triangle-flip/collapse checks, the first-visible free-space rule, two-map vote, 45% occupancy cap, and watertight fallback remain intact. This is a more coherent local fit, not global surface completion or verified gaming/sculpting-grade reconstruction; maintained-character visual validation remains pending.
 
 ## What it currently does
 
@@ -27,6 +27,13 @@
 - Processes photos in the browser; source images are never sent to a reconstruction server.
 
 ## v0.7.0 template-guided component profiles (experimental)
+
+### v0.7.1 contour-fitted component update
+
+The first browser test showed that fixed lateral offsets did not reproduce the character's sleeves or legs, and the overlapping torso/garment lofts created a visible cap seam. v0.7.1 traces detached left/right foreground runs in genuine front and back masks, converts their centers and widths into the shared character-height scale, and uses those measurements to curve and taper the arm and leg lofts. The rear camera's horizontal orientation is corrected before left/right tracks are combined. Side photographs continue to constrain depth; they are not treated as independent lateral limb evidence.
+
+The torso and lower garment now share one continuous loft with a fitted jacket-to-skirt width transition. A shallow front face volume is fitted over the head envelope, and hands and shoes receive separate rounded proxy geometry. Head and trunk tessellation is increased to preserve more vertex-color detail. This remains vertex-color projection, not a UV texture atlas; the model is still a procedural proxy without bones, skin weights, semantic recognition, or hidden-anatomy inference. The stable visual-hull mode remains the default.
+
 
 The optional **Template-guided components** method builds a procedural humanoid proxy from the selected foreground masks. It registers each genuine photo to a robust mid-body centerline, measures horizontal foreground sections, and fits independent width/depth radii from front, back, side, and diagonal azimuths. The generated proxy uses separate closed lofts for the head/hair envelope, neck, torso, lower-garment/hip envelope, both arms, and both legs. The default remains the v0.6.6 directional visual-hull/depth pipeline.
 

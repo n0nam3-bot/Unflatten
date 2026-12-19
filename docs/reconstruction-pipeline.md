@@ -1,4 +1,16 @@
-# Unflatten reconstruction pipeline — v0.7.0
+# Unflatten reconstruction pipeline — v0.7.1
+## v0.7.1: front/back contour-fitted component proxy
+
+The v0.7.0 browser capture exposed two structural errors in the first proxy: arms and legs were placed at fixed fractions of the torso width, and the torso/garment were two closed lofts whose overlap produced a visible cap seam. The maintained turnaround also showed that the v0.7.0 vertical bands placed the lower garment too low and began the legs below the thigh region.
+
+v0.7.1 traces detached horizontal foreground runs in genuine front and back masks. For each side and normalized height, a candidate run must be separated from the central body run, remain within a bounded image-space gap, and have a minimum visible width. Its center and half-width are converted using that view's foreground half-height scale. Back-facing views reverse the screen-horizontal sign; that sign is corrected before combining observations into canonical left/right tracks. Missing rows are interpolated only between supported samples and lightly smoothed. If a part has too little support, the previous conservative procedural placement remains as an explicit fallback. Mirrored views are never treated as independent evidence.
+
+The vertical fitting ranges are retuned around the maintained reference: the jacket/torso ends above the skirt hem, the skirt ends above the thighs, and each leg starts at the observed thigh transition. The torso and lower garment share one loft, so the jacket-to-skirt profile changes continuously without an internal capped shell. The face has a shallow front proxy volume; hands and shoes are separate rounded proxy components. The head and continuous body loft use denser rings to preserve more vertex-color detail.
+
+This remains an image-contour proxy. The run tracker does not recognize named anatomy, side photographs do not prove left/right limb identity, and disconnected contour evidence is not invented. The system still has no licensed deformable base mesh, bones, skin weights, UVs, or texture atlas. A four-cardinal synthetic regression verifies the math and topology; visual acceptance still requires a new maintained-character browser export from the real four photos.
+
+---
+
 ## v0.7.0: template-guided component-profile proxy (experimental)
 
 The optional template path starts from a procedural component template rather than carving a single volume from the silhouettes. Each genuine photo is registered to a robust mid-body centerline. At evenly spaced normalized vertical positions, the fitter measures the central foreground run and the outer foreground extent. For each section, the horizontal half-width observed at azimuth theta is modeled as:

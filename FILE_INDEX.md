@@ -14,6 +14,7 @@
 - `scripts/apply-front-side-wrap.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/apply-front-side-wrap.mjs
 - `scripts/apply-part-aware-reconstruction.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/apply-part-aware-reconstruction.mjs
 - `scripts/apply-template-guided.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/apply-template-guided.mjs
+- `scripts/apply-template-improvements.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/apply-template-improvements.mjs
 - `scripts/apply-v0411.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/apply-v0411.mjs
 - `scripts/apply-v048.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/apply-v048.mjs
 - `scripts/apply-visible-surface-projection.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/apply-visible-surface-projection.mjs

@@ -19,6 +19,8 @@ function patchIndexHtml() {
   const file = 'index.html';
   let source = read(file);
   const marker = '        <div class="setting-row" hidden style="display:none">';
+  const oldCopy = '<p>Template mode fits separate head, torso, garment, arm, and leg profiles to the supplied views. The stable visual-hull path remains the default.</p>';
+  const newCopy = '<p>Template mode traces separate sleeve and leg contours from front/back photos, builds one continuous torso-to-skirt surface, and adds hands and shoes. The stable visual-hull path remains the default.</p>';
   const panel = `        <section class="mode-panel" aria-label="Reconstruction method">
           <div class="mode-heading">
             <label for="reconstruction-mode">Reconstruction method</label>
@@ -28,11 +30,19 @@ function patchIndexHtml() {
             <option value="visual-hull" selected>Directional visual hull · stable</option>
             <option value="template-guided">Template-guided components · experimental</option>
           </select>
-          <p>Template mode fits separate head, torso, garment, arm, and leg profiles to the supplied views. The stable visual-hull path remains the default.</p>
-        </section>
+          ${newCopy}
+        </section>`;
 
-`;
-  source = replaceOnce(source, marker, panel + marker, 'reconstruction-method selector');
+  const existingPanel = /        <section class="mode-panel" aria-label="Reconstruction method">[\s\S]*?        <\/section>/g;
+  let found = 0;
+  source = source.replace(existingPanel, (block) => {
+    found += 1;
+    return found === 1 ? block.replace(oldCopy, newCopy) : '';
+  });
+  if (!found) source = replaceOnce(source, marker, panel + '\n\n' + marker, 'reconstruction-method selector');
+  if (!source.includes(newCopy)) {
+    throw new Error('Template-guided patch could not verify the reconstruction selector guidance.');
+  }
   write(file, source);
 }
 
@@ -41,8 +51,8 @@ function patchApp() {
   let source = read(file);
   source = replaceOnce(
     source,
-    "import { reconstructFromImages } from '../core/reconstructor.js?v=0.7.0';\n",
-    "import { reconstructFromImages } from '../core/reconstructor.js?v=0.7.0';\nimport { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.7.0';\n",
+    "import { reconstructFromImages } from '../core/reconstructor.js?v=0.7.1';\n",
+    "import { reconstructFromImages } from '../core/reconstructor.js?v=0.7.1';\nimport { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.7.1';\n",
     'reconstruction imports'
   );
   // The existing preflight synchronizes all existing import query versions.
@@ -110,15 +120,19 @@ function patchApp() {
 
   const readyMarker = "  elements.modelState.classList.add('ready');";
   const readyOverride = `  if (mesh.templateFit?.active) {
-    elements.modelState.textContent = 'TEMPLATE-FITTED PROXY';
+    elements.modelState.textContent = 'CONTOUR-FITTED PROXY';
     elements.modelState.title = mesh.templateFit.warning;
     if (elements.depthDiagnostics) {
+      const contours = mesh.templateFit.contourDiagnostics || {};
       elements.depthDiagnostics.dataset.active = 'true';
-      elements.depthDiagnostics.textContent = 'Experimental component-profile fit · '
+      elements.depthDiagnostics.textContent = 'Contour-fitted component proxy · '
         + mesh.templateFit.realViewCount + ' genuine views · '
-        + mesh.templateFit.profileSamples + ' vertical profile sections · '
+        + mesh.templateFit.profileSamples + ' vertical sections · '
+        + 'front/back contour support: arms ' + (contours.supportedArmSamples || 0)
+        + ' / legs ' + (contours.supportedLegSamples || 0) + ' · '
+        + mesh.templateFit.components.length + ' separate closed shells · '
         + mesh.templateFit.componentNames.join(', ')
-        + '. This is a procedural proxy, not a rigged or UV-textured character.';
+        + '. No rig, semantic anatomy, or UV texture atlas.';
     }
   }
 `;
@@ -175,7 +189,7 @@ function patchAuditCore() {
   source = replaceOnce(
     source,
     "    ['src/core/reconstructor.js', ['reconstructFromImages', 'getReconstructionStages', 'estimateModelDimensions', 'selectFacingView']],\n",
-    "    ['src/core/reconstructor.js', ['reconstructFromImages', 'getReconstructionStages', 'estimateModelDimensions', 'selectFacingView']],\n    ['src/core/template-fitting.js', ['fitTemplateProfiles', 'reconstructTemplateGuidedMesh']],\n",
+    "    ['src/core/reconstructor.js', ['reconstructFromImages', 'getReconstructionStages', 'estimateModelDimensions', 'selectFacingView']],\n    ['src/core/template-fitting.js', ['fitTemplateProfiles', 'fitContourComponentTracks', 'reconstructTemplateGuidedMesh']],\n",
     'template module export audit'
   );
   source = replaceOnce(
@@ -252,10 +266,11 @@ This is an initial parametric proxy, not a pre-rigged anime base mesh. It has no
     '> **Application baseline:** v0.7.0'
   );
   const invariantMarker = "- Reconstruction is free and local in the visitor's browser. Never introduce a hosted image upload, AI generation service, paid inference, API key, required account, or backend.\n";
-  const templateRules = `- The v0.7.0 Template-guided components selector is opt-in; the directional visual-hull path remains the default. The current template is generated procedurally from measured silhouettes and is a proxy, not a licensed pre-rigged humanoid asset.
+  const templateRules = `- The v0.7.1 Template-guided components selector remains opt-in; the directional visual-hull path remains the default. The current template is a browser-generated proxy, not a licensed pre-rigged humanoid asset.
 - Template profile measurements use only genuine views and a shared character-height scale. Mirrored photos must never be counted as independent observations.
-- Keep head/hair envelope, neck, torso, lower garment/hips, arms, and legs as separate component lofts. Do not collapse them into one global ellipse; do not claim semantic part identity from their names.
-- The v0.7.0 template proxy has no skeletal rig, skin weights, UV coordinates, or hidden-anatomy inference. Maintain the stable visual-hull fallback until the maintained-character comparison proves a template improvement.
+- The v0.7.1 fitter derives left/right sleeve and leg centerlines from detached front/back foreground runs. Correct the rear-view horizontal sign before combining observations; side views constrain depth but do not independently establish lateral limb identity.
+- Keep the torso-to-skirt as one continuous loft. Do not restore overlapping capped waist shells or fixed-offset appendage placement; hands, shoes, and the shallow face core remain separate proxy components.
+- The v0.7.1 proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas. Maintain the stable visual-hull fallback until maintained-character comparison verifies the new proportions.
 `;
   handoff = replaceOnce(handoff, invariantMarker, invariantMarker + templateRules, 'template architecture invariants');
   handoff = handoff.replace('- None in v0.6.4.', '- None in v0.7.0.');
