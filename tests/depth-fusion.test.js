@@ -84,7 +84,7 @@ export async function runDepthFusionIntegrationTests() {
   assert.equal(mesh.depthFusion.active, true,
     'the production reconstructor should apply depth fusion when the complete synthetic evidence passes');
   assert.ok(mesh.depthFusion.carvedVoxelCount > 0,
-    'the production volume must remove voxels behind measured surfaces');
+    'the production volume must carve only free space in front of supported first-visible surfaces');
   assert.equal(mesh.reconstructionMethod, 'directional-visual-hull-with-semi-dense-depth-carving');
   assert.equal(mesh.surfaceDiagnostics.watertight, true,
     'depth-assisted geometry must remain watertight before export');

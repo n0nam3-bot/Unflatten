@@ -56,6 +56,7 @@ export function runReleasePreflightTests() {
     const handoffCapability = handoffInput.match(/^> \*\*Application baseline:\*\* v\d+\.\d+\.\d+(.*)$/m)?.[1];
     const reconstructor = fs.readFileSync(path.join(temporaryRoot, 'src/core/reconstructor.js'), 'utf8');
     const depth = fs.readFileSync(path.join(temporaryRoot, 'src/core/turntable-depth.js'), 'utf8');
+    const depthTests = fs.readFileSync(path.join(temporaryRoot, 'tests/turntable-depth.test.js'), 'utf8');
 
     assert.match(html, new RegExp(`styles\\.css\\?v=${packageVersion.replaceAll('.', '\\.')}"`));
     assert.ok(readme.includes(`Current baseline: v${packageVersion}.`));
@@ -74,6 +75,14 @@ export function runReleasePreflightTests() {
     assert.ok(depth.includes('pairwiseLocalTrackCount'),
       'part-aware preflight must not overwrite guarded pair-local depth');
     assert.ok(depth.includes('global-three-view-identities-plus-guarded-two-view-local-depth'));
+    assert.ok(depth.includes('isVoxelInFrontOfTurntableDepth'),
+      'production depth carving must use the explicit first-visible free-space predicate');
+    assert.ok(depth.includes('const inFrontOfSurface = map.nearIsMaximum'),
+      'a first-visible sample may carve only points in front of the observed surface');
+    assert.ok(depth.includes('return isVoxelInFrontOfTurntableDepth(point, depthFusion)'),
+      'the legacy predicate export must remain a compatibility alias');
+    assert.ok(depthTests.includes('must not be carved away'),
+      'depth regressions must prove that interior points are preserved');
     assert.ok(firstPrepare.includes('guarded pair-local depth') || secondPrepare.includes('guarded pair-local depth'));
     assert.ok(firstLegacy.includes('Preserved existing color-consensus')
       || secondLegacy.includes('Preserved existing color-consensus'));
@@ -84,6 +93,7 @@ export function runReleasePreflightTests() {
       legacyRuns: 2,
       preservedVisibleSurfaceProjection: true,
       preservedPairwiseDepth: true,
+      preservedFirstVisibleFreeSpaceSemantics: true,
       releaseLabelsSynchronized: true
     };
   } finally {

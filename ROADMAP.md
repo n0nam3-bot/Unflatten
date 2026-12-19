@@ -2,7 +2,18 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.6.3` — adds constrained yaw-only camera-angle refinement from persistent 3+ genuine-view tracks. The first camera is anchored, corrections are bounded to ±6°, and calibration is withheld for underconstrained layouts (including cardinal-only views). Corrected angles feed global track fitting, local depth, silhouette carving, and photo projection. It does not estimate camera translation, elevation, focal length, or perspective. Maintained-character visual validation is pending.
+**Current application baseline:** `v0.6.4` — corrects the depth/free-space convention. A supported depth sample is the first visible surface on its camera ray: only voxels in front of that surface are known free space. Interior or unobserved voxels behind it are retained. Two independent camera maps must agree before carving; the 45% occupancy-loss cap and watertight rollback remain active. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts, and v0.6.2 guarded pair-local depth remains in place. Maintained-character visual validation is pending.
+
+## Implemented — v0.6.4 first-visible-surface free-space carving (synthetic validation passed; maintained-character review pending)
+
+- [x] Treat each supported depth-map value as the first visible surface along that camera ray.
+- [x] Carve only voxels in front of two independent supported visible surfaces, where the measurements identify free space inside the silhouette envelope.
+- [x] Preserve voxels behind a first-visible sample as object interior or unobserved volume; a visibility/occlusion test is not an outside/inside test.
+- [x] Apply the same near/far convention for front, right, back, and left camera directions.
+- [x] Keep the independent-camera vote, 45% occupancy-loss cap, conservative silhouette rollback, and watertight topology checks.
+- [x] Retain the legacy predicate export as a compatibility alias while production calls the explicitly named `isVoxelInFrontOfTurntableDepth` function.
+- [x] Add regressions for visible surfaces, single-camera refusal, two-camera free-space carving, and interior preservation.
+- [ ] Review the maintained character at front, diagonal, side, and rear angles. Synthetic tests verify depth semantics, not visual anatomy or final asset quality.
 
 ## Implemented — v0.6.3 constrained turntable yaw bundle adjustment (synthetic validation passed; maintained-character review pending)
 

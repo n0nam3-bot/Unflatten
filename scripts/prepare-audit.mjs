@@ -144,4 +144,5 @@ if (sideWrapStillActive) {
 }
 await import('./apply-part-aware-reconstruction.mjs');
 await import('./apply-visible-surface-projection.mjs');
+await import('./apply-depth-free-space-carving.mjs');
 console.log(`✓ Audit preflight prepared: dynamic v${version} cache checks; part-aware and visible-surface patches applied.`);

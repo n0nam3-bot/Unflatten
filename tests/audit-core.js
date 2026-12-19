@@ -118,7 +118,7 @@ async function validateModuleExports() {
   const expected = [
     ['src/core/reconstructor.js', ['reconstructFromImages', 'getReconstructionStages', 'estimateModelDimensions', 'selectFacingView']],
     ['src/core/depth-fusion.js', ['estimateDenseDepthFusion', 'isDepthCarvingWithinSafetyLimit', 'isVoxelOccludedByDepth', 'triangulateDepthMatch']],
-    ['src/core/turntable-depth.js', ['estimateTurntableDepthFusion', 'isVoxelOccludedByTurntableDepth', 'triangulateTurntableFeatureMatch', 'triangulateLocalDepthSamples', 'fitOrthographicLandmarkTrack', 'optimizeTurntableAzimuths']],
+    ['src/core/turntable-depth.js', ['estimateTurntableDepthFusion', 'isVoxelInFrontOfTurntableDepth', 'isVoxelOccludedByTurntableDepth', 'triangulateTurntableFeatureMatch', 'triangulateLocalDepthSamples', 'fitOrthographicLandmarkTrack', 'optimizeTurntableAzimuths']],
     ['src/core/turntable-coordinates.js', ['estimateSilhouetteCenterX', 'imagePixelToHeightNormalizedPoint', 'projectHeightNormalizedPoint', 'normalizedVolumePointToHeightUnits']],
     ['src/core/front-side-wrap.js', ['buildFrontCenteredSideWrap']],
     ['src/core/part-regions.js', ['buildPartRegionMap', 'getPartRegionAt', 'balanceFeaturesByPartRegions', 'buildCrossViewPartTracks']],
@@ -225,7 +225,7 @@ async function main() {
   const allFiles = walk(ROOT).sort((a, b) => a.localeCompare(b));
   const updateIndex = process.argv.includes('--update-file-index') || process.argv.includes('--update-handoff-index');
   const required = [
-    '.github/workflows/deploy-and-audit.yml', 'uploads/.gitkeep', 'HANDOFF.md', 'README.md', 'ROADMAP.md',
+    '.github/workflows/deploy-and-audit.yml', 'uploads/.gitkeep', 'HANDOFF.md', 'README.md', 'ROADMAP.md', 'scripts/apply-depth-free-space-carving.mjs',
     'FILE_INDEX.md', 'index.html', 'styles.css', 'src/ui/app.js', 'src/core/reconstructor.js',
     'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'src/utils/photo-collection.js', 'src/utils/color-projection.js', 'tests/audit.js',
     'src/utils/view-visibility.js', 'src/utils/negative-space.js', 'src/core/depth-fusion.js', 'src/core/turntable-depth.js', 'src/core/turntable-coordinates.js', 'src/core/front-side-wrap.js', 'src/core/part-regions.js', 'src/core/profile-fusion.js',

@@ -10,10 +10,10 @@
  * consistency, not semantic anatomy, dense photogrammetry, or hidden-surface
  * inference.
  */
-import { detectBriefFeatures } from './camera-geometry.js?v=0.6.3';
-import { imagePixelToHeightNormalizedPoint, projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.6.3';
-import { matchPartAwareFeatures } from './part-correspondence.js?v=0.6.3';
-import { buildPartRegionMap, balanceFeaturesByPartRegions, buildCrossViewPartTracks } from './part-regions.js?v=0.6.3';
+import { detectBriefFeatures } from './camera-geometry.js?v=0.6.4';
+import { imagePixelToHeightNormalizedPoint, projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.6.4';
+import { matchPartAwareFeatures } from './part-correspondence.js?v=0.6.4';
+import { buildPartRegionMap, balanceFeaturesByPartRegions, buildCrossViewPartTracks } from './part-regions.js?v=0.6.4';
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const radians = (degrees) => degrees * Math.PI / 180;
@@ -1069,8 +1069,12 @@ export async function estimateTurntableDepthFusion(views, dimensions, options = 
   };
 }
 
-/** Remove voxels lying behind a locally supported turntable depth sample. */
-export function isVoxelOccludedByTurntableDepth(point, depthFusion) {
+/**
+ * Identify candidate free-space voxels in front of a locally supported visible
+ * surface. Voxels behind that first-visible sample are interior or unobserved;
+ * they are not evidence of empty space and must remain in the solid volume.
+ */
+export function isVoxelInFrontOfTurntableDepth(point, depthFusion) {
   if (!depthFusion?.active || depthFusion.mode !== 'orthographic-turntable'
     || !Array.isArray(depthFusion.maps) || !depthFusion.dimensions) return false;
   const halfHeight = Math.max(1e-8, depthFusion.dimensions.height * 0.5);
@@ -1087,11 +1091,20 @@ export function isVoxelOccludedByTurntableDepth(point, depthFusion) {
     const index = pixelY * map.width + pixelX;
     if (!map.valid[index]) continue;
     votingViews.add(map.viewIndex);
-    const behindSurface = map.nearIsMaximum
-      ? projected.depth < map.depth[index] - map.margin
-      : projected.depth > map.depth[index] + map.margin;
-    if (behindSurface) occlusionVotes += 1;
+    // The map stores the first visible surface along this camera ray. Space
+    // nearer to the camera than that surface is observed free space; space
+    // behind it belongs to the solid interior or remains unknown.
+    const inFrontOfSurface = map.nearIsMaximum
+      ? projected.depth > map.depth[index] + map.margin
+      : projected.depth < map.depth[index] - map.margin;
+    if (inFrontOfSurface) occlusionVotes += 1;
   }
-  // One map cannot punch a hole: two independent genuine cameras must agree.
+  // One map cannot punch a hole: two independent genuine cameras must agree
+  // that this voxel lies in front of their measured surfaces.
   return occlusionVotes >= 2;
+}
+
+/** @deprecated Use isVoxelInFrontOfTurntableDepth; retained for compatibility. */
+export function isVoxelOccludedByTurntableDepth(point, depthFusion) {
+  return isVoxelInFrontOfTurntableDepth(point, depthFusion);
 }

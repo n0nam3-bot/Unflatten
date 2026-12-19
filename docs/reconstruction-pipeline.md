@@ -1,4 +1,12 @@
-# Unflatten reconstruction pipeline — v0.6.3
+# Unflatten reconstruction pipeline — v0.6.4
+## v0.6.4: first-visible-surface free-space carving
+
+A depth map created from a matched feature stores the first visible surface along that camera ray. For the turntable convention used here, `nearIsMaximum=true` means larger projected depth is closer to the camera. A voxel with projected depth greater than the measured surface plus its safety margin lies in front of the visible surface; if two independent camera maps agree, that voxel is in measured free space and may be removed from the silhouette envelope.
+
+A voxel behind the measured first-visible surface is not known to be outside the object. It is either part of the solid interior or remains unobserved from that camera. The previous production predicate treated this occluded/behind state as exterior and removed it, which could hollow or collapse the volume toward a set of view-dependent shells. The production reconstructor now calls `isVoxelInFrontOfTurntableDepth`; the older `isVoxelOccludedByTurntableDepth` export remains as a compatibility alias but follows the corrected semantics.
+
+The two-independent-camera vote is unchanged. A single sparse map cannot carve a voxel; two distinct genuine views must support the same free-space classification. The 45% maximum occupancy-loss cap, silhouette-volume restoration when evidence is weak, and watertight-mesh rollback remain in force. This fixes the direction of evidence used by depth carving; it does not manufacture depth in image regions without correspondences or recover concavities hidden from all supplied views. The maintained character still requires visual review.
+
 ## Constrained turntable yaw bundle adjustment (v0.6.3)
 
 The camera-angle calibration stage uses only persistent landmark tracks observed in at least three genuine views. Each track is robustly fitted in the common height-normalized orthographic frame with Huber reweighting; the maximum raw reprojection residual remains available to reject inconsistent tracks. The optimizer then alternates between refitting shared 3D points and updating small per-camera yaw corrections from the global reprojection residuals. Every camera, including the fixed reference camera, must have enough shared-track observations; a well-populated set of non-anchor cameras cannot compensate for an unobserved reference.
@@ -61,7 +69,7 @@ These are intentionally limited image cues. They do not label a pixel as a face,
 
 Global 3+ view tracks and separately validated pair-only matches can populate per-view depth maps. Global tracks may carry a shared part-region identity; pair-only samples never receive one. The bounded Delaunay rasterizer groups samples by exact camera pair and local image region, rejects long edges, degenerate triangles, and high depth spread, and interpolates only inside the contributing photograph's foreground mask. Pair-only groups require at least six mutual matches and two local triangles, use reduced confidence, and are never merged into a global track. Unsupported points retain only radius-limited local patches.
 
-The volume carver still requires two distinct depth-map views to agree that a voxel is behind their observed surfaces. It also keeps the 45% maximum occupancy-loss guard and restores the original silhouette hull when depth evidence is weak or the extracted surface is empty/non-watertight. These safeguards prevent unsupported local matches from punching arbitrary holes, but cannot turn sparse patches into a complete global surface.
+The volume carver still requires two distinct depth-map views to agree that a voxel is in front of their first-visible surfaces (measured free space). Voxels behind the observations are retained as interior or unknown volume. It also keeps the 45% maximum occupancy-loss guard and restores the original silhouette hull when depth evidence is weak or the extracted surface is empty/non-watertight. These safeguards prevent unsupported local matches from punching arbitrary holes, but cannot turn sparse patches into a complete global surface.
 
 ### Assumptions and limits
 

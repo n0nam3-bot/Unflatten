@@ -10,6 +10,7 @@
 - `package.json` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/package.json
 - `README.md` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/README.md
 - `ROADMAP.md` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/ROADMAP.md
+- `scripts/apply-depth-free-space-carving.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/apply-depth-free-space-carving.mjs
 - `scripts/apply-front-side-wrap.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/apply-front-side-wrap.mjs
 - `scripts/apply-part-aware-reconstruction.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/apply-part-aware-reconstruction.mjs
 - `scripts/apply-v0411.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/apply-v0411.mjs

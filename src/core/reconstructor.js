@@ -1,11 +1,11 @@
 import { createSilhouetteMask, getMaskBounds, mirrorSilhouetteView } from '../utils/image-processing.js';
 import { normalizeViewAngles } from '../utils/photo-collection.js';
 import { blendFacingViewColors } from '../utils/color-projection.js';
-import { createViewDepthBuffer, isPointVisibleInView } from '../utils/view-visibility.js?v=0.6.3';
+import { createViewDepthBuffer, isPointVisibleInView } from '../utils/view-visibility.js?v=0.6.4';
 import { createProtectedNegativeSpaceMask, preserveProtectedAirChannels } from '../utils/negative-space.js';
-import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.6.3';
-import { estimateTurntableDepthFusion, isVoxelOccludedByTurntableDepth } from './turntable-depth.js?v=0.6.3';
-import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.6.3';
+import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.6.4';
+import { estimateTurntableDepthFusion, isVoxelInFrontOfTurntableDepth } from './turntable-depth.js?v=0.6.4';
+import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.6.4';
 
 const STAGES = Object.freeze([
   { id: 'segment', label: 'Remove backgrounds' },
@@ -625,7 +625,7 @@ export async function reconstructFromImages(images, options = {}) {
     const occupancy = new Uint8Array(volumeSize);
     const silhouetteOccupancy = depthFusion.active ? new Uint8Array(volumeSize) : null;
     const protectedAir = new Uint8Array(volumeSize);
-    let depthCarvedVoxelCount = 0;
+    let freeSpaceCarvedVoxelCount = 0;
     let occupiedCount = 0;
     report(options.onProgress, 'carve', 0, 18, `Carving ${views.length} directional silhouettes into the shared volume…`);
 
@@ -652,9 +652,9 @@ export async function reconstructFromImages(images, options = {}) {
               ny * dimensions.height * 0.5,
               nz * dimensions.depth * 0.5
             ];
-            if (isVoxelOccludedByTurntableDepth(modelPoint, depthFusion)) {
+            if (isVoxelInFrontOfTurntableDepth(modelPoint, depthFusion)) {
               insideEveryView = false;
-              depthCarvedVoxelCount += 1;
+              freeSpaceCarvedVoxelCount += 1;
             }
           }
           if (insideEveryView) {
@@ -684,7 +684,7 @@ export async function reconstructFromImages(images, options = {}) {
       occupancy.set(silhouetteOccupancy);
       occupiedCount = silhouetteOccupiedCount;
       depthFusionStatus = { ...depthFusion, active: false, reason: 'Depth carving removed more than 45% of the original silhouette volume; the original silhouette volume was restored.' };
-      depthCarvedVoxelCount = 0;
+      freeSpaceCarvedVoxelCount = 0;
     }
     if (occupiedCount < 12) {
       throw new Error('The photos did not produce a usable shared silhouette. Check direction assignments and use consistent framing.');
@@ -695,7 +695,7 @@ export async function reconstructFromImages(images, options = {}) {
       occupancy.set(silhouetteOccupancy);
       occupiedCount = silhouetteOccupancy.reduce((sum, value) => sum + value, 0);
       depthFusionStatus = { ...depthFusion, active: false, reason: 'Depth carving damaged mesh topology; the original silhouette hull was restored.' };
-      depthCarvedVoxelCount = 0;
+      freeSpaceCarvedVoxelCount = 0;
       mesh = await createSurfaceMesh(occupancy, views, resolution, dimensions, options.onProgress, protectedAir);
     }
     if (!mesh.indices.length) throw new Error('No visible surface could be generated from these photos.');
@@ -714,7 +714,7 @@ export async function reconstructFromImages(images, options = {}) {
       triangulatedTriangleCount: depthFusionStatus.triangulatedTriangleCount || 0,
       triangulatedPixelCount: depthFusionStatus.triangulatedPixelCount || 0,
       supportMode: depthFusionStatus.supportMode || 'localized-triangulated-landmark-patches',
-      carvedVoxelCount: depthFusionStatus.active ? depthCarvedVoxelCount : 0,
+      carvedVoxelCount: depthFusionStatus.active ? freeSpaceCarvedVoxelCount : 0,
       poseRotationErrorDegrees: depthFusionStatus.poseRotationErrorDegrees ?? null,
       poseTranslationErrorDegrees: depthFusionStatus.poseTranslationErrorDegrees ?? null,
       pairDiagnostics: depthFusionStatus.pairDiagnostics || [],
