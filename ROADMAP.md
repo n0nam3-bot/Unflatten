@@ -2,11 +2,22 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.7.4` — replaces independent observed-depth vertex nudges with a confidence-weighted one-ring mesh-graph solve. Direct depth constraints still require front-facing, camera-visible existing vertices and nearby validated measurements. Corrections are regularized only over short existing triangle edges with compatible normals; the immediate unsupported neighbor ring can move by at most 0.3 source voxels, and no second-ring propagation is allowed. Disconnected components and sharp normal transitions are not joined. The v0.6.5 local triangle-preservation guard and the v0.6.4 first-visible free-space rule / two-map vote / 45% cap / watertight rollback remain active; the v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. This is local connected-mesh fitting, not global TSDF completion or a learned shape prior. Maintained-character visual validation remains pending.
+**Current application baseline:** `v0.7.5` — replaces independent observed-depth vertex nudges with a confidence-weighted one-ring mesh-graph solve. Direct depth constraints still require front-facing, camera-visible existing vertices and nearby validated measurements. Corrections are regularized only over short existing triangle edges with compatible normals; the immediate unsupported neighbor ring can move by at most 0.3 source voxels, and no second-ring propagation is allowed. Disconnected components and sharp normal transitions are not joined. The v0.6.5 local triangle-preservation guard and the v0.6.4 first-visible free-space rule / two-map vote / 45% cap / watertight rollback remain active; the v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. This is local connected-mesh fitting, not global TSDF completion or a learned shape prior. Maintained-character visual validation remains pending.
+
+## Implemented — v0.7.5 connected-side depth fitting and contained face proxy (synthetic regression passed; maintained-photo review pending)
+
+- [x] Measure side-view depth from the complete foreground half-width at arm heights, including sleeves that touch the torso in a single continuous mask run.
+- [x] Keep the side depth estimate unsigned and bounded; front/back contour tracks remain the source of left/right arm identity.
+- [x] Reduce the protruding face-core depth and width so the facial proxy remains near the head envelope.
+- [x] Extend the conservative shoulder/hip blend falloff without increasing the maximum smooth-union radius.
+- [x] Add regressions for connected side masks, positive bounded depth tracks, manifold output, and the compact face-core envelope.
+- [ ] Verify nonzero side-depth support and improved shoulder/face appearance in a new browser export from the maintained four photographs.
+- [ ] Replace coarse vertex colors with a real multi-view texture atlas and part-aware UV projection; no UVs are introduced here.
+- [ ] Replace the procedural proxy with a verified licensed deformable humanoid base mesh and skeletal rig.
 
 ## Implemented — v0.7.4 side-fitted limb depth and conservative boundary repair (synthetic validation passed; maintained-character review pending)
 
-- [x] Derive shared anterior arm-depth centerlines and widths from genuine 90° / 270° side silhouettes, with camera-sign correction and bounded scaling.
+- [x] Prototype detached-sleeve side-depth fitting; the maintained v0.7.4 capture showed zero support because its sleeve masks were connected, so v0.7.5 replaces it with full-row silhouette depth.
 - [x] Keep anatomical left/right arm assignment tied to front/back contour tracks; side photos only constrain shared fore/aft placement.
 - [x] Add a restrained mirrored depth stagger to left/right legs and propagate it into footwear placement.
 - [x] Cap only tiny closed boundary loops up to eight edges and within 4.5 grid cells; preserve diagnostics for larger or branched openings.

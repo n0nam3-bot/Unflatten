@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.7.4';
-import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.7.4';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.7.4';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.7.4';
-import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.7.4';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.7.5';
+import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.7.5';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.7.5';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.7.5';
+import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.7.5';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -18,7 +18,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.7.4';
+} from '../utils/photo-collection.js?v=0.7.5';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -175,7 +175,7 @@ function showMesh(mesh) {
         + mesh.templateFit.profileSamples + ' height sections · '
         + 'measured contours: arms ' + (contours.supportedArmSamples || 0)
         + ' / legs ' + (contours.supportedLegSamples || 0)
-        + ' · side arm-depth samples ' + depthFit + ' · '
+        + ' · connected side-depth rows ' + depthFit + ' · '
         + (mesh.templateFit.isUnifiedSurface ? 'one connected component' : 'multiple components') + ' · '
         + topologyText + ' · capped tiny loops ' + repairedLoops + ' · '
         + 'color coverage ' + colorCoverage + '% · ' + mesh.vertexCount.toLocaleString() + ' vertices';

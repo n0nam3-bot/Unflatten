@@ -1,4 +1,12 @@
-# Unflatten reconstruction pipeline — 0.7.4
+# Unflatten reconstruction pipeline — 0.7.5
+## v0.7.5: connected side-silhouette depth and compact face envelope
+
+The v0.7.4 capture reported zero side arm-depth samples because the fitter required a detached sleeve run. In the maintained side photographs, the hanging sleeve touches the jacket/torso and the segmentation mask therefore contains one continuous foreground run. v0.7.5 instead measures the full row's half-depth from the robust side-view centerline to the farther silhouette edge. It samples a three-row vertical band, normalizes by foreground height, and clamps the resulting shared arm depth and radius. The value is unsigned by design: opposite side-camera labels and front/back-facing screen orientation cannot be resolved reliably from a profile silhouette alone. Front/back images still determine bilateral X positions; side images do not assign left/right identity.
+
+The generated arms are placed partially inside the body envelope, with the measured side half-depth used as a bounded constraint rather than an independently reconstructed sleeve. The maximum smooth-union radius is not increased; its shoulder and hip falloff extends over a longer vertical interval. The face ellipsoid is reduced from a forward extension of roughly 1.23 side-profile radii to a compact core near 1.02 radii, limiting the large second-mask appearance in oblique views. These remain geometric priors, not facial landmarks, skinning, UV textures, or semantic part recognition.
+
+Synthetic tests explicitly cover continuous side masks, both 90°/270° camera labels, bounded measured depth, compact face-core proportions, and a closed connected output. A maintained-photo browser render is still required before claiming a visual improvement.
+
 ## v0.7.4: side-fitted appendage depth and tiny boundary-loop repair
 
 Front/back silhouettes determine the two arm centerlines in canonical X, but they cannot tell how far the sleeves sit in front of or behind the torso. v0.7.4 adds a shared +Z arm-depth profile from genuine side views at 90° and 270°. Each side camera uses the opposite image-horizontal sign; supported detached sleeve runs are height-normalized and then conservatively scaled/clamped to avoid turning camera/pose offsets into detached arm geometry. The same depth profile is used by both arms because a side photograph cannot establish anatomical left/right identity. Missing side-depth support falls back to an anterior prior derived from the measured body depth.

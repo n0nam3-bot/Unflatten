@@ -104,6 +104,24 @@ function makeContourView(angleDegrees, color = [165, 170, 185]) {
   };
 }
 
+function makeConnectedSideView(angleDegrees, color = [55, 60, 70]) {
+  const view = makeContourView(angleDegrees, color);
+  const screenSide = -Math.sign(Math.sin(angleDegrees * Math.PI / 180));
+  const bridgeCenter = 64 + screenSide * 18;
+  for (let y = 8; y <= 151; y += 1) {
+    const t = (y - 8) / (151 - 8);
+    if (t < 0.30 || t > 0.60) continue;
+    const left = Math.min(64, bridgeCenter);
+    const right = Math.max(64, bridgeCenter);
+    for (let x = left; x <= right; x += 1) {
+      const offset = y * view.width + x;
+      view.mask[offset] = 1;
+      view.pixels.set([...color, 255], offset * 4);
+    }
+  }
+  return view;
+}
+
 export async function runTemplateFittingTests() {
   const horizontalRadius = 24;
   const depthRadius = 14;
@@ -198,8 +216,29 @@ export async function runTemplateFittingTests() {
     'genuine side silhouettes should constrain the fore/aft arm placement');
   const supportedDepthPoints = contourTracks.armDepth.points.filter((point) => point.observations > 0);
   assert.ok(supportedDepthPoints.length > 8
-    && supportedDepthPoints.every((point) => point.centerZ > 0 && point.centerZ < 1.8 * 0.08),
-  '90° and 270° camera directions must map the subject-front arm trace to canonical +Z');
+    && supportedDepthPoints.every((point) => point.centerZ > 0 && point.centerZ < 1.8 * 0.12),
+  '90° and 270° camera directions must produce a bounded canonical anterior depth track');
+
+  // Real side masks often merge the hanging sleeve with the jacket. They must
+  // still constrain the arm-depth envelope even when each sampled row has only
+  // one continuous foreground run (the exact failure in the v0.7.4 capture).
+  const connectedSideViews = [makeConnectedSideView(90), makeConnectedSideView(270)];
+  const connectedSideY = Math.round(8 + 0.45 * 143);
+  for (const view of connectedSideViews) {
+    let runCount = 0;
+    let inRun = false;
+    for (let x = 0; x < view.width; x += 1) {
+      const foreground = view.mask[connectedSideY * view.width + x] !== 0;
+      if (foreground && !inRun) runCount += 1;
+      inRun = foreground;
+    }
+    assert.equal(runCount, 1, 'the side regression must contain a single connected sleeve/torso foreground run');
+  }
+  const connectedSideTracks = fitContourComponentTracks(connectedSideViews, { targetHeight: 1.8 });
+  assert.ok(connectedSideTracks.supportedArmDepthSamples > 8,
+    'connected side silhouettes must provide arm-depth support without a detached sleeve run');
+  assert.ok(connectedSideTracks.armDepth.points.some((point) => point.observations > 0 && point.centerZ > 0),
+    'connected side silhouettes must produce a positive, measured anterior arm-depth track');
 
   const progress = [];
   const mesh = await reconstructTemplateGuidedMesh(views, {
@@ -236,8 +275,13 @@ export async function runTemplateFittingTests() {
     assert.equal(mesh.surfaceDiagnostics.nonManifoldEdgeCount, 0);
     assert.equal(mesh.surfaceMethod, 'smooth-union-sdf-marching-tetrahedra');
     assert.ok(mesh.surfaceDiagnostics.implicitGrid.activeCells > 0);
-    assert.equal(mesh.surfaceDiagnostics.implicitGrid.armBlend, 'side-fitted-anterior-depth-and-proximal-shoulder-only');
-    assert.equal(mesh.surfaceDiagnostics.implicitGrid.legBlend, 'left-right-depth-stagger-and-proximal-hip-only');
+    assert.equal(mesh.surfaceDiagnostics.implicitGrid.armBlend, 'side-silhouette-depth-and-extended-shoulder-taper');
+    assert.equal(mesh.surfaceDiagnostics.implicitGrid.legBlend, 'left-right-depth-stagger-and-extended-hip-taper');
+    assert.equal(mesh.surfaceDiagnostics.implicitGrid.shoulderBlend, 'broad-at-deltoid-tapering-through-upper-arm');
+    assert.equal(mesh.surfaceDiagnostics.implicitGrid.hipBlend, 'broad-at-hip-tapering-through-upper-thigh');
+    assert.ok(mesh.templateFit.faceCore.radii[2] > 0
+      && mesh.templateFit.faceCore.radii[2] < fitted.profiles[6].depth * 0.5,
+    'face proxy depth must stay close to the head envelope instead of projecting a large face mask');
     assert.equal(mesh.surfaceDiagnostics.implicitGrid.colorProjection, 'masked-bilinear-linear-light-consensus');
     const [gridX, gridY, gridZ] = mesh.surfaceDiagnostics.implicitGrid.dimensions;
     assert.ok(gridX <= 116 && gridY <= 264 && gridZ <= 86,
@@ -252,6 +296,8 @@ export async function runTemplateFittingTests() {
       resolution: 96, profileSamples: 36
     });
     assert.ok(contourMesh.surfaceDiagnostics.implicitGrid.armDepthSamples >= 8, 'side-image depth measurements must reach generated geometry');
+    assert.ok(contourMesh.templateFit.faceCore.radii[2] > 0 && contourMesh.templateFit.faceCore.radii[2] < fitted.profiles[6].depth * 0.5,
+      'four-cardinal face core must remain close to the fitted head envelope');
     assert.equal(contourMesh.templateFit.contourDiagnostics.genuineCardinalViews, 2);
     assert.ok(contourMesh.templateFit.contourDiagnostics.supportedArmSamples >= 16,
       'the four-view contour fixture must affect generated arm positions');
@@ -280,6 +326,7 @@ export async function runTemplateFittingTests() {
       armSamples: contourMesh.templateFit.contourDiagnostics.supportedArmSamples,
       legSamples: contourMesh.templateFit.contourDiagnostics.supportedLegSamples,
       armDepthSamples: contourTracks.supportedArmDepthSamples,
+      connectedSideArmDepthSamples: connectedSideTracks.supportedArmDepthSamples,
       repairedBoundaryLoops: openTetra.cappedLoopCount,
       vertices: mesh.vertexCount,
       triangles: mesh.faceCount,

@@ -248,11 +248,10 @@ function buildSideTrack(views, part, worldSide, targetHeight, sampleCount) {
 
 
 /**
- * Fit the front/back placement of appendages from genuine side photographs.
- * The front of the subject is canonical +Z. At 90 degrees it appears on the
- * image's left; at 270 degrees it appears on the image's right. This track is
- * deliberately shared by both arms because a side view cannot identify their
- * left/right anatomy independently.
+ * Fit shared arm-depth magnitude from genuine side photographs. Side images
+ * may contain one continuous torso/sleeve run, so use the full silhouette
+ * envelope rather than requiring a detached component. The estimate is
+ * unsigned and shared by both arms; only front/back images establish left/right.
  */
 function buildFrontDepthTrack(views, part, targetHeight, sampleCount) {
   const start = part === 'arm' ? 0.29 : 0.585;
@@ -265,25 +264,39 @@ function buildFrontDepthTrack(views, part, targetHeight, sampleCount) {
     const angle = ((view.angleDegrees % 360) + 360) % 360;
     const sideDistance = Math.min(Math.abs(angle - 90), Math.abs(angle - 270));
     if (sideDistance > 2) continue;
-    const sine = Math.sin(angle * Math.PI / 180);
-    if (Math.abs(sine) < 0.98) continue;
-    const frontScreenSide = -Math.sign(sine);
     const centerX = view.templateCenterX;
     const scale = targetHeight / Math.max(1, view.bounds.height);
 
     for (let index = 0; index < sampleCount; index += 1) {
       const t = start + (end - start) * index / (sampleCount - 1);
-      const run = chooseDetachedRun(
-        view, centerX, t, frontScreenSide, part === 'arm' ? 0.14 : 0.16
-      );
-      if (!run) continue;
-      // Silhouette offsets include pose/perspective and the visible arm may
-      // sit at the outermost depth edge. A conservative 0.45 scale keeps the
-      // measured trace attached to the torso rather than exaggerating depth.
-      const centerZ = clamp(-(run.center - centerX) * scale / sine * 0.45,
-        targetHeight * 0.025, targetHeight * 0.075);
-      const radiusZ = clamp(run.half * scale * 0.75,
-        targetHeight * 0.012, targetHeight * 0.05);
+      const bodyY = view.bounds.minY + clamp(t, 0, 1) * Math.max(1, view.bounds.height - 1);
+      const band = Math.max(1, Math.round(view.bounds.height * 0.004));
+      const extents = [];
+      for (const y of [bodyY - band, bodyY, bodyY + band]) {
+        const runs = scanRuns(view, y);
+        if (!runs.length) continue;
+        // A side-view sleeve commonly touches the jacket/torso in the binary
+        // foreground mask. Searching only for a detached run (the v0.7.4
+        // behavior) therefore returned zero support on the maintained photos.
+        // Measure the complete side silhouette's half-depth instead. This is
+        // intentionally unsigned: a side photograph constrains depth magnitude
+        // but cannot prove front/back camera labeling or left/right arm identity.
+        const left = Math.min(...runs.map((run) => run.left));
+        const right = Math.max(...runs.map((run) => run.right));
+        const halfExtent = Math.max(Math.abs(centerX - left), Math.abs(right - centerX));
+        if (!Number.isFinite(halfExtent) || halfExtent < view.bounds.height * 0.012
+          || halfExtent > view.bounds.height * 0.22) continue;
+        extents.push(halfExtent * scale);
+      }
+      if (!extents.length) continue;
+      const silhouetteHalfDepth = median(extents);
+      // Place both arms in a shared anterior plane, partially embedded in the
+      // torso envelope. Depth magnitude comes from the actual side silhouette;
+      // front/back contours remain the sole source of bilateral X identity.
+      const centerZ = clamp(silhouetteHalfDepth * 0.45,
+        targetHeight * 0.025, targetHeight * 0.08);
+      const radiusZ = clamp(silhouetteHalfDepth * 0.16,
+        targetHeight * 0.010, targetHeight * 0.028);
       centerValues[index] = Number.isFinite(centerValues[index])
         ? median([centerValues[index], centerZ]) : centerZ;
       radiusValues[index] = Number.isFinite(radiusValues[index])
@@ -292,12 +305,11 @@ function buildFrontDepthTrack(views, part, targetHeight, sampleCount) {
     }
   }
 
-  const centers = interpolateSeries(centerValues, 0);
+  const centers = interpolateSeries(centerValues, targetHeight * 0.072);
   const radii = interpolateSeries(radiusValues, targetHeight * 0.018).map((value) =>
-    clamp(value, 0.012, part === 'arm' ? 0.075 : 0.09)
+    clamp(value, 0.012, 0.04)
   );
-  const support = smoothValues(observations.map((count) => count > 0 ? 1 : 0))
-    .map((value) => clamp(value, 0, 1));
+  const support = observations.map((count) => count > 0 ? 1 : 0);
   return {
     part,
     start,
@@ -876,12 +888,15 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
   const faceCenter = [
     0,
     (0.5 - 0.155) * targetHeight,
-    Math.max(0.035, faceProfile.depth * 0.67)
+    Math.max(0.035, faceProfile.depth * 0.62)
   ];
+  // Keep the face volume mostly inside the head envelope. The prior 0.67 +
+  // 0.56 depth ratio projected a large ellipsoid well beyond the hair/head
+  // surface, which read as a second protruding mask in oblique preview angles.
   const faceRadii = [
-    Math.max(0.045, faceProfile.width * 0.70),
-    targetHeight * 0.060,
-    Math.max(0.038, faceProfile.depth * 0.56)
+    Math.max(0.045, faceProfile.width * 0.60),
+    targetHeight * 0.052,
+    Math.max(0.030, faceProfile.depth * 0.40)
   ];
   const handShapes = ['left', 'right'].map((side) => {
     const track = tracks.arms[side];
@@ -958,12 +973,12 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
           const arm = section.arms[limb];
           const armDistance = cappedEllipticalDistance(x, z, arm.cx, arm.cz, arm.rx, arm.rz,
             rawT, arm.start, arm.end);
-          const shoulderBlend = 0.0025 + 0.0215 * (1 - smoothStep(0.315, 0.405, rawT));
+          const shoulderBlend = 0.0025 + 0.0215 * (1 - smoothStep(0.335, 0.515, rawT));
           distance = smoothMinimum(distance, armDistance, shoulderBlend);
           const leg = section.legs[limb];
           const legDistance = cappedEllipticalDistance(x, z, leg.cx, leg.cz, leg.rx, leg.rz,
             rawT, leg.start, leg.end);
-          const hipBlend = 0.0025 + 0.0155 * (1 - smoothStep(0.585, 0.685, rawT));
+          const hipBlend = 0.0025 + 0.0155 * (1 - smoothStep(0.605, 0.745, rawT));
           distance = smoothMinimum(distance, legDistance, hipBlend);
         }
         const faceDistance = ellipsoidDistance(x, y, z, faceCenter, faceRadii);
@@ -1144,6 +1159,7 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     gridSampleCount: grid.length,
     boundaryCappedLoopCount: repaired.cappedLoopCount,
     boundaryCappedEdgeCount: repaired.cappedEdgeCount,
+    faceCore: { center: faceCenter, radii: faceRadii },
     bounds: { halfX, halfY, halfZ }
   };
 }
@@ -1254,9 +1270,11 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         sampledPoints: surface.gridSampleCount,
         activeCells: surface.activeCellCount,
         smoothUnionRadius: 0.024,
-        armBlend: 'side-fitted-anterior-depth-and-proximal-shoulder-only',
-        legBlend: 'left-right-depth-stagger-and-proximal-hip-only',
+        armBlend: 'side-silhouette-depth-and-extended-shoulder-taper',
+        legBlend: 'left-right-depth-stagger-and-extended-hip-taper',
         armDepthSamples: tracks.supportedArmDepthSamples,
+        shoulderBlend: 'broad-at-deltoid-tapering-through-upper-arm',
+        hipBlend: 'broad-at-hip-tapering-through-upper-thigh',
         boundaryCappedLoops: surface.boundaryCappedLoopCount,
         boundaryCappedEdges: surface.boundaryCappedEdgeCount,
         colorProjection: 'masked-bilinear-linear-light-consensus'
@@ -1286,6 +1304,7 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
       isRigged: false,
       hasUVs: false,
       isUnifiedSurface: topology.connectedComponentCount === 1,
+      faceCore: { center: [...surface.faceCore.center], radii: [...surface.faceCore.radii] },
       warning: 'One blended procedural surface: no licensed base mesh, skeletal rig, semantic anatomy recognition, or UV texture atlas is included.'
     }
   };
