@@ -759,19 +759,65 @@ function sampleMaskedBilinear(view, x, y) {
     [x0 + 1, y0 + 1, tx * ty]
   ];
   const rgb = [0, 0, 0];
+  const validTaps = [];
   let validWeight = 0;
+  let dominantTap = null;
   for (const [px, py, weight] of taps) {
     if (weight <= 1e-8 || px < 0 || py < 0 || px >= view.width || py >= view.height) continue;
     const index = py * view.width + px;
     if (!view.mask[index]) continue;
     const offset = index * 4;
-    rgb[0] += view.pixels[offset] * weight;
-    rgb[1] += view.pixels[offset + 1] * weight;
-    rgb[2] += view.pixels[offset + 2] * weight;
+    const color = [view.pixels[offset] / 255, view.pixels[offset + 1] / 255, view.pixels[offset + 2] / 255];
+    const tap = { color, weight };
+    validTaps.push(tap);
+    if (!dominantTap || weight > dominantTap.weight + 1e-12) dominantTap = tap;
+    rgb[0] += color[0] * weight;
+    rgb[1] += color[1] * weight;
+    rgb[2] += color[2] * weight;
     validWeight += weight;
   }
   if (validWeight >= 0.32) {
-    return { color: rgb.map((value) => value / (255 * validWeight)), support: validWeight, distance: 0 };
+    // Ordinary bilinear interpolation blurs high-contrast illustration edges:
+    // a black eye/line-art texel mixed with adjacent skin/hair becomes a grey
+    // fringe. Keep interpolation inside a coherent color region, but anchor a
+    // sharp 2x2 neighborhood to its strongest bilinear texel. Low-contrast
+    // neighborhoods retain the original smooth bilinear behavior.
+    const maximumEdgeDistance = 0.22;
+    const anchorLinear = dominantTap.color.map(srgbToLinearChannel);
+    let maximumContrast = 0;
+    for (const tap of validTaps) {
+      if (tap.weight < 0.025) continue;
+      const linear = tap.color.map(srgbToLinearChannel);
+      const distance = Math.hypot(
+        linear[0] - anchorLinear[0],
+        linear[1] - anchorLinear[1],
+        linear[2] - anchorLinear[2]
+      );
+      maximumContrast = Math.max(maximumContrast, distance);
+    }
+    if (validTaps.length > 1 && maximumContrast > maximumEdgeDistance) {
+      const edgeRgb = [0, 0, 0];
+      let edgeWeight = 0;
+      for (const tap of validTaps) {
+        const linear = tap.color.map(srgbToLinearChannel);
+        const distance = Math.hypot(
+          linear[0] - anchorLinear[0],
+          linear[1] - anchorLinear[1],
+          linear[2] - anchorLinear[2]
+        );
+        if (distance > maximumEdgeDistance) continue;
+        edgeRgb[0] += tap.color[0] * tap.weight;
+        edgeRgb[1] += tap.color[1] * tap.weight;
+        edgeRgb[2] += tap.color[2] * tap.weight;
+        edgeWeight += tap.weight;
+      }
+      const divisor = edgeWeight > 1e-8 ? edgeWeight : dominantTap.weight;
+      const color = edgeWeight > 1e-8
+        ? edgeRgb.map((value) => value / divisor)
+        : dominantTap.color;
+      return { color, support: validWeight, distance: 0, edgePreserved: true };
+    }
+    return { color: rgb.map((value) => value / validWeight), support: validWeight, distance: 0, edgePreserved: false };
   }
 
   // Small registration error is common on a coarse proxy. Permit a very local
@@ -796,7 +842,8 @@ function sampleMaskedBilinear(view, x, y) {
   return {
     color: [view.pixels[offset] / 255, view.pixels[offset + 1] / 255, view.pixels[offset + 2] / 255],
     support: 0.55,
-    distance: Math.sqrt(bestDistance)
+    distance: Math.sqrt(bestDistance),
+    edgePreserved: false
   };
 }
 
@@ -1391,7 +1438,7 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         hipBlend: 'broad-at-hip-tapering-through-upper-thigh',
         boundaryCappedLoops: surface.boundaryCappedLoopCount,
         boundaryCappedEdges: surface.boundaryCappedEdgeCount,
-        colorProjection: 'masked-bilinear-linear-light-consensus'
+        colorProjection: 'foreground-edge-preserving-bilinear-linear-light-consensus'
       }
     },
     templateFit: {

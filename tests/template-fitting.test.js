@@ -183,6 +183,38 @@ export async function runTemplateFittingTests() {
       (0.5 - 66 / edgeView.bounds.height) * 1.8, 0], [0, 0, 1], 1.8);
   assert.equal(distantColor, null, 'color projection must reject pixels more than two pixels outside the mask');
 
+  // Keep crisp line art intact at a sharp source-photo boundary instead of
+  // averaging dark outlines into grey halos. Smooth gradients must still use
+  // bilinear interpolation (covered above).
+  const sharpEdgeView = {
+    ...gradientView,
+    templateCenterX: 64,
+    mask: new Uint8Array(128 * 160).fill(1),
+    pixels: new Uint8ClampedArray(128 * 160 * 4)
+  };
+  for (let y = 0; y < sharpEdgeView.height; y += 1) {
+    for (let x = 0; x < sharpEdgeView.width; x += 1) {
+      const offset = (y * sharpEdgeView.width + x) * 4;
+      const channel = x >= 65 ? 255 : 0;
+      sharpEdgeView.pixels[offset] = channel;
+      sharpEdgeView.pixels[offset + 1] = channel;
+      sharpEdgeView.pixels[offset + 2] = channel;
+      sharpEdgeView.pixels[offset + 3] = 255;
+    }
+  }
+  const edgePixelY = 80;
+  const edgePixelPosition = (pixelX) => [
+    (pixelX - sharpEdgeView.templateCenterX) * 1.8 / sharpEdgeView.bounds.height,
+    (0.5 - (edgePixelY - sharpEdgeView.bounds.minY) / sharpEdgeView.bounds.height) * 1.8,
+    0
+  ];
+  const crispDarkEdge = sampleTemplateViewColor([sharpEdgeView], edgePixelPosition(64.2), [0, 0, 1], 1.8);
+  const crispLightEdge = sampleTemplateViewColor([sharpEdgeView], edgePixelPosition(64.8), [0, 0, 1], 1.8);
+  assert.ok(crispDarkEdge && crispDarkEdge[0] < 0.08,
+    'high-contrast source texels must not be averaged into a grey fringe on the dark side of a line-art edge');
+  assert.ok(crispLightEdge && crispLightEdge[0] > 0.92,
+    'high-contrast source texels must retain the light-side detail across a line-art edge');
+
   // A tiny triangular opening from an exact-zero isosurface corner is capped,
   // but larger boundaries are deliberately left visible for diagnostics.
   const openTetra = repairSmallBoundaryLoops(
@@ -394,7 +426,7 @@ export async function runTemplateFittingTests() {
     assert.ok(mesh.templateFit.faceCore.radii[2] > 0
       && mesh.templateFit.faceCore.radii[2] < fitted.profiles[6].depth * 0.5,
     'face proxy depth must stay close to the head envelope instead of projecting a large face mask');
-    assert.equal(mesh.surfaceDiagnostics.implicitGrid.colorProjection, 'masked-bilinear-linear-light-consensus');
+    assert.equal(mesh.surfaceDiagnostics.implicitGrid.colorProjection, 'foreground-edge-preserving-bilinear-linear-light-consensus');
     const [gridX, gridY, gridZ] = mesh.surfaceDiagnostics.implicitGrid.dimensions;
     assert.ok(gridX <= 116 && gridY <= 264 && gridZ <= 86,
       'implicit surface sampling must stay inside the mobile/desktop memory bounds');

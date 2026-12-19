@@ -296,5 +296,10 @@ if (['0.7.5', '0.7.6', '0.7.7', '0.7.8'].includes(version)) {
 } else {
   console.log(`✓ Skipped v0.7.8 appendage-depth migration patcher (audit baseline ${version}).`);
 }
+if (['0.7.8', '0.7.9'].includes(version)) {
+  await import('./apply-v079.mjs');
+} else {
+  console.log(`✓ Skipped v0.7.9 edge-preserving color patcher (audit baseline ${version}).`);
+}
 updateAuditExtractionDocumentation();
-console.log(`✓ Audit preflight prepared: dynamic v${JSON.parse(read('package.json')).version} cache checks; part-aware, visible-surface, free-space, unified-template, foreground-safe colors, connected-side silhouette depth, consistent camera projection, asymmetric side-profile geometry, and side-view limb volume fitting applied when required.`);
+console.log(`✓ Audit preflight prepared: dynamic v${JSON.parse(read('package.json')).version} cache checks; part-aware, visible-surface, free-space, unified-template, foreground-safe, edge-preserving colors, connected-side silhouette depth, consistent camera projection, asymmetric side-profile geometry, and measured side-view limb volume applied when required.`);

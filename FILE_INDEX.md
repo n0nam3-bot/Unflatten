@@ -22,6 +22,7 @@
 - `scripts/apply-v076.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/apply-v076.mjs
 - `scripts/apply-v077.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/apply-v077.mjs
 - `scripts/apply-v078.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/apply-v078.mjs
+- `scripts/apply-v079.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/apply-v079.mjs
 - `scripts/apply-visible-surface-projection.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/apply-visible-surface-projection.mjs
 - `scripts/prepare-audit.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/prepare-audit.mjs
 - `scripts/regenerate-file-index.mjs` — https://raw.githubusercontent.com/n0nam3-bot/Unflatten/main/scripts/regenerate-file-index.mjs

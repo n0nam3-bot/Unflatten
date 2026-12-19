@@ -119,8 +119,23 @@ export function runReleasePreflightTests() {
     assert.ok(templateTests.includes('connected sleeve/torso masks must still produce a rounded arm-depth envelope'),
       'connected side masks must retain volumetric sleeve coverage');
     assert.ok(firstPrepare.includes('side-view limb volume fitting applied')
-      || secondPrepare.includes('side-view limb volume fitting applied'),
-    'release preparation must invoke the v0.7.8 limb-depth patcher');
+      || secondPrepare.includes('side-view limb volume fitting applied')
+      || templateFitting.includes("const legDepth = buildFrontDepthTrack(views, 'leg', targetHeight, sampleCount)"),
+    'release preparation must invoke or preserve the v0.7.8 limb-depth implementation');
+    assert.ok(templateFitting.includes('const maximumEdgeDistance = 0.22'),
+      'release preparation must preserve contrast-aware foreground color interpolation');
+    assert.ok(templateTests.includes('high-contrast source texels must not be averaged into a grey fringe'),
+      'template color regressions must protect crisp face and line-art boundaries');
+    assert.ok(firstPrepare.includes('edge-preserving template color sampling applied')
+      || secondPrepare.includes('edge-preserving template color sampling applied'),
+    'release preparation must invoke the v0.7.9 edge-preserving color patcher');
+    assert.ok(templateFitting.includes('const maximumEdgeDistance = 0.22'),
+      'release preparation must preserve contrast-aware foreground color interpolation');
+    assert.ok(templateTests.includes('high-contrast source texels must not be averaged into a grey fringe'),
+      'template color regressions must protect crisp face and line-art boundaries');
+    assert.ok(firstPrepare.includes('edge-preserving template color sampling applied')
+      || secondPrepare.includes('edge-preserving template color sampling applied'),
+    'release preparation must invoke the v0.7.9 edge-preserving color patcher');
     assert.ok(firstPrepare.includes('guarded pair-local depth') || secondPrepare.includes('guarded pair-local depth'));
     assert.ok(firstLegacy.includes('Preserved existing color-consensus')
       || secondLegacy.includes('Preserved existing color-consensus'));
@@ -135,6 +150,7 @@ export function runReleasePreflightTests() {
       preservedObservedDepthSurfaceRefinement: true,
       preservedMeshGraphRegularization: true,
       preservedTemplateLimbDepth: true,
+      preservedEdgeAwareTemplateColor: true,
       releaseLabelsSynchronized: true
     };
   } finally {

@@ -2,7 +2,7 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable directional mesh from reference photos locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current baseline: v0.7.8.** The production mesh now fits validated observed-depth samples with a confidence-weighted, one-ring mesh-graph regularizer. A vertex must still face a genuine source camera, pass its mesh visibility buffer, and lie near a supported first-visible depth sample. Corrections are solved over existing triangle edges only; smoothing is suppressed across sharp normal changes and long edges. Measured vertices retain strong data terms, while only their immediate unsupported neighbors may receive a small, capped transition correction. The update cannot propagate into a second ring, add faces, bridge separate components, or infer hidden anatomy. Local triangle-flip/collapse checks, the first-visible free-space rule, two-map vote, 45% occupancy cap, and watertight fallback remain intact. This is a more coherent local fit, not global surface completion or verified gaming/sculpting-grade reconstruction; maintained-character visual validation remains pending.
+> **Current baseline: v0.7.9.** The production mesh now fits validated observed-depth samples with a confidence-weighted, one-ring mesh-graph regularizer. A vertex must still face a genuine source camera, pass its mesh visibility buffer, and lie near a supported first-visible depth sample. Corrections are solved over existing triangle edges only; smoothing is suppressed across sharp normal changes and long edges. Measured vertices retain strong data terms, while only their immediate unsupported neighbors may receive a small, capped transition correction. The update cannot propagate into a second ring, add faces, bridge separate components, or infer hidden anatomy. Local triangle-flip/collapse checks, the first-visible free-space rule, two-map vote, 45% occupancy cap, and watertight fallback remain intact. This is a more coherent local fit, not global surface completion or verified gaming/sculpting-grade reconstruction; maintained-character visual validation remains pending.
 
 ## What it currently does
 
@@ -27,6 +27,12 @@
 - Processes photos in the browser; source images are never sent to a reconstruction server.
 
 ## v0.7.0 template-guided component profiles (experimental)
+
+### v0.7.9 edge-preserving source-photo color sampling
+
+The v0.7.8 preview showed that high-frequency illustration details—eye lines, mouth edges, hair strands, and garment outlines—were still softened when a projected mesh vertex landed between contrasting source pixels. v0.7.9 keeps the existing foreground-only bilinear sampler for smooth color regions, but detects a high-contrast 2×2 neighborhood in linear RGB and restricts interpolation to the color region containing the strongest bilinear tap. This avoids averaging dark line art with adjacent skin, hair, or clothing into a grey fringe while preserving smooth interpolation across low-contrast gradients.
+
+The change affects the opt-in template proxy's vertex-color sampling only. It does not alter silhouettes, mesh positions, topology, the default directional visual hull, or the export color-space rules. Regression tests verify both sides of a sharp black/white edge and retain the existing smooth-gradient, background-exclusion, and multi-view color-consensus checks. This is still vertex color, not a UV texture atlas; the maintained character needs another browser export to judge visible detail improvement.
 
 ### v0.7.8 measured volumetric arm and leg depth
 

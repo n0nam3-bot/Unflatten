@@ -1,7 +1,13 @@
-# Unflatten reconstruction pipeline — 0.7.8
+# Unflatten reconstruction pipeline — 0.7.9
 ## ZIP upload and audit persistence semantics
 
 The Upload job validates and extracts each direct-child ZIP into its isolated GitHub Actions workspace, then packages the expanded repository snapshot and manifest as a short-lived artifact. This is a temporary runner operation, not a commit to main. The Audit job restores that snapshot, applies release preparation, regenerates the file index, and runs the full test suite. Only after every audit check passes does the workflow remove processed ZIPs and commit the extracted/updated repository tree. Therefore, a successful Upload stage followed by a failed Audit stage leaves the ZIP in uploads/ and does not show its expanded source files in the repository. The correct recovery is to upload a repair ZIP or rerun the pipeline with all required source archives still present; do not assume runner-local extracted files persisted.
+
+## v0.7.9: edge-preserving source-photo color sampling
+
+The v0.7.8 maintained-character preview still showed softened high-contrast illustration details. The template sampler previously used ordinary foreground-only bilinear interpolation for every 2×2 source neighborhood. At an eye line, mouth boundary, hair strand, or clothing outline, this averaged dark line art with adjacent skin/hair/fabric pixels into a low-contrast fringe. v0.7.9 keeps bilinear interpolation in smooth regions, but detects when any meaningful tap differs from the strongest bilinear tap by more than 0.22 in linear RGB. In that case, only taps inside the dominant tap's color region are renormalized and averaged. The anchor is selected by interpolation weight, with a stable tap-order tie break.
+
+This is a local edge-aware color sampler, not a new segmentation or geometry pass. It continues to require valid foreground-mask samples and retains the two-pixel nearest-foreground fallback only for small registration errors. It changes neither vertex positions nor triangle topology, and it does not generate UV coordinates or a texture atlas. Existing low-contrast gradient, sharp-edge, mask-edge, color-consensus, and watertight-template tests remain in the audit. A fresh maintained-character export is required before claiming visible improvement.
 
 ## v0.7.8: measured volumetric arm and leg depth
 

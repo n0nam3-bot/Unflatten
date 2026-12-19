@@ -2,7 +2,17 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.7.8` — replaces independent observed-depth vertex nudges with a confidence-weighted one-ring mesh-graph solve. Direct depth constraints still require front-facing, camera-visible existing vertices and nearby validated measurements. Corrections are regularized only over short existing triangle edges with compatible normals; the immediate unsupported neighbor ring can move by at most 0.3 source voxels, and no second-ring propagation is allowed. Disconnected components and sharp normal transitions are not joined. The v0.6.5 local triangle-preservation guard and the v0.6.4 first-visible free-space rule / two-map vote / 45% cap / watertight rollback remain active; the v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. This is local connected-mesh fitting, not global TSDF completion or a learned shape prior. Maintained-character visual validation remains pending.
+**Current application baseline:** `v0.7.9` — replaces independent observed-depth vertex nudges with a confidence-weighted one-ring mesh-graph solve. Direct depth constraints still require front-facing, camera-visible existing vertices and nearby validated measurements. Corrections are regularized only over short existing triangle edges with compatible normals; the immediate unsupported neighbor ring can move by at most 0.3 source voxels, and no second-ring propagation is allowed. Disconnected components and sharp normal transitions are not joined. The v0.6.5 local triangle-preservation guard and the v0.6.4 first-visible free-space rule / two-map vote / 45% cap / watertight rollback remain active; the v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. This is local connected-mesh fitting, not global TSDF completion or a learned shape prior. Maintained-character visual validation remains pending.
+
+## Implemented — v0.7.9 edge-preserving template color sampling (synthetic regression passed; maintained-character visual review pending)
+
+- [x] Detect high-contrast source-pixel neighborhoods in linear RGB before averaging a foreground-only 2×2 sample.
+- [x] Keep interpolation within the dominant bilinear color region at line-art edges to avoid grey fringes across eyes, mouth, hair outlines, and clothing seams.
+- [x] Preserve ordinary bilinear interpolation for low-contrast gradients and preserve the existing foreground mask / two-pixel registration guard.
+- [x] Add sharp-edge regressions for both sides of a source boundary and retain existing smooth-gradient, background-exclusion, and cross-view color-consensus checks.
+- [x] Keep geometry, topology, the stable visual-hull default, and mobile grid limits unchanged.
+- [ ] Re-export the maintained character and review face, hairline, eye, mouth, plaid, and clothing edge clarity from front, diagonal, side, and rear views.
+- [ ] Continue toward a real UV atlas with per-face camera visibility and a validated deformable humanoid template; this release still uses vertex colors and a procedural proxy.
 
 ## In progress — v0.7.8 measured volumetric arm and leg depth (regressions added; full audit and maintained-character visual review pending)
 
@@ -21,6 +31,16 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Made the template-quality Handoff migration guard preserve current and future proxy-version labels instead of assuming only v0.7.3/v0.7.4 wording.
 - [x] Added a release-preflight regression proving two preparation passes do not downgrade the Handoff proxy invariant.
 - [ ] Verify the repaired v0.7.8 ZIP pair completes the full GitHub Actions audit and Pages deployment.
+
+## In progress — v0.7.8 measured volumetric arm and leg depth (regressions added; full audit and maintained-character visual review pending)
+
+- [x] Replace the very small side-derived sleeve radius with a bounded, height-normalized arm-depth track from genuine 90° / 270° silhouettes.
+- [x] Fit a separate lower-limb depth track rather than using only a fixed fraction of the central body depth.
+- [x] Keep side-view depth unsigned and shared; front/back images remain the only source of bilateral limb identity.
+- [x] Keep sleeve volumes embedded at the shoulder and preserve the existing left/right leg stagger and smooth-union topology.
+- [x] Report arm and leg side-depth support separately and test continuous sleeve/torso masks.
+- [ ] Review arm thickness, wrist/hand transitions, thigh/calf proportions, and side silhouette in a fresh maintained-character export.
+- [ ] Continue toward a verified deformable humanoid base mesh, semantic part-aware fitting, and a multi-view UV texture atlas.
 
 ## Implemented — v0.7.7 asymmetric side-profile body fitting (synthetic regression passed; maintained-character visual review pending)
 
