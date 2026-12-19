@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0b0d12">
   <meta name="description" content="Build a multi-angle 3D visual hull from up to eight photos, entirely in your browser.">
   <title>Unflatten — Photo to 3D</title>
-  <link rel="stylesheet" href="styles.css?v=0.7.1">
+  <link rel="stylesheet" href="styles.css?v=0.7.2">
   <style>
     .file-chip { grid-template-columns: minmax(0, 1fr) 56px 112px 25px; }
     .file-direction { width: 112px; }
@@ -23,7 +23,7 @@
       }
     }
   </script>
-  <script type="module" src="src/ui/app.js?v=0.7.1"></script>
+  <script type="module" src="src/ui/app.js?v=0.7.2"></script>
 </head>
 <body>
   <main class="app-shell">
@@ -33,7 +33,7 @@
         <span>unflatten</span>
       </a>
       <div class="topbar-meta">
-        <span class="version-tag">BROWSER PREVIEW · v0.7.1</span>
+        <span class="version-tag">BROWSER PREVIEW · v0.7.2</span>
         <a class="source-link" href="https://github.com/n0nam3-bot/Unflatten" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
       </div>
     </header>
@@ -65,9 +65,9 @@
           </div>
           <select id="reconstruction-mode" class="mode-select">
             <option value="visual-hull" selected>Directional visual hull · stable</option>
-            <option value="template-guided">Template-guided components · experimental</option>
+            <option value="template-guided">Template-guided unified surface · experimental</option>
           </select>
-          <p>Template mode traces separate sleeve and leg contours from front/back photos, builds one continuous torso-to-skirt surface, and adds hands and shoes. The stable visual-hull path remains the default.</p>
+          <p>Template mode blends the head, torso, limbs, hands, and shoes into one connected surface. Front/back contours guide appendage placement; the default visual-hull path remains stable.</p>
         </section>
 
         <div class="setting-row" hidden style="display:none">

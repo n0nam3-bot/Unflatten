@@ -33,19 +33,18 @@ function updateAppDiagnostics() {
   }
 `;
   const newBlock = `  if (mesh.templateFit?.active) {
-    elements.modelState.textContent = 'CONTOUR-FITTED PROXY';
+    elements.modelState.textContent = 'UNIFIED CONTOUR PROXY';
     elements.modelState.title = mesh.templateFit.warning;
     if (elements.depthDiagnostics) {
       const contours = mesh.templateFit.contourDiagnostics || {};
       elements.depthDiagnostics.dataset.active = 'true';
-      elements.depthDiagnostics.textContent = 'Contour-fitted component proxy · '
+      elements.depthDiagnostics.textContent = 'Unified smooth-union surface · '
         + mesh.templateFit.realViewCount + ' genuine views · '
-        + mesh.templateFit.profileSamples + ' vertical sections · '
-        + 'front/back contour support: arms ' + (contours.supportedArmSamples || 0)
+        + mesh.templateFit.profileSamples + ' height sections · '
+        + 'measured contour support: arms ' + (contours.supportedArmSamples || 0)
         + ' / legs ' + (contours.supportedLegSamples || 0) + ' · '
-        + mesh.templateFit.components.length + ' separate closed shells · '
-        + mesh.templateFit.componentNames.join(', ')
-        + '. No rig, semantic anatomy, or UV texture atlas.';
+        + (mesh.templateFit.isUnifiedSurface ? 'one connected surface' : 'topology check') + ' · '
+        + mesh.vertexCount.toLocaleString() + ' vertices · smooth-union SDF';
     }
   }
 `;
@@ -60,12 +59,13 @@ function updateIndex() {
   const file = 'index.html';
   let source = read(file);
   const oldCopy = '<p>Template mode fits separate head, torso, garment, arm, and leg profiles to the supplied views. The stable visual-hull path remains the default.</p>';
-  const newCopy = '<p>Template mode traces separate sleeve and leg contours from front/back photos, builds one continuous torso-to-skirt surface, and adds hands and shoes. The stable visual-hull path remains the default.</p>';
+  const previousCopy = '<p>Template mode traces separate sleeve and leg contours from front/back photos, builds one continuous torso-to-skirt surface, and adds hands and shoes. The stable visual-hull path remains the default.</p>';
+  const newCopy = '<p>Template mode blends the head, torso, limbs, hands, and shoes into one connected surface. Front/back contours guide appendage placement; the default visual-hull path remains stable.</p>';
   const panelPattern = /        <section class="mode-panel" aria-label="Reconstruction method">[\s\S]*?        <\/section>/g;
   let count = 0;
   source = source.replace(panelPattern, (block) => {
     count += 1;
-    return count === 1 ? block.replace(oldCopy, newCopy) : '';
+    return count === 1 ? block.replace(oldCopy, newCopy).replace(previousCopy, newCopy) : '';
   });
   if (!count || !source.includes(newCopy)) {
     throw new Error('Template-improvement patch could not verify the reconstruction-mode guidance text.');

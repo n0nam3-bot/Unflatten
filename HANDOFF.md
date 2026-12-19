@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.7.1 · **Current production path:** corrected directional visual hull, guarded local depth, constrained yaw calibration, and graph-regularized observed-depth surface fitting. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. Measured vertices must face and be visible in a genuine source camera. Their normal-direction corrections are regularized only across immediate existing mesh edges with compatible normals and bounded edge lengths. Unmeasured direct neighbors may receive a small correction capped at 0.3 source voxels; no second-ring propagation, disconnected-component bridging, new faces, hidden-anatomy inference, or global surface completion is allowed. Local triangle-flip/collapse checks remain mandatory. Maintained-character visual validation remains mandatory.
+> **Application baseline:** v0.7.2 · **Current production path:** corrected directional visual hull, guarded local depth, constrained yaw calibration, and graph-regularized observed-depth surface fitting. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. Measured vertices must face and be visible in a genuine source camera. Their normal-direction corrections are regularized only across immediate existing mesh edges with compatible normals and bounded edge lengths. Unmeasured direct neighbors may receive a small correction capped at 0.3 source voxels; no second-ring propagation, disconnected-component bridging, new faces, hidden-anatomy inference, or global surface completion is allowed. Local triangle-flip/collapse checks remain mandatory. Maintained-character visual validation remains mandatory.
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages.
 
 ## Required reading order
@@ -10,11 +10,11 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 ## Architecture invariants
 
 - Reconstruction is free and local in the visitor's browser. Never introduce a hosted image upload, AI generation service, paid inference, API key, required account, or backend.
-- The v0.7.1 Template-guided components selector remains opt-in; the directional visual-hull path remains the default. The current template is a browser-generated proxy, not a licensed pre-rigged humanoid asset.
+- The v0.7.2 Template-guided components selector remains opt-in; the directional visual-hull path remains the default. The current template is a browser-generated proxy, not a licensed pre-rigged humanoid asset.
 - Template profile measurements use only genuine views and a shared character-height scale. Mirrored photos must never be counted as independent observations.
 - The v0.7.1 fitter derives left/right sleeve and leg centerlines from detached front/back foreground runs. Correct the rear-view horizontal sign before combining observations; side views constrain depth but do not independently establish lateral limb identity.
-- Keep the torso-to-skirt as one continuous loft. Do not restore overlapping capped waist shells or fixed-offset appendage placement; hands, shoes, and the shallow face core remain separate proxy components.
-- The v0.7.1 proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas. Maintain the stable visual-hull fallback until maintained-character comparison verifies the new proportions.
+- The template proxy is one smooth-union signed-distance surface extracted with marching tetrahedra. Keep the head/neck/trunk/garment core continuous and blend contour-guided limbs, face, hands, and shoes into it; do not restore independent capped component shells.
+- The v0.7.2 proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas. Maintain the stable visual-hull fallback until maintained-character comparison verifies the unified surface on the maintained character.
 - Template profile measurements use only genuine views and a shared character-height scale. Mirrored photos must never be counted as independent observations.
 - Preserve GitHub Pages compatibility: native HTML/CSS/JavaScript ES modules, no bundler or required local install.
 - Three.js handles the viewport and geometry export, not the reconstruction algorithm. It is loaded as a pinned ESM dependency from jsDelivr.
@@ -61,7 +61,7 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - `index.html`, `styles.css` — static app entry and responsive styling.
 - `src/ui/app.js` — photo slots, per-photo direction assignment/removal, reconstruction orchestration, viewer and exports.
 - `src/core/reconstructor.js` — silhouette preparation, directional visual-hull/free-space carving, guarded depth fusion, Gaussian isosurface extraction, observed-depth mesh refinement, projected vertex color, and topology diagnostics.
-- `src/core/template-fitting.js` — opt-in silhouette-profile fitting, front/back contour-traced arms and legs, a continuous torso/garment loft, and hand/foot proxy components.
+- `src/core/template-fitting.js` — opt-in height-profile and front/back contour fitting, fused into one smooth-union SDF surface with marching-tetrahedra extraction and vertex-color projection.
 
 - `src/core/surface-refinement.js` — conservative, visibility-gated point-to-plane vertex corrections from validated depth maps; preserves unsupported vertices and validates face orientation.
 - `src/core/turntable-depth.js` — all-azimuth pair candidates, 3+ view landmark-track construction, least-squares orthographic point fitting, appearance/height region consistency, local depth maps, and voxel occlusion checks.
@@ -94,7 +94,7 @@ Never ask the user to paste source code or manually edit files. Keep the single 
 
 ## FILES TO DELETE
 
-- None in v0.7.1. Retired side-wrap and profile-fusion experiments remain isolated because their files and regression tests are still referenced by the audit; no path is safe to delete in this release.
+- None in v0.7.2. Retired side-wrap and profile-fusion experiments remain isolated because their files and regression tests are still referenced by the audit; no path is safe to delete in this release.
 
 ## Required close-out
 

@@ -147,4 +147,5 @@ await import('./apply-visible-surface-projection.mjs');
 await import('./apply-depth-free-space-carving.mjs');
 await import('./apply-template-guided.mjs');
 await import('./apply-template-improvements.mjs');
-console.log(`✓ Audit preflight prepared: dynamic v${version} cache checks; part-aware, visible-surface, free-space, template-guided, and contour-fit paths applied.`);
+await import('./apply-template-union.mjs');
+console.log(`✓ Audit preflight prepared: dynamic v${version} cache checks; part-aware, visible-surface, free-space, template-guided contour fit, and unified smooth-union surface applied.`);

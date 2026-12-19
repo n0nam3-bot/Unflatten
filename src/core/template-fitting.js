@@ -1,11 +1,10 @@
 /**
  * Deterministic, browser-only component-profile template fitting.
  *
- * This v0.7.1 experiment builds a contour-fitted parametric humanoid proxy from
- * measured silhouette sections. Each major component has its own loft so a
- * single global ellipse cannot merge the torso, arms, skirt/garment, and legs.
- * It is intentionally not a semantic recognizer, skeletal rig, UV system, or
- * replacement for observed multi-view geometry.
+ * v0.7.2 builds a single blended implicit surface from measured body profiles
+ * and front/back appendage contours. A smooth-union signed-distance field
+ * removes the intersecting closed-shell seams of the earlier proxy. This is
+ * still a geometric proxy, not semantic anatomy, a skeletal rig, or a UV atlas.
  */
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -387,145 +386,26 @@ function profileAt(profiles, t) {
   return output;
 }
 
-function makeGeometryBuilder() {
-  const positions = [];
-  const indices = [];
-  const normalSums = [];
-  const componentNames = [];
-  const componentRanges = [];
-
-  const addVertex = (x, y, z) => {
-    const index = positions.length / 3;
-    positions.push(x, y, z);
-    normalSums.push(0, 0, 0);
-    return index;
-  };
-  const addTriangle = (a, b, c, expected) => {
-    const pa = positions.slice(a * 3, a * 3 + 3);
-    const pb = positions.slice(b * 3, b * 3 + 3);
-    const pc = positions.slice(c * 3, c * 3 + 3);
-    const ab = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
-    const ac = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
-    let normal = [
-      ab[1] * ac[2] - ab[2] * ac[1],
-      ab[2] * ac[0] - ab[0] * ac[2],
-      ab[0] * ac[1] - ab[1] * ac[0]
-    ];
-    if (normal[0] * expected[0] + normal[1] * expected[1] + normal[2] * expected[2] < 0) {
-      [b, c] = [c, b];
-      normal = normal.map((value) => -value);
-    }
-    if (Math.hypot(...normal) < 1e-12) return;
-    indices.push(a, b, c);
-    for (const vertex of [a, b, c]) {
-      normalSums[vertex * 3] += normal[0];
-      normalSums[vertex * 3 + 1] += normal[1];
-      normalSums[vertex * 3 + 2] += normal[2];
-    }
-  };
-
-  const addLoft = (name, section, samples = 18, segments = 24) => {
-    const vertexStart = positions.length / 3;
-    const indexStart = indices.length;
-    const rings = [];
-    const start = section.start;
-    const end = section.end;
-    for (let row = 0; row < samples; row += 1) {
-      const t = start + (end - start) * row / (samples - 1);
-      const p = profileAt(section.profiles, t);
-      const rx = Math.max(0.004, section.rx(p, t));
-      const rz = Math.max(0.004, section.rz(p, t));
-      const cx = section.cx ? section.cx(p, t) : 0;
-      const cz = section.cz ? section.cz(p, t) : 0;
-      const y = (0.5 - t) * section.height;
-      const ring = [];
-      for (let segment = 0; segment < segments; segment += 1) {
-        const angle = segment / segments * Math.PI * 2;
-        ring.push(addVertex(cx + Math.cos(angle) * rx, y, cz + Math.sin(angle) * rz));
-      }
-      rings.push({ ring, cx, cz, y });
-    }
-
-    const topCenter = addVertex(rings[0].cx, rings[0].y + 0.0001, rings[0].cz);
-    const bottomCenter = addVertex(rings[rings.length - 1].cx, rings[rings.length - 1].y - 0.0001, rings[rings.length - 1].cz);
-    for (let segment = 0; segment < segments; segment += 1) {
-      const next = (segment + 1) % segments;
-      const angle = (segment + 0.5) / segments * Math.PI * 2;
-      addTriangle(topCenter, rings[0].ring[next], rings[0].ring[segment], [0, 1, 0]);
-      addTriangle(bottomCenter, rings[rings.length - 1].ring[segment], rings[rings.length - 1].ring[next], [0, -1, 0]);
-      for (let row = 0; row < rings.length - 1; row += 1) {
-        const a = rings[row].ring[segment];
-        const b = rings[row].ring[next];
-        const c = rings[row + 1].ring[segment];
-        const d = rings[row + 1].ring[next];
-        const radial = [Math.cos(angle), 0, Math.sin(angle)];
-        addTriangle(a, b, c, radial);
-        addTriangle(b, d, c, radial);
-      }
-    }
-    componentNames.push(name);
-    componentRanges.push({
-      name,
-      vertexStart,
-      vertexCount: positions.length / 3 - vertexStart,
-      indexStart,
-      triangleCount: (indices.length - indexStart) / 3
-    });
-  };
-
-  const addEllipsoid = (name, center, radii, latitudeSegments = 12, longitudeSegments = 28) => {
-    const vertexStart = positions.length / 3;
-    const indexStart = indices.length;
-    const [cx, cy, cz] = center;
-    const [rx, ry, rz] = radii;
-    const top = addVertex(cx, cy + ry, cz);
-    const bottom = addVertex(cx, cy - ry, cz);
-    const rings = [];
-    for (let latitude = 1; latitude < latitudeSegments; latitude += 1) {
-      const polar = latitude / latitudeSegments * Math.PI;
-      const ring = [];
-      for (let longitude = 0; longitude < longitudeSegments; longitude += 1) {
-        const angle = longitude / longitudeSegments * Math.PI * 2;
-        ring.push(addVertex(
-          cx + Math.sin(polar) * Math.cos(angle) * rx,
-          cy + Math.cos(polar) * ry,
-          cz + Math.sin(polar) * Math.sin(angle) * rz
-        ));
-      }
-      rings.push(ring);
-    }
-    for (let segment = 0; segment < longitudeSegments; segment += 1) {
-      const next = (segment + 1) % longitudeSegments;
-      addTriangle(top, rings[0][next], rings[0][segment], [0, 1, 0]);
-      addTriangle(bottom, rings[rings.length - 1][segment], rings[rings.length - 1][next], [0, -1, 0]);
-      for (let row = 0; row < rings.length - 1; row += 1) {
-        const a = rings[row][segment];
-        const b = rings[row][next];
-        const c = rings[row + 1][segment];
-        const d = rings[row + 1][next];
-        const angle = (segment + 0.5) / longitudeSegments * Math.PI * 2;
-        const polar = (row + 1) / latitudeSegments * Math.PI;
-        const expected = [Math.sin(polar) * Math.cos(angle), Math.cos(polar), Math.sin(polar) * Math.sin(angle)];
-        addTriangle(a, b, c, expected);
-        addTriangle(b, d, c, expected);
-      }
-    }
-    componentNames.push(name);
-    componentRanges.push({
-      name,
-      vertexStart,
-      vertexCount: positions.length / 3 - vertexStart,
-      indexStart,
-      triangleCount: (indices.length - indexStart) / 3
-    });
-  };
-
-  return { positions, indices, normalSums, componentNames, componentRanges, addLoft, addEllipsoid };
-}
-
 function topologyDiagnostics(positions, indices) {
   const vertexCount = positions.length / 3;
   const edgeUse = new Map();
+  const parent = new Uint32Array(vertexCount);
+  const usedVertices = new Uint8Array(vertexCount);
+  for (let vertex = 0; vertex < vertexCount; vertex += 1) parent[vertex] = vertex;
+  const findRoot = (vertex) => {
+    let root = vertex;
+    while (parent[root] !== root) root = parent[root];
+    while (parent[vertex] !== vertex) {
+      const next = parent[vertex];
+      parent[vertex] = root;
+      vertex = next;
+    }
+    return root;
+  };
+  const unite = (a, b) => {
+    const rootA = findRoot(a), rootB = findRoot(b);
+    if (rootA !== rootB) parent[rootB] = rootA;
+  };
   let degenerateTriangleCount = 0;
   for (let index = 0; index < indices.length; index += 3) {
     const a = indices[index], b = indices[index + 1], c = indices[index + 2];
@@ -533,6 +413,8 @@ function topologyDiagnostics(positions, indices) {
       degenerateTriangleCount += 1;
       continue;
     }
+    usedVertices[a] = 1; usedVertices[b] = 1; usedVertices[c] = 1;
+    unite(a, b); unite(b, c); unite(c, a);
     for (const [u, v] of [[a, b], [b, c], [c, a]]) {
       const low = Math.min(u, v), high = Math.max(u, v);
       const key = `${low}:${high}`;
@@ -541,6 +423,10 @@ function topologyDiagnostics(positions, indices) {
   }
   let boundaryEdgeCount = 0;
   let nonManifoldEdgeCount = 0;
+  const roots = new Set();
+  for (let vertex = 0; vertex < vertexCount; vertex += 1) {
+    if (usedVertices[vertex]) roots.add(findRoot(vertex));
+  }
   for (const uses of edgeUse.values()) {
     if (uses === 1) boundaryEdgeCount += 1;
     else if (uses > 2) nonManifoldEdgeCount += 1;
@@ -550,6 +436,7 @@ function topologyDiagnostics(positions, indices) {
     nonManifoldEdgeCount,
     degenerateTriangleCount,
     edgeCount: edgeUse.size,
+    connectedComponentCount: roots.size,
     watertight: boundaryEdgeCount === 0 && nonManifoldEdgeCount === 0 && degenerateTriangleCount === 0,
     vertexCount
   };
@@ -612,9 +499,349 @@ function sampleViewColor(views, position, normal, targetHeight) {
   ];
 }
 
+/** Smooth minimum used to fuse intersecting body and appendage distance fields. */
+function smoothMinimum(a, b, radius) {
+  if (!(radius > 0)) return Math.min(a, b);
+  const blend = clamp(0.5 + 0.5 * (b - a) / radius, 0, 1);
+  return b * (1 - blend) + a * blend - radius * blend * (1 - blend);
+}
+
+function smoothStep(edge0, edge1, value) {
+  const t = clamp((value - edge0) / Math.max(1e-8, edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function ellipsoidDistance(x, y, z, center, radii) {
+  const dx = (x - center[0]) / radii[0];
+  const dy = (y - center[1]) / radii[1];
+  const dz = (z - center[2]) / radii[2];
+  const k0 = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  const k1 = Math.sqrt(
+    (dx / radii[0]) ** 2 + (dy / radii[1]) ** 2 + (dz / radii[2]) ** 2
+  );
+  return k1 > 1e-8 ? k0 * (k0 - 1) / k1 : -Math.min(...radii);
+}
+
+async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolution, dimensions, onProgress }) {
+  const halfX = Math.max(0.36, dimensions.width * 0.5 + 0.105);
+  const halfZ = Math.max(0.23, dimensions.depth * 0.5 + 0.09);
+  const halfY = targetHeight * 0.515;
+  const nx = clamp(Math.round(resolution * 0.90), 48, 116);
+  const ny = clamp(Math.round(resolution * 2.00), 96, 264);
+  const nz = clamp(Math.round(resolution * 0.66), 32, 86);
+  const dx = (2 * halfX) / (nx - 1);
+  const dy = (2 * halfY) / (ny - 1);
+  const dz = (2 * halfZ) / (nz - 1);
+  const grid = new Float32Array(nx * ny * nz);
+  const indexOf = (ix, iy, iz) => (iy * nx + ix) * nz + iz;
+  const gridX = (ix) => -halfX + ix * dx;
+  const gridY = (iy) => halfY - iy * dy;
+  const gridZ = (iz) => -halfZ + iz * dz;
+
+  const bodyTransition = (t) => smoothStep(0.455, 0.60, t);
+  // One uninterrupted head/neck/trunk/garment profile. The two transitions
+  // describe the neck valley and shoulder recovery without a capped joint.
+  const coreScale = (t) => {
+    const neckIn = smoothStep(0.195, 0.275, t);
+    const neckOut = smoothStep(0.245, 0.345, t);
+    return 0.96 - 0.34 * neckIn + 0.37 * neckOut + 0.13 * bodyTransition(t);
+  };
+  const coreDepthScale = (t) => {
+    const neckIn = smoothStep(0.195, 0.275, t);
+    const neckOut = smoothStep(0.245, 0.345, t);
+    return 0.95 - 0.28 * neckIn + 0.29 * neckOut + 0.09 * bodyTransition(t);
+  };
+  const coreSection = {
+    profiles, height: targetHeight, start: 0.015, end: 0.60,
+    rx: (p, t) => p.width * coreScale(t),
+    rz: (p, t) => p.depth * coreDepthScale(t)
+  };
+
+  const armSections = ['left', 'right'].map((side) => {
+    const track = tracks.arms[side];
+    return {
+      side, track, profiles, height: targetHeight, start: 0.245, end: 0.64,
+      rx: (p, t) => {
+        const measured = sampleContourTrack(track, clamp(t, track.start, track.end), 'radiusX');
+        const attach = 0.68 + 0.32 * smoothStep(0.245, 0.335, t);
+        return Math.max(0.012, measured * attach);
+      },
+      rz: (p, t) => Math.max(0.014, Math.min(0.060, p.depth * 0.21)),
+      cx: (p, t) => sampleContourTrack(track, clamp(t, track.start, track.end), 'centerX')
+    };
+  });
+  const legSections = ['left', 'right'].map((side) => {
+    const track = tracks.legs[side];
+    return {
+      side, track, profiles, height: targetHeight, start: 0.555, end: 0.998,
+      rx: (p, t) => {
+        const measured = sampleContourTrack(track, clamp(t, track.start, track.end), 'radiusX');
+        const attach = 0.62 + 0.38 * smoothStep(0.555, 0.645, t);
+        return Math.max(0.014, measured * attach);
+      },
+      rz: (p) => Math.max(0.018, Math.min(0.075, p.depth * 0.34)),
+      cx: (p, t) => sampleContourTrack(track, clamp(t, track.start, track.end), 'centerX')
+    };
+  });
+
+  const faceProfile = profileAt(profiles, 0.155);
+  const faceCenter = [
+    0,
+    (0.5 - 0.155) * targetHeight,
+    Math.max(0.035, faceProfile.depth * 0.67)
+  ];
+  const faceRadii = [
+    Math.max(0.045, faceProfile.width * 0.70),
+    targetHeight * 0.060,
+    Math.max(0.038, faceProfile.depth * 0.56)
+  ];
+  const handShapes = ['left', 'right'].map((side) => {
+    const track = tracks.arms[side];
+    const handX = sampleContourTrack(track, track.end, 'centerX');
+    return { center: [handX, (0.5 - 0.615) * targetHeight, 0.008], radii: [0.030, 0.045, 0.028] };
+  });
+  const shoeShapes = ['left', 'right'].map((side) => {
+    const track = tracks.legs[side];
+    const footX = sampleContourTrack(track, track.end, 'centerX');
+    return { center: [footX, (0.5 - 0.982) * targetHeight, 0.055], radii: [0.052, 0.037, 0.091] };
+  });
+
+  const sliceSections = new Array(ny);
+  for (let iy = 0; iy < ny; iy += 1) {
+    const t = 0.5 - gridY(iy) / targetHeight;
+    const sampleT = clamp(t, 0, 1);
+    const p = profileAt(profiles, sampleT);
+    sliceSections[iy] = {
+      t,
+      core: {
+        rx: Math.max(0.006, p.width * coreScale(sampleT)),
+        rz: Math.max(0.006, p.depth * coreDepthScale(sampleT)),
+        insideY: t >= coreSection.start && t <= coreSection.end
+      },
+      arms: armSections.map((section) => ({
+        cx: section.cx(p, sampleT),
+        rx: section.rx(p, sampleT),
+        rz: section.rz(p, sampleT),
+        insideY: t >= section.start && t <= section.end,
+        start: section.start,
+        end: section.end
+      })),
+      legs: legSections.map((section) => ({
+        cx: section.cx(p, sampleT),
+        rx: section.rx(p, sampleT),
+        rz: section.rz(p, sampleT),
+        insideY: t >= section.start && t <= section.end,
+        start: section.start,
+        end: section.end
+      }))
+    };
+  }
+
+  const cappedEllipticalDistance = (x, z, cx, rx, rz, rawT, start, end) => {
+    const radial = Math.sqrt(((x - cx) / rx) ** 2 + (z / rz) ** 2);
+    const radialDistance = (radial - 1) * Math.min(rx, rz);
+    const verticalSigned = Math.max((start - rawT) * targetHeight, (rawT - end) * targetHeight);
+    return Math.hypot(Math.max(0, radialDistance), Math.max(0, verticalSigned))
+      + Math.min(Math.max(radialDistance, verticalSigned), 0);
+  };
+
+  for (let iy = 0; iy < ny; iy += 1) {
+    const y = gridY(iy);
+    const rawT = 0.5 - y / targetHeight;
+    const section = sliceSections[iy];
+    for (let ix = 0; ix < nx; ix += 1) {
+      const x = gridX(ix);
+      for (let iz = 0; iz < nz; iz += 1) {
+        const z = gridZ(iz);
+        let distance = cappedEllipticalDistance(
+          x, z, 0, section.core.rx, section.core.rz, rawT, coreSection.start, coreSection.end
+        );
+        for (let limb = 0; limb < 2; limb += 1) {
+          const arm = section.arms[limb];
+          const armDistance = cappedEllipticalDistance(x, z, arm.cx, arm.rx, arm.rz,
+            rawT, arm.start, arm.end);
+          distance = smoothMinimum(distance, armDistance, 0.018);
+          const leg = section.legs[limb];
+          const legDistance = cappedEllipticalDistance(x, z, leg.cx, leg.rx, leg.rz,
+            rawT, leg.start, leg.end);
+          distance = smoothMinimum(distance, legDistance, 0.014);
+        }
+        const faceDistance = ellipsoidDistance(x, y, z, faceCenter, faceRadii);
+        distance = smoothMinimum(distance, faceDistance, 0.006);
+        for (const shape of handShapes) {
+          distance = smoothMinimum(distance,
+            ellipsoidDistance(x, y, z, shape.center, shape.radii), 0.010);
+        }
+        for (const shape of shoeShapes) {
+          distance = smoothMinimum(distance,
+            ellipsoidDistance(x, y, z, shape.center, shape.radii), 0.012);
+        }
+        grid[indexOf(ix, iy, iz)] = distance;
+      }
+    }
+    if (onProgress && (iy % Math.max(1, Math.floor(ny / 8)) === 0 || iy === ny - 1)) {
+      onProgress({ stage: 'mesh', stageProgress: 0.10 + 0.40 * (iy + 1) / ny,
+        overall: 70 + Math.round(8 * (iy + 1) / ny),
+        message: `Blending one connected body surface… ${Math.round((iy + 1) / ny * 100)}%` });
+    }
+    if (iy % 12 === 11) await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  const offsets = [
+    [0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0],
+    [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]
+  ];
+  const tetrahedra = [[0, 5, 1, 7], [0, 1, 3, 7], [0, 3, 2, 7],
+    [0, 2, 6, 7], [0, 6, 4, 7], [0, 4, 5, 7]];
+  const positions = [];
+  const indices = [];
+  const edgeVertices = new Map();
+  const gridSurfaceVertices = new Map();
+  const weldedVertices = new Map();
+  const weldTolerance = Math.min(dx, dy, dz) * 1e-3;
+  const addWeldedVertex = (point) => {
+    const key = point.map((value) => Math.round(value / weldTolerance)).join(':');
+    const known = weldedVertices.get(key);
+    if (known !== undefined) return known;
+    const index = positions.length / 3;
+    positions.push(...point);
+    weldedVertices.set(key, index);
+    return index;
+  };
+  const addGridSurfaceVertex = (corner, ids, points) => {
+    const id = ids[corner];
+    const known = gridSurfaceVertices.get(id);
+    if (known !== undefined) return known;
+    const index = addWeldedVertex(points[corner]);
+    gridSurfaceVertices.set(id, index);
+    return index;
+  };
+  const addEdgeVertex = (cornerA, cornerB, ids, values, points) => {
+    const idA = ids[cornerA], idB = ids[cornerB];
+    if (Math.abs(values[cornerA]) <= 1e-8) return addGridSurfaceVertex(cornerA, ids, points);
+    if (Math.abs(values[cornerB]) <= 1e-8) return addGridSurfaceVertex(cornerB, ids, points);
+    const low = Math.min(idA, idB), high = Math.max(idA, idB);
+    const key = `${low}:${high}`;
+    const known = edgeVertices.get(key);
+    if (known !== undefined) return known;
+    const a = values[cornerA], b = values[cornerB];
+    const amount = clamp(a / (a - b), 0, 1);
+    const pa = points[cornerA], pb = points[cornerB];
+    const index = addWeldedVertex([
+      pa[0] + (pb[0] - pa[0]) * amount,
+      pa[1] + (pb[1] - pa[1]) * amount,
+      pa[2] + (pb[2] - pa[2]) * amount
+    ]);
+    edgeVertices.set(key, index);
+    return index;
+  };
+  const addOrientedTriangle = (a, b, c, gradient) => {
+    if (a === b || b === c || c === a) return;
+    const pa = positions.slice(a * 3, a * 3 + 3);
+    let pb = positions.slice(b * 3, b * 3 + 3);
+    let pc = positions.slice(c * 3, c * 3 + 3);
+    const ab = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+    const ac = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
+    const normal = [ab[1] * ac[2] - ab[2] * ac[1],
+      ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0]];
+    const dot = normal[0] * gradient[0] + normal[1] * gradient[1] + normal[2] * gradient[2];
+    if (dot < 0) [b, c] = [c, b];
+    if (Math.hypot(...normal) > 1e-12) indices.push(a, b, c);
+  };
+  let activeCellCount = 0;
+  for (let iy = 0; iy < ny - 1; iy += 1) {
+    for (let ix = 0; ix < nx - 1; ix += 1) {
+      for (let iz = 0; iz < nz - 1; iz += 1) {
+        const ids = new Array(8), values = new Array(8), points = new Array(8);
+        let min = Infinity, max = -Infinity;
+        for (let corner = 0; corner < 8; corner += 1) {
+          const [ox, oy, oz] = offsets[corner];
+          const gx = ix + ox, gy = iy + oy, gz = iz + oz;
+          const id = indexOf(gx, gy, gz);
+          const value = grid[id];
+          ids[corner] = id; values[corner] = value;
+          points[corner] = [gridX(gx), gridY(gy), gridZ(gz)];
+          min = Math.min(min, value); max = Math.max(max, value);
+        }
+        if (!(min <= 0 && max >= 0)) continue;
+        activeCellCount += 1;
+        const gradient = [
+          ((values[1] - values[0]) + (values[3] - values[2])
+            + (values[5] - values[4]) + (values[7] - values[6])) / (4 * dx),
+          ((values[2] - values[0]) + (values[3] - values[1])
+            + (values[6] - values[4]) + (values[7] - values[5])) / (4 * dy),
+          ((values[4] - values[0]) + (values[5] - values[1])
+            + (values[6] - values[2]) + (values[7] - values[3])) / (4 * dz)
+        ];
+        for (const tetra of tetrahedra) {
+          const inside = tetra.filter((corner) => values[corner] < 0);
+          const outside = tetra.filter((corner) => values[corner] >= 0);
+          if (!inside.length || !outside.length) continue;
+          if (inside.length === 1) {
+            const a = addEdgeVertex(inside[0], outside[0], ids, values, points);
+            const b = addEdgeVertex(inside[0], outside[1], ids, values, points);
+            const c = addEdgeVertex(inside[0], outside[2], ids, values, points);
+            addOrientedTriangle(a, b, c, gradient);
+          } else if (inside.length === 3) {
+            const a = addEdgeVertex(outside[0], inside[0], ids, values, points);
+            const b = addEdgeVertex(outside[0], inside[1], ids, values, points);
+            const c = addEdgeVertex(outside[0], inside[2], ids, values, points);
+            addOrientedTriangle(a, b, c, gradient);
+          } else {
+            const a = addEdgeVertex(inside[0], outside[0], ids, values, points);
+            const b = addEdgeVertex(inside[0], outside[1], ids, values, points);
+            const c = addEdgeVertex(inside[1], outside[0], ids, values, points);
+            const d = addEdgeVertex(inside[1], outside[1], ids, values, points);
+            addOrientedTriangle(a, b, c, gradient);
+            addOrientedTriangle(b, d, c, gradient);
+          }
+        }
+      }
+    }
+    if (onProgress && (iy % 16 === 0 || iy === ny - 2)) {
+      onProgress({ stage: 'mesh', stageProgress: 0.55 + 0.34 * (iy + 1) / (ny - 1),
+        overall: 78 + Math.round(8 * (iy + 1) / (ny - 1)),
+        message: `Extracting unified surface… ${Math.round((iy + 1) / (ny - 1) * 100)}%` });
+    }
+    if (iy % 12 === 11) await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  if (!indices.length) throw new Error('Smooth-union proxy did not produce an isosurface. Check the supplied silhouette profiles.');
+
+  const normals = new Float32Array(positions.length);
+  for (let face = 0; face < indices.length; face += 3) {
+    const a = indices[face], b = indices[face + 1], c = indices[face + 2];
+    const ax = positions[a * 3], ay = positions[a * 3 + 1], az = positions[a * 3 + 2];
+    const abx = positions[b * 3] - ax, aby = positions[b * 3 + 1] - ay, abz = positions[b * 3 + 2] - az;
+    const acx = positions[c * 3] - ax, acy = positions[c * 3 + 1] - ay, acz = positions[c * 3 + 2] - az;
+    const nxFace = aby * acz - abz * acy;
+    const nyFace = abz * acx - abx * acz;
+    const nzFace = abx * acy - aby * acx;
+    for (const vertex of [a, b, c]) {
+      normals[vertex * 3] += nxFace;
+      normals[vertex * 3 + 1] += nyFace;
+      normals[vertex * 3 + 2] += nzFace;
+    }
+  }
+  for (let vertex = 0; vertex < positions.length / 3; vertex += 1) {
+    const offset = vertex * 3;
+    const length = Math.hypot(normals[offset], normals[offset + 1], normals[offset + 2]) || 1;
+    normals[offset] /= length; normals[offset + 1] /= length; normals[offset + 2] /= length;
+  }
+
+  return {
+    positions: new Float32Array(positions),
+    normals,
+    indices: new Uint32Array(indices),
+    gridDimensions: [nx, ny, nz],
+    activeCellCount,
+    gridSampleCount: grid.length,
+    bounds: { halfX, halfY, halfZ }
+  };
+}
+
 /**
- * Create a part-separated parametric humanoid proxy. The existing visual-hull
- * path remains the default and is not modified by this experiment.
+ * Create one connected contour-fitted proxy surface. The visual-hull path
+ * remains the default and is not modified by this experiment.
  */
 export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
   if (typeof options.onProgress === 'function') {
@@ -628,121 +855,14 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
     options.onProgress({ stage: 'carve', stageProgress: 0.78, overall: 66,
       message: `Fitting ${fitted.sampleCount} shared height sections across ${fitted.realViewCount} genuine views…` });
   }
-  const builder = makeGeometryBuilder();
-  const profileRange = {
-    profiles,
-    height: targetHeight
-  };
-
-  const add = (name, start, end, rx, rz, cx = null, cz = null, samples = 32, segments = 36) => {
-    builder.addLoft(name, {
-      ...profileRange,
-      start,
-      end,
-      rx,
-      rz,
-      ...(cx ? { cx } : {}),
-      ...(cz ? { cz } : {})
-    }, samples, segments);
-  };
-
-  const tracks = fitted.contourTracks;
-  const bodyTransition = (t) => {
-    const value = clamp((t - 0.355) / 0.105, 0, 1);
-    return value * value * (3 - 2 * value);
-  };
-  const bodyWidth = (p, t) => p.width * (0.90 * (1 - bodyTransition(t)) + 1.04 * bodyTransition(t));
-  const bodyDepth = (p, t) => p.depth * (0.86 * (1 - bodyTransition(t)) + 1.04 * bodyTransition(t));
-
-  // Head and neck are sampled more densely so projected face/hair colors do
-  // not have to stretch across the coarse head proxy used in v0.7.0.
-  add('head-hair-envelope', 0.015, 0.285,
-    (p, t) => p.width * (t < 0.08 ? 0.88 : t > 0.235 ? 0.91 : 1.02),
-    (p) => p.depth * 1.02,
-    null, null, 40, 52);
-  add('neck', 0.205, 0.295,
-    (p) => Math.max(0.026, Math.min(p.width * 0.27, 0.064)),
-    (p) => Math.max(0.025, Math.min(p.depth * 0.32, 0.058)),
-    null, null, 16, 32);
-
-  // A shallow front face volume sits slightly proud of the hair envelope. Its
-  // denser sampling lets vertex projection retain more of the supplied eyes,
-  // nose, and mouth colors without pretending to perform semantic detection.
-  const faceProfile = profileAt(profiles, 0.155);
-  builder.addEllipsoid('face-core',
-    [0, (0.5 - 0.155) * targetHeight, Math.max(0.045, faceProfile.depth * 0.68)],
-    [Math.max(0.045, faceProfile.width * 0.72), targetHeight * 0.062,
-      Math.max(0.045, faceProfile.depth * 0.50)],
-    20, 44);
-
-  // One continuous loft runs from the jacket shoulders through the waist and
-  // into the flared skirt. This removes the exposed overlapping cap ring that
-  // made the v0.7.0 torso/garment junction look like a separate bulb.
-  add('continuous-torso-and-garment', 0.245, 0.60,
-    bodyWidth,
-    bodyDepth,
-    null, null, 58, 52);
-
-  for (const side of ['left', 'right']) {
-    const sign = side === 'left' ? -1 : 1;
-    const armTrack = tracks.arms[side];
-    add(`${side}-arm`, 0.29, 0.605,
-      (p, t) => sampleContourTrack(armTrack, t, 'radiusX') || Math.max(0.018, p.width * 0.11),
-      (p) => Math.max(0.018, p.depth * 0.20),
-      (p, t) => {
-        const measured = sampleContourTrack(armTrack, t, 'centerX');
-        return armTrack.supportedSamples >= 4 ? measured : sign * (p.width * 0.90);
-      },
-      null, 34, 32);
-
-    const legTrack = tracks.legs[side];
-    add(`${side}-leg`, 0.585, 0.988,
-      (p, t) => sampleContourTrack(legTrack, t, 'radiusX') || Math.max(0.018, p.outerWidth * 0.22),
-      (p) => Math.max(0.024, p.depth * 0.34),
-      (p, t) => {
-        const measured = sampleContourTrack(legTrack, t, 'centerX');
-        return legTrack.supportedSamples >= 4 ? measured : sign * p.outerWidth * 0.46;
-      },
-      null, 34, 32);
-
-    const handX = armTrack.supportedSamples >= 4
-      ? sampleContourTrack(armTrack, 0.60, 'centerX')
-      : sign * 0.20;
-    const legX = legTrack.supportedSamples >= 4
-      ? sampleContourTrack(legTrack, 0.988, 'centerX')
-      : sign * 0.075;
-    builder.addEllipsoid(`${side}-hand`, [handX, (0.5 - 0.612) * targetHeight, 0.005],
-      [0.031, 0.048, 0.026], 12, 24);
-    builder.addEllipsoid(`${side}-shoe`, [legX, (0.5 - 0.982) * targetHeight, 0.045],
-      [0.052, 0.034, 0.091], 12, 28);
-  }
-
-  if (typeof options.onProgress === 'function') {
-    options.onProgress({
-      stage: 'mesh',
-      stageProgress: 0.52,
-      overall: 84,
-      message: 'Building contour-traced arms and legs, a continuous torso/skirt, hands, and shoes…'
-    });
-  }
   await new Promise((resolve) => setTimeout(resolve, 0));
-
-  const vertexCount = builder.positions.length / 3;
-  const positions = new Float32Array(builder.positions);
-  const indices = new Uint32Array(builder.indices);
-  const normals = new Float32Array(builder.normalSums.length);
-  for (let vertex = 0; vertex < vertexCount; vertex += 1) {
-    const offset = vertex * 3;
-    const length = Math.hypot(
-      builder.normalSums[offset],
-      builder.normalSums[offset + 1],
-      builder.normalSums[offset + 2]
-    ) || 1;
-    normals[offset] = builder.normalSums[offset] / length;
-    normals[offset + 1] = builder.normalSums[offset + 1] / length;
-    normals[offset + 2] = builder.normalSums[offset + 2] / length;
-  }
-
+  const resolution = clamp(Math.floor(Number(options.resolution) || 96), 40, 128);
+  const tracks = fitted.contourTracks;
+  const surface = await buildSmoothUnionSurface({
+    profiles, tracks, targetHeight, resolution, dimensions, onProgress: options.onProgress
+  });
+  const { positions, normals, indices } = surface;
+  const vertexCount = positions.length / 3;
   const colors = new Float32Array(positions.length);
   let sampledColorVertexCount = 0;
   for (let vertex = 0; vertex < vertexCount; vertex += 1) {
@@ -751,38 +871,55 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
     const normal = [normals[offset], normals[offset + 1], normals[offset + 2]];
     const sampled = sampleViewColor(views, position, normal, targetHeight);
     const color = sampled || [0.62, 0.66, 0.72];
-    colors[offset] = color[0];
-    colors[offset + 1] = color[1];
-    colors[offset + 2] = color[2];
+    colors[offset] = color[0]; colors[offset + 1] = color[1]; colors[offset + 2] = color[2];
     if (sampled) sampledColorVertexCount += 1;
+    if (vertex > 0 && vertex % 12000 === 0) {
+      const amount = vertex / Math.max(1, vertexCount - 1);
+      if (typeof options.onProgress === 'function') {
+        options.onProgress({ stage: 'mesh', stageProgress: 0.90 + 0.07 * amount,
+          overall: 87 + Math.floor(9 * amount),
+          message: `Projecting photograph colors… ${Math.round(amount * 100)}%` });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
   }
-
   const topology = topologyDiagnostics(positions, indices);
   const colorCoverage = vertexCount ? sampledColorVertexCount / vertexCount : 0;
-  if (typeof options.onProgress === 'function') {
-    options.onProgress({ stage: 'mesh', stageProgress: 0.9, overall: 96,
-      message: 'Projecting source-photo colors and validating component topology…' });
+  const bounds = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
+  for (let vertex = 0; vertex < vertexCount; vertex += 1) {
+    for (let axis = 0; axis < 3; axis += 1) {
+      const value = positions[vertex * 3 + axis];
+      bounds.min[axis] = Math.min(bounds.min[axis], value);
+      bounds.max[axis] = Math.max(bounds.max[axis], value);
+    }
   }
+  const actualDimensions = {
+    width: bounds.max[0] - bounds.min[0],
+    height: bounds.max[1] - bounds.min[1],
+    depth: bounds.max[2] - bounds.min[2]
+  };
   if (typeof options.onProgress === 'function') {
-    options.onProgress({
-      stage: 'complete',
-      stageProgress: 1,
-      overall: 100,
-      message: 'Contour-fitted component proxy ready. Review every angle before treating it as final geometry.'
-    });
+    options.onProgress({ stage: 'mesh', stageProgress: 0.98, overall: 98,
+      message: 'Projecting source-photo colors onto the unified surface…' });
+    options.onProgress({ stage: 'complete', stageProgress: 1, overall: 100,
+      message: 'Unified contour-fitted surface ready. Inspect the real character from every angle.' });
   }
 
+  const component = {
+    name: 'unified-smooth-union-surface',
+    vertexStart: 0,
+    vertexCount,
+    indexStart: 0,
+    triangleCount: indices.length / 3
+  };
   return {
-    positions,
-    normals,
-    colors,
-    indices,
+    positions, normals, colors, indices,
     vertexCount,
     faceCount: indices.length / 3,
-    resolution: Math.max(32, Math.floor(Number(options.resolution) || 96)),
-    dimensions,
-    surfaceMethod: 'front-back-contour-fitted-component-lofts',
-    reconstructionMethod: 'template-guided-contour-fitted-component-proxy',
+    resolution,
+    dimensions: actualDimensions,
+    surfaceMethod: 'smooth-union-sdf-marching-tetrahedra',
+    reconstructionMethod: 'template-guided-unified-contour-fitted-proxy',
     viewCount: views.length,
     effectiveViewCount: views.length,
     viewAngles: views.map((view) => view.angleDegrees),
@@ -790,31 +927,32 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
     silhouetteCleanup: [],
     depthFusion: {
       active: false,
-      reason: 'The template path fits measured silhouette sections; sparse stereo depth is not fused into this experimental proxy.',
-      sampleCount: 0,
-      sharedTrackCount: 0,
-      pairwiseLocalTrackCount: 0,
-      supportedViewCount: 0,
-      acceptedPairCount: 0,
-      carvedVoxelCount: 0
+      reason: 'This experimental path fuses measured silhouette profiles and contour tracks; sparse stereo depth remains disabled.',
+      sampleCount: 0, sharedTrackCount: 0, pairwiseLocalTrackCount: 0,
+      supportedViewCount: 0, acceptedPairCount: 0, carvedVoxelCount: 0
     },
-    profileFusion: {
-      active: false,
-      reason: 'The retired global ellipse/superellipse profile experiments remain disabled.',
-      mode: 'withdrawn-experimental'
-    },
+    profileFusion: { active: false, reason: 'The retired global ellipse/superellipse experiments remain disabled.', mode: 'withdrawn-experimental' },
     surfaceDiagnostics: {
       ...topology,
       sampledColorVertexCount,
       colorCoverage,
       depthFusionActive: false,
-      templateFitActive: true
+      templateFitActive: true,
+      implicitGrid: {
+        dimensions: surface.gridDimensions,
+        sampledPoints: surface.gridSampleCount,
+        activeCells: surface.activeCellCount,
+        smoothUnionRadius: 0.018
+      }
     },
     templateFit: {
       active: true,
-      method: 'front-back-contour-traced-component-lofts',
-      componentNames: [...builder.componentNames],
-      components: builder.componentRanges.map((component) => ({ ...component })),
+      method: 'single-surface-smooth-union-contour-fit',
+      componentNames: [component.name],
+      components: [component],
+      shapeGroups: ['head-and-hair-envelope', 'neck-and-shoulder-transition',
+        'torso-and-garment', 'left-arm', 'right-arm', 'left-leg', 'right-leg',
+        'face-core', 'hands', 'shoes'],
       realViewCount: fitted.realViewCount,
       profileSamples: fitted.sampleCount,
       conditionedSections: fitted.conditionedSections,
@@ -829,7 +967,8 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
       },
       isRigged: false,
       hasUVs: false,
-      warning: 'Procedural contour-fitted proxy only: no licensed base mesh, skeletal rig, semantic anatomy, or UV texture atlas is included.'
+      isUnifiedSurface: topology.connectedComponentCount === 1,
+      warning: 'One blended procedural surface: no licensed base mesh, skeletal rig, semantic anatomy recognition, or UV texture atlas is included.'
     }
   };
 }

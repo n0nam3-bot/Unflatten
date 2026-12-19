@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.7.1';
-import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.7.1';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.7.1';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.7.1';
-import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.7.1';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.7.2';
+import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.7.2';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.7.2';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.7.2';
+import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.7.2';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -18,7 +18,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.7.1';
+} from '../utils/photo-collection.js?v=0.7.2';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -157,35 +157,18 @@ function showMesh(mesh) {
       : ' Global turntable yaw calibration withheld · ' + (calibration.reason || 'insufficient independent angle evidence');
   }
   if (mesh.templateFit?.active) {
-    elements.modelState.textContent = 'CONTOUR-FITTED PROXY';
+    elements.modelState.textContent = 'UNIFIED CONTOUR PROXY';
     elements.modelState.title = mesh.templateFit.warning;
     if (elements.depthDiagnostics) {
       const contours = mesh.templateFit.contourDiagnostics || {};
       elements.depthDiagnostics.dataset.active = 'true';
-      elements.depthDiagnostics.textContent = 'Contour-fitted component proxy · '
+      elements.depthDiagnostics.textContent = 'Unified smooth-union surface · '
         + mesh.templateFit.realViewCount + ' genuine views · '
-        + mesh.templateFit.profileSamples + ' vertical sections · '
-        + 'front/back contour support: arms ' + (contours.supportedArmSamples || 0)
+        + mesh.templateFit.profileSamples + ' height sections · '
+        + 'measured contour support: arms ' + (contours.supportedArmSamples || 0)
         + ' / legs ' + (contours.supportedLegSamples || 0) + ' · '
-        + mesh.templateFit.components.length + ' separate closed shells · '
-        + mesh.templateFit.componentNames.join(', ')
-        + '. No rig, semantic anatomy, or UV texture atlas.';
-    }
-  }
-  if (mesh.templateFit?.active) {
-    elements.modelState.textContent = 'CONTOUR-FITTED PROXY';
-    elements.modelState.title = mesh.templateFit.warning;
-    if (elements.depthDiagnostics) {
-      const contours = mesh.templateFit.contourDiagnostics || {};
-      elements.depthDiagnostics.dataset.active = 'true';
-      elements.depthDiagnostics.textContent = 'Contour-fitted component proxy · '
-        + mesh.templateFit.realViewCount + ' genuine views · '
-        + mesh.templateFit.profileSamples + ' vertical sections · '
-        + 'front/back contour support: arms ' + (contours.supportedArmSamples || 0)
-        + ' / legs ' + (contours.supportedLegSamples || 0) + ' · '
-        + mesh.templateFit.components.length + ' separate closed shells · '
-        + mesh.templateFit.componentNames.join(', ')
-        + '. No rig, semantic anatomy, or UV texture atlas.';
+        + (mesh.templateFit.isUnifiedSurface ? 'one connected surface' : 'topology check') + ' · '
+        + mesh.vertexCount.toLocaleString() + ' vertices · smooth-union SDF';
     }
   }
   elements.modelState.classList.add('ready');
@@ -592,7 +575,7 @@ async function runReconstruction() {
     const preparedViews = activePhotos.map((photo) => photo.maskData);
     const templateMode = elements.reconstructionMode?.value === 'template-guided';
     const stageLabels = templateMode
-      ? { segment: 'Remove background', carve: 'Fit profiles', mesh: 'Build components' }
+      ? { segment: 'Remove background', carve: 'Fit profiles', mesh: 'Build unified surface' }
       : { segment: 'Remove background', carve: 'Carve', mesh: 'Smooth mesh' };
     elements.stages.forEach((item) => { item.textContent = stageLabels[item.dataset.stage] || item.textContent; });
     let cameraGeometry = null;
@@ -694,8 +677,8 @@ async function runReconstruction() {
       : '';
     setStatus(`Model ready from ${mesh.effectiveViewCount} unique directional silhouettes. Drag to inspect and export.${duplicateMessage}${mirrorMessage}${geometryMessage}${graphError}${cameraCoverageWarning}${surfaceMessage}${negativeSpaceMessage}${profileFusionMessage}${depthFusionMessage}${yawCalibrationMessage}${faceCoverageMessage}${optimizationMessage} Unobserved regions remain silhouette-hull estimates.`);
     if (templateMode && mesh.templateFit?.active) {
-      setStatus('Template-guided proxy ready · '
-        + mesh.templateFit.componentNames.length + ' separate closed component shells · '
+      setStatus('Template-guided unified surface ready · '
+        + (mesh.templateFit.isUnifiedSurface ? 'one connected surface' : 'surface topology check') + ' · '
         + mesh.vertexCount.toLocaleString() + ' vertices. Inspect front, diagonal, side, and rear views. '
         + 'This experimental mode does not claim a skeletal rig, semantic anatomy, or UV textures.');
     }

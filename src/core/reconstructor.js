@@ -1,12 +1,12 @@
 import { createSilhouetteMask, getMaskBounds, mirrorSilhouetteView } from '../utils/image-processing.js';
 import { normalizeViewAngles } from '../utils/photo-collection.js';
 import { blendFacingViewColors } from '../utils/color-projection.js';
-import { createViewDepthBuffer, isPointVisibleInView } from '../utils/view-visibility.js?v=0.7.1';
+import { createViewDepthBuffer, isPointVisibleInView } from '../utils/view-visibility.js?v=0.7.2';
 import { createProtectedNegativeSpaceMask, preserveProtectedAirChannels } from '../utils/negative-space.js';
-import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.7.1';
-import { estimateTurntableDepthFusion, isVoxelInFrontOfTurntableDepth } from './turntable-depth.js?v=0.7.1';
-import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.7.1';
-import { refineMeshToObservedDepth } from './surface-refinement.js?v=0.7.1';
+import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.7.2';
+import { estimateTurntableDepthFusion, isVoxelInFrontOfTurntableDepth } from './turntable-depth.js?v=0.7.2';
+import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.7.2';
+import { refineMeshToObservedDepth } from './surface-refinement.js?v=0.7.2';
 
 const STAGES = Object.freeze([
   { id: 'segment', label: 'Remove backgrounds' },

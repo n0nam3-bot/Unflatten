@@ -20,7 +20,8 @@ function patchIndexHtml() {
   let source = read(file);
   const marker = '        <div class="setting-row" hidden style="display:none">';
   const oldCopy = '<p>Template mode fits separate head, torso, garment, arm, and leg profiles to the supplied views. The stable visual-hull path remains the default.</p>';
-  const newCopy = '<p>Template mode traces separate sleeve and leg contours from front/back photos, builds one continuous torso-to-skirt surface, and adds hands and shoes. The stable visual-hull path remains the default.</p>';
+  const previousCopy = '<p>Template mode traces separate sleeve and leg contours from front/back photos, builds one continuous torso-to-skirt surface, and adds hands and shoes. The stable visual-hull path remains the default.</p>';
+  const newCopy = '<p>Template mode blends the head, torso, limbs, hands, and shoes into one connected surface. Front/back contours guide appendage placement; the default visual-hull path remains stable.</p>';
   const panel = `        <section class="mode-panel" aria-label="Reconstruction method">
           <div class="mode-heading">
             <label for="reconstruction-mode">Reconstruction method</label>
@@ -28,7 +29,7 @@ function patchIndexHtml() {
           </div>
           <select id="reconstruction-mode" class="mode-select">
             <option value="visual-hull" selected>Directional visual hull · stable</option>
-            <option value="template-guided">Template-guided components · experimental</option>
+            <option value="template-guided">Template-guided unified surface · experimental</option>
           </select>
           ${newCopy}
         </section>`;
@@ -37,7 +38,7 @@ function patchIndexHtml() {
   let found = 0;
   source = source.replace(existingPanel, (block) => {
     found += 1;
-    return found === 1 ? block.replace(oldCopy, newCopy) : '';
+    return found === 1 ? block.replace(oldCopy, newCopy).replace(previousCopy, newCopy) : '';
   });
   if (!found) source = replaceOnce(source, marker, panel + '\n\n' + marker, 'reconstruction-method selector');
   if (!source.includes(newCopy)) {
@@ -51,8 +52,8 @@ function patchApp() {
   let source = read(file);
   source = replaceOnce(
     source,
-    "import { reconstructFromImages } from '../core/reconstructor.js?v=0.7.1';\n",
-    "import { reconstructFromImages } from '../core/reconstructor.js?v=0.7.1';\nimport { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.7.1';\n",
+    "import { reconstructFromImages } from '../core/reconstructor.js?v=0.7.2';\n",
+    "import { reconstructFromImages } from '../core/reconstructor.js?v=0.7.2';\nimport { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.7.2';\n",
     'reconstruction imports'
   );
   // The existing preflight synchronizes all existing import query versions.
@@ -120,19 +121,18 @@ function patchApp() {
 
   const readyMarker = "  elements.modelState.classList.add('ready');";
   const readyOverride = `  if (mesh.templateFit?.active) {
-    elements.modelState.textContent = 'CONTOUR-FITTED PROXY';
+    elements.modelState.textContent = 'UNIFIED CONTOUR PROXY';
     elements.modelState.title = mesh.templateFit.warning;
     if (elements.depthDiagnostics) {
       const contours = mesh.templateFit.contourDiagnostics || {};
       elements.depthDiagnostics.dataset.active = 'true';
-      elements.depthDiagnostics.textContent = 'Contour-fitted component proxy · '
+      elements.depthDiagnostics.textContent = 'Unified smooth-union surface · '
         + mesh.templateFit.realViewCount + ' genuine views · '
-        + mesh.templateFit.profileSamples + ' vertical sections · '
-        + 'front/back contour support: arms ' + (contours.supportedArmSamples || 0)
+        + mesh.templateFit.profileSamples + ' height sections · '
+        + 'measured contour support: arms ' + (contours.supportedArmSamples || 0)
         + ' / legs ' + (contours.supportedLegSamples || 0) + ' · '
-        + mesh.templateFit.components.length + ' separate closed shells · '
-        + mesh.templateFit.componentNames.join(', ')
-        + '. No rig, semantic anatomy, or UV texture atlas.';
+        + (mesh.templateFit.isUnifiedSurface ? 'one connected surface' : 'topology check') + ' · '
+        + mesh.vertexCount.toLocaleString() + ' vertices · smooth-union SDF';
     }
   }
 `;
@@ -155,7 +155,7 @@ function patchApp() {
     const insertion = `
     if (templateMode && mesh.templateFit?.active) {
       setStatus('Template-guided proxy ready · '
-        + mesh.templateFit.componentNames.length + ' separate closed component shells · '
+        + (mesh.templateFit.isUnifiedSurface ? 'one connected surface' : 'surface topology check') + ' · '
         + mesh.vertexCount.toLocaleString() + ' vertices. Inspect front, diagonal, side, and rear views. '
         + 'This experimental mode does not claim a skeletal rig, semantic anatomy, or UV textures.');
     }`;

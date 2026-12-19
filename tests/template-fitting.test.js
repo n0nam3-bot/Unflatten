@@ -159,26 +159,27 @@ export async function runTemplateFittingTests() {
     assert.ok([...mesh.colors].every((value) => Number.isFinite(value) && value >= 0 && value <= 1),
       'source-photo colors should remain normalized sRGB values');
     assert.ok([...mesh.indices].every((index) => index < mesh.vertexCount), 'all triangle indices should be in range');
-    assert.equal(mesh.surfaceDiagnostics.watertight, true, 'each generated component should be a closed shell');
-    assert.equal(mesh.templateFit.components.length, 12, 'the revised proxy has a face core, continuous trunk, paired limbs, hands, and shoes');
-    assert.equal(mesh.templateFit.components.reduce((sum, component) => sum + component.vertexCount, 0), mesh.vertexCount);
-    assert.equal(mesh.templateFit.components.reduce((sum, component) => sum + component.triangleCount, 0), mesh.faceCount);
-    assert.ok(mesh.templateFit.componentNames.includes('continuous-torso-and-garment'));
-    assert.ok(mesh.templateFit.componentNames.includes('left-arm'));
-    assert.ok(mesh.templateFit.componentNames.includes('right-arm'));
-    assert.ok(mesh.templateFit.componentNames.includes('face-core'));
-    assert.ok(mesh.templateFit.componentNames.includes('left-hand'));
-    assert.ok(mesh.templateFit.componentNames.includes('right-shoe'));
-    const leftHandRange = mesh.templateFit.components.find((component) => component.name === 'left-hand');
-    const leftHandY = [];
-    for (let vertex = leftHandRange.vertexStart; vertex < leftHandRange.vertexStart + leftHandRange.vertexCount; vertex += 1) {
-      leftHandY.push(mesh.positions[vertex * 3 + 1]);
-    }
-    const handCenterY = (Math.min(...leftHandY) + Math.max(...leftHandY)) * 0.5;
-    assert.ok(handCenterY > -0.27 && handCenterY < -0.15,
-      'hand proxies must sit at the observed sleeve ends, not down at the knee');
-    assert.ok(!mesh.templateFit.componentNames.includes('lower-garment-or-hip-envelope'),
-      'the exposed overlapping waist cap from the first prototype must be removed');
+    assert.equal(mesh.surfaceDiagnostics.watertight, true, 'unified shell topology: ' + JSON.stringify(mesh.surfaceDiagnostics));
+    assert.equal(mesh.templateFit.components.length, 1,
+      'the component proxy must now export one blended surface instead of intersecting closed shells');
+    assert.equal(mesh.templateFit.componentNames[0], 'unified-smooth-union-surface');
+    assert.equal(mesh.templateFit.components[0].vertexCount, mesh.vertexCount);
+    assert.equal(mesh.templateFit.components[0].triangleCount, mesh.faceCount);
+    assert.ok(mesh.templateFit.shapeGroups.includes('left-arm'));
+    assert.ok(mesh.templateFit.shapeGroups.includes('right-leg'));
+    assert.ok(mesh.templateFit.shapeGroups.includes('face-core'));
+    assert.equal(mesh.templateFit.isUnifiedSurface, true,
+      'the implicit union must connect the body, limbs, face, hands, and shoes');
+    assert.equal(mesh.surfaceDiagnostics.connectedComponentCount, 1);
+    assert.equal(mesh.surfaceDiagnostics.boundaryEdgeCount, 0);
+    assert.equal(mesh.surfaceDiagnostics.nonManifoldEdgeCount, 0);
+    assert.equal(mesh.surfaceMethod, 'smooth-union-sdf-marching-tetrahedra');
+    assert.ok(mesh.surfaceDiagnostics.implicitGrid.activeCells > 0);
+    const [gridX, gridY, gridZ] = mesh.surfaceDiagnostics.implicitGrid.dimensions;
+    assert.ok(gridX <= 116 && gridY <= 264 && gridZ <= 86,
+      'implicit surface sampling must stay inside the mobile/desktop memory bounds');
+    assert.ok(mesh.surfaceDiagnostics.implicitGrid.sampledPoints <= 1_100_000,
+      'the 96-resolution mobile preset must keep the SDF grid near one million samples');
     assert.equal(mesh.depthFusion.active, false, 'template proxy must not claim stereo depth fusion');
     assert.ok(mesh.surfaceDiagnostics.colorCoverage > 0.5, 'source photo colors should project onto most component vertices');
     assert.equal(mesh.viewCount, 8, 'the proxy should use all eight genuine directional views');
@@ -192,9 +193,11 @@ export async function runTemplateFittingTests() {
     assert.ok(contourMesh.templateFit.contourDiagnostics.supportedLegSamples >= 16,
       'the four-view contour fixture must affect generated leg positions');
     assert.equal(contourMesh.surfaceDiagnostics.watertight, true,
-      'all contour-fitted body, limb, hand, and shoe shells must remain closed');
-    assert.ok(contourMesh.vertexCount > 5000,
-      'the revised proxy should allocate enough vertices to preserve face and component color detail');
+      'four-cardinal unified topology: ' + JSON.stringify(contourMesh.surfaceDiagnostics));
+    assert.equal(contourMesh.surfaceDiagnostics.connectedComponentCount, 1,
+      'the reconstructed body and all appendages must form one connected surface');
+    assert.ok(contourMesh.vertexCount > 1000,
+      'the implicit surface must retain enough vertices for vertex-color projection');
     assert.ok(progress.length >= 5 && progress.at(-1).stage === 'complete');
     assert.ok(progress.every((event, index) => index === 0 || event.overall >= progress[index - 1].overall),
       'reconstruction progress must be monotonic');

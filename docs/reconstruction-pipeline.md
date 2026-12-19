@@ -1,4 +1,14 @@
-# Unflatten reconstruction pipeline — v0.7.1
+# Unflatten reconstruction pipeline — 0.7.2
+## v0.7.2: unified smooth-union implicit surface
+
+The v0.7.1 browser capture showed that twelve individually closed lofts still intersected as visible seams. v0.7.2 now evaluates one signed-distance field from the measured body profile, the contour-fitted arms and legs, a shallow face core, hand volumes, and footwear volumes. Smooth-min blending joins overlapping regions before surface extraction, so the neck/shoulder, sleeves/torso, waist, and skirt/thigh junctions no longer depend on independently capped shells.
+
+A bounded anisotropic grid follows the mobile/desktop quality preset. The field is sampled in height slices, sign-changing cells are extracted with a consistent six-tetrahedron cube decomposition, and a shared edge-vertex cache preserves adjacency. Near-coincident zero crossings are spatially welded at a fraction of one grid cell; the regression then checks one connected component, zero boundary edges, zero non-manifold edges, and no degenerate triangles. Normal accumulation and the existing strongest-facing source-photo color projection run on the extracted surface.
+
+The field is based on profile measurements and front/back detached-run tracks, not a semantic skeleton. Its topology is not evidence that hidden anatomy or accurate facial detail has been recovered. The path remains opt-in, the production visual hull remains default, and visual validation against the maintained photos is required.
+
+---
+
 ## v0.7.1: front/back contour-fitted component proxy
 
 The v0.7.0 browser capture exposed two structural errors in the first proxy: arms and legs were placed at fixed fractions of the torso width, and the torso/garment were two closed lofts whose overlap produced a visible cap seam. The maintained turnaround also showed that the v0.7.0 vertical bands placed the lower garment too low and began the legs below the thigh region.
