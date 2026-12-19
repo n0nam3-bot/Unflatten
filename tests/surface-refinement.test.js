@@ -70,6 +70,70 @@ function makeView(index = 0) {
   };
 }
 
+function makeGridPlane(side = 9, z = 0.5) {
+  const positions = new Float32Array(side * side * 3);
+  const indices = [];
+  for (let y = 0; y < side; y += 1) {
+    for (let x = 0; x < side; x += 1) {
+      const vertex = y * side + x;
+      positions[vertex * 3] = -0.5 + x / (side - 1);
+      positions[vertex * 3 + 1] = -0.5 + y / (side - 1);
+      positions[vertex * 3 + 2] = z;
+    }
+  }
+  for (let y = 0; y < side - 1; y += 1) {
+    for (let x = 0; x < side - 1; x += 1) {
+      const a = y * side + x;
+      const b = a + 1;
+      const d = a + side;
+      const c = d + 1;
+      indices.push(a, b, c, a, c, d);
+    }
+  }
+  return { positions, indices: new Uint32Array(indices) };
+}
+
+
+function makeFoldedSheet() {
+  const positions = [];
+  const indices = [];
+  const vertexByPoint = new Map();
+  const getVertex = (x, y, z) => {
+    const key = `${x.toFixed(4)},${y.toFixed(4)},${z.toFixed(4)}`;
+    if (vertexByPoint.has(key)) return vertexByPoint.get(key);
+    const index = positions.length / 3;
+    positions.push(x, y, z);
+    vertexByPoint.set(key, index);
+    return index;
+  };
+
+  // Front-facing sheet: +Z normal, with its right boundary on X=0.
+  const xValues = [-0.5, -0.25, 0];
+  const yValues = [-0.5, 0, 0.5];
+  const front = yValues.map((y) => xValues.map((x) => getVertex(x, y, 0.5)));
+  for (let row = 0; row < front.length - 1; row += 1) {
+    for (let column = 0; column < front[row].length - 1; column += 1) {
+      const a = front[row][column];
+      const b = front[row][column + 1];
+      const c = front[row + 1][column + 1];
+      const d = front[row + 1][column];
+      indices.push(a, b, c, a, c, d);
+    }
+  }
+
+  // A perpendicular sheet shares the crease vertices but faces +X. Its
+  // winding is reversed along the common edge so the indexed fold is coherent.
+  const fold = yValues.map((y) => [getVertex(0, y, 0.5), getVertex(0, y, 0.25)]);
+  for (let row = 0; row < fold.length - 1; row += 1) {
+    const a = fold[row][0];
+    const b = fold[row + 1][0];
+    const c = fold[row + 1][1];
+    const d = fold[row][1];
+    indices.push(a, c, b, a, d, c);
+  }
+  return { positions: new Float32Array(positions), indices: new Uint32Array(indices), vertexByPoint };
+}
+
 function triangleAreas(mesh) {
   const areas = [];
   for (let offset = 0; offset < mesh.indices.length; offset += 3) {
@@ -141,6 +205,52 @@ export function runSurfaceRefinementTests() {
     'unsupported photo regions must retain the original hull vertices');
   assert.deepEqual([...unsupported.mesh.positions], [...plane.positions]);
 
+  const partialPlane = makeGridPlane();
+  const partialMap = makeMap(view, 0.56);
+  // Only the left half of the front-facing plane has measured depth. The
+  // immediate mesh-edge ring may receive a small transition correction, but
+  // the next unsupported ring must remain exactly anchored to the hull.
+  for (let y = 0; y < partialMap.height; y += 1) {
+    for (let x = 30; x < partialMap.width; x += 1) partialMap.valid[y * partialMap.width + x] = 0;
+  }
+  const graphResult = refineMeshToObservedDepth(
+    partialPlane, [view],
+    { active: true, mode: 'orthographic-turntable', dimensions: { width: 2, height: 2, depth: 2 }, maps: [partialMap] },
+    { width: 2, height: 2, depth: 2 },
+    { resolution: 32 }
+  );
+  assert.equal(graphResult.diagnostics.positionsChanged, true,
+    'a partially measured connected surface must still receive depth fitting');
+  assert.ok(graphResult.diagnostics.regularizedHaloVertexCount > 0,
+    'one edge-connected ring should softly bridge the boundary of a sparse measured patch');
+  assert.ok(graphResult.diagnostics.maximumHaloDisplacement <= (2 / 32) * 0.3 + 1e-6,
+    'unsupported one-ring transition vertices must remain below the strict halo displacement cap');
+  const leftBoundaryVertex = (4 * 9 + 3) * 3 + 2;
+  const haloVertex = (4 * 9 + 4) * 3 + 2;
+  const distantUnsupportedVertex = (4 * 9 + 5) * 3 + 2;
+  const measuredMove = graphResult.mesh.positions[leftBoundaryVertex] - 0.5;
+  const haloMove = graphResult.mesh.positions[haloVertex] - 0.5;
+  assert.ok(measuredMove > haloMove && haloMove > 0,
+    'the transition halo must blend the measured patch edge without matching its full correction');
+  assert.equal(graphResult.mesh.positions[distantUnsupportedVertex], 0.5,
+    'regularization must not propagate beyond the immediate measured mesh-edge ring');
+
+  const folded = makeFoldedSheet();
+  const foldedResult = refineMeshToObservedDepth(
+    folded, [view],
+    { active: true, mode: 'orthographic-turntable', dimensions: { width: 2, height: 2, depth: 2 }, maps: [map] },
+    { width: 2, height: 2, depth: 2 },
+    { resolution: 32 }
+  );
+  assert.equal(foldedResult.diagnostics.positionsChanged, true,
+    'the measured side of a folded sheet should still receive its supported surface update');
+  const foldedSideVertex = folded.vertexByPoint.get('0.0000,0.0000,0.2500');
+  assert.ok(Number.isInteger(foldedSideVertex));
+  assert.equal(foldedResult.mesh.positions[foldedSideVertex * 3], 0,
+    'a perpendicular sheet must not receive halo movement across its sharp fold');
+  assert.equal(foldedResult.mesh.positions[foldedSideVertex * 3 + 2], 0.25,
+    'face-normal gating must keep the unobserved side sheet fixed');
+
   const noDepth = refineMeshToObservedDepth(
     plane, [view], null, { width: 2, height: 2, depth: 2 }, { resolution: 32 }
   );
@@ -152,7 +262,11 @@ export function runSurfaceRefinementTests() {
     maximumDisplacement: refined.diagnostics.maximumDisplacement,
     hiddenVerticesPreserved: true,
     unsupportedVerticesPreserved: true,
-    topologyPreserved: true
+    topologyPreserved: true,
+    graphRegularizedVertices: graphResult.diagnostics.regularizedVertexCount,
+    graphHaloVertices: graphResult.diagnostics.regularizedHaloVertexCount,
+    graphMaximumHaloDisplacement: graphResult.diagnostics.maximumHaloDisplacement,
+    sharpFoldPreserved: true
   };
 }
 
@@ -325,6 +439,10 @@ export async function runSurfaceRefinementProductionIntegrationTests() {
   assert.ok(controlled.diagnostics.maximumDisplacement <= Math.max(
     mesh.dimensions.width, mesh.dimensions.height, mesh.dimensions.depth
   ) / mesh.resolution * 1.25, 'the production mesh displacement must respect the one-voxel cap');
+  assert.ok(controlled.diagnostics.maximumHaloDisplacement <= Math.max(
+    mesh.dimensions.width, mesh.dimensions.height, mesh.dimensions.depth
+  ) / mesh.resolution * 0.3 + 1e-6,
+  'the production unsupported one-ring movement must respect the 0.3 source-voxel cap');
   const productionMesh = {
     ...mesh,
     positions: controlled.mesh.positions,
@@ -343,6 +461,10 @@ export async function runSurfaceRefinementProductionIntegrationTests() {
     controlledRefinedVertices: controlled.diagnostics.movedVertexCount,
     controlledVisibleObservations: controlled.diagnostics.visibleMapObservationCount,
     topologyRejectedVertices: controlled.diagnostics.topologyRejectedVertexCount,
+    graphRegularizedVertices: controlled.diagnostics.regularizedVertexCount,
+    graphHaloVertices: controlled.diagnostics.regularizedHaloVertexCount,
+    graphMaximumHaloDisplacement: controlled.diagnostics.maximumHaloDisplacement,
+    directlyMovedVertices: controlled.diagnostics.movedSupportedVertexCount,
     maxObservedResidual: controlled.diagnostics.maximumObservedResidual,
     watertight: mesh.surfaceDiagnostics.watertight
   };

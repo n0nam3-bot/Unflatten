@@ -2,7 +2,18 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.6.5` — adds conservative point-to-plane refinement of the extracted isosurface from validated turntable depth maps. Only already-existing vertices that face the source camera, are frontmost in that view, and lie near a supported measurement can move. Corrections are capped at one source voxel; unsupported/hidden vertices remain unchanged; corrections that would flip or collapse a face are rejected locally, and the full update is rolled back if validity cannot be preserved. The v0.6.4 first-visible free-space rule and its two-map vote / 45% cap / watertight rollback remain active. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. This is local surface fitting, not global TSDF completion or a learned shape prior. Maintained-character visual validation remains pending.
+**Current application baseline:** `v0.6.6` — replaces independent observed-depth vertex nudges with a confidence-weighted one-ring mesh-graph solve. Direct depth constraints still require front-facing, camera-visible existing vertices and nearby validated measurements. Corrections are regularized only over short existing triangle edges with compatible normals; the immediate unsupported neighbor ring can move by at most 0.3 source voxels, and no second-ring propagation is allowed. Disconnected components and sharp normal transitions are not joined. The v0.6.5 local triangle-preservation guard and the v0.6.4 first-visible free-space rule / two-map vote / 45% cap / watertight rollback remain active; the v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. This is local connected-mesh fitting, not global TSDF completion or a learned shape prior. Maintained-character visual validation remains pending.
+
+## Implemented — v0.6.6 graph-regularized observed-depth fitting (synthetic validation passed; maintained-character review pending)
+
+- [x] Replace independent vertex displacement with a confidence-weighted iterative fit over existing indexed mesh edges.
+- [x] Restrict the active graph to directly measured vertices and at most one edge-connected neighbor ring; do not propagate correction into a second ring.
+- [x] Gate graph edges by endpoint-normal agreement, triangle-face alignment with both endpoints, and bounded edge length so smoothing does not cross sharp folds or long mesh edges.
+- [x] Keep direct measured vertices strongly anchored to their validated depth targets and cap unsupported one-ring transition motion at 0.3 source voxels.
+- [x] Preserve visible-camera gating, conflict rejection, local triangle-flip/collapse checks, and the full rollback fallback.
+- [x] Add a partial-depth-plane regression proving that the patch boundary is blended while more distant unsupported vertices and disconnected/hidden geometry remain fixed.
+- [ ] Inspect the maintained character's face, hair, torso, arms, clothing, and legs from front, diagonal, side, and rear rotations before accepting a visual improvement.
+- [ ] Continue toward volumetric/implicit multi-view surface fusion; this graph solve does not complete unobserved surfaces or missing diagonal views.
 
 ## Implemented — v0.6.5 observed-depth surface projection (synthetic validation passed; maintained character review pending)
 

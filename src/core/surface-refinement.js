@@ -9,8 +9,8 @@
  * collapse an existing triangle are rejected locally; the full update is
  * rolled back only if a valid surface cannot be preserved.
  */
-import { projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.6.5';
-import { createViewDepthBuffer, isPointVisibleInView } from '../utils/view-visibility.js?v=0.6.5';
+import { projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.6.6';
+import { createViewDepthBuffer, isPointVisibleInView } from '../utils/view-visibility.js?v=0.6.6';
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const radians = (degrees) => Number(degrees) * Math.PI / 180;
@@ -79,6 +79,175 @@ function weightedMedian(items) {
     if (accumulated >= total * 0.5) return item.delta;
   }
   return ordered[ordered.length - 1]?.delta ?? 0;
+}
+
+
+/**
+ * Fit depth-derived normal displacements over the existing mesh graph. The
+ * solve is deliberately restricted to measured vertices and their immediate
+ * edge-connected neighbors: it smooths patch boundaries without propagating
+ * a guessed displacement across the whole character or between disconnected
+ * shells. Edge weights fall rapidly at sharp normal changes and long edges.
+ */
+function regularizeSurfaceCorrections(positions, indices, normals, targets, supportWeights, voxelSize, options = {}) {
+  const vertexCount = targets.length;
+  const supported = new Uint8Array(vertexCount);
+  const active = new Uint8Array(vertexCount);
+  const edgeThreshold = clamp(Number(options.minimumEdgeNormalDot ?? 0.35), 0.1, 0.9);
+  const faceVertexThreshold = clamp(Number(options.minimumFaceVertexNormalDot ?? 0.78), 0.45, 0.98);
+  const maximumEdgeVoxels = clamp(Number(options.maximumGraphEdgeVoxels ?? 3.0), 1.25, 5);
+  const maximumDisplacement = clamp(Number(options.maximumDisplacement ?? voxelSize), voxelSize * 0.1, voxelSize * 1.25);
+  const haloLimit = maximumDisplacement * clamp(Number(options.maximumHaloFraction ?? 0.3), 0.05, 0.5);
+  const iterations = Math.floor(clamp(Number(options.iterations ?? 4), 1, 8));
+  let supportedVertexCount = 0;
+
+  for (let vertex = 0; vertex < vertexCount; vertex += 1) {
+    if (targets[vertex] === 0 || !(supportWeights[vertex] > 0)) continue;
+    supported[vertex] = 1;
+    active[vertex] = 1;
+    supportedVertexCount += 1;
+  }
+
+  const edgeWeight = (a, b, faceNormal) => {
+    const ao = a * 3;
+    const bo = b * 3;
+    const normalDot = normals[ao] * normals[bo]
+      + normals[ao + 1] * normals[bo + 1]
+      + normals[ao + 2] * normals[bo + 2];
+    const faceAlignmentA = faceNormal[0] * normals[ao]
+      + faceNormal[1] * normals[ao + 1]
+      + faceNormal[2] * normals[ao + 2];
+    const faceAlignmentB = faceNormal[0] * normals[bo]
+      + faceNormal[1] * normals[bo + 1]
+      + faceNormal[2] * normals[bo + 2];
+    if (!Number.isFinite(normalDot + faceAlignmentA + faceAlignmentB)
+      || normalDot < edgeThreshold
+      || Math.min(faceAlignmentA, faceAlignmentB) < faceVertexThreshold) return 0;
+    const dx = positions[ao] - positions[bo];
+    const dy = positions[ao + 1] - positions[bo + 1];
+    const dz = positions[ao + 2] - positions[bo + 2];
+    const ratio = Math.hypot(dx, dy, dz) / Math.max(1e-8, voxelSize);
+    if (!Number.isFinite(ratio) || ratio > maximumEdgeVoxels) return 0;
+    const curvatureWeight = Math.pow(clamp(normalDot, 0, 1), 4);
+    const excess = Math.max(0, ratio - 1.25);
+    return curvatureWeight / (1 + excess * excess);
+  };
+
+  // Precompute one weight per triangle edge. Reusing this compact array keeps
+  // the iterative solve inexpensive on mobile meshes without building a large
+  // object-based adjacency graph.
+  const edgeWeights = new Float32Array(indices.length);
+  for (let offset = 0; offset < indices.length; offset += 3) {
+    const a = indices[offset];
+    const b = indices[offset + 1];
+    const c = indices[offset + 2];
+    const ao = a * 3;
+    const bo = b * 3;
+    const co = c * 3;
+    const faceNormal = normalizeVector(
+      (positions[bo + 1] - positions[ao + 1]) * (positions[co + 2] - positions[ao + 2])
+        - (positions[bo + 2] - positions[ao + 2]) * (positions[co + 1] - positions[ao + 1]),
+      (positions[bo + 2] - positions[ao + 2]) * (positions[co] - positions[ao])
+        - (positions[bo] - positions[ao]) * (positions[co + 2] - positions[ao + 2]),
+      (positions[bo] - positions[ao]) * (positions[co + 1] - positions[ao + 1])
+        - (positions[bo + 1] - positions[ao + 1]) * (positions[co] - positions[ao])
+    );
+    if (faceNormal[0] === 0 && faceNormal[1] === 0 && faceNormal[2] === 0) continue;
+    const weightAB = edgeWeight(a, b, faceNormal);
+    const weightBC = edgeWeight(b, c, faceNormal);
+    const weightCA = edgeWeight(c, a, faceNormal);
+    edgeWeights[offset] = weightAB;
+    edgeWeights[offset + 1] = weightBC;
+    edgeWeights[offset + 2] = weightCA;
+    if (weightAB > 0) {
+      if (supported[a]) active[b] = 1;
+      if (supported[b]) active[a] = 1;
+    }
+    if (weightBC > 0) {
+      if (supported[b]) active[c] = 1;
+      if (supported[c]) active[b] = 1;
+    }
+    if (weightCA > 0) {
+      if (supported[c]) active[a] = 1;
+      if (supported[a]) active[c] = 1;
+    }
+  }
+
+  let current = new Float32Array(targets);
+  let next = new Float32Array(vertexCount);
+  const neighborSums = new Float32Array(vertexCount);
+  const neighborWeights = new Float32Array(vertexCount);
+  const smoothness = clamp(Number(options.smoothness ?? 0.8), 0.1, 2);
+  const supportedPrior = clamp(Number(options.supportedPrior ?? 0.2), 0.05, 1);
+  const unsupportedPrior = clamp(Number(options.unsupportedPrior ?? 2.2), 0.5, 5);
+
+  for (let iteration = 0; iteration < iterations; iteration += 1) {
+    neighborSums.fill(0);
+    neighborWeights.fill(0);
+    for (let offset = 0; offset < indices.length; offset += 3) {
+      const a = indices[offset];
+      const b = indices[offset + 1];
+      const c = indices[offset + 2];
+      const weightAB = edgeWeights[offset];
+      const weightBC = edgeWeights[offset + 1];
+      const weightCA = edgeWeights[offset + 2];
+      if (weightAB > 0 && active[a] && active[b]) {
+        neighborSums[a] += current[b] * weightAB;
+        neighborWeights[a] += weightAB;
+        neighborSums[b] += current[a] * weightAB;
+        neighborWeights[b] += weightAB;
+      }
+      if (weightBC > 0 && active[b] && active[c]) {
+        neighborSums[b] += current[c] * weightBC;
+        neighborWeights[b] += weightBC;
+        neighborSums[c] += current[b] * weightBC;
+        neighborWeights[c] += weightBC;
+      }
+      if (weightCA > 0 && active[c] && active[a]) {
+        neighborSums[c] += current[a] * weightCA;
+        neighborWeights[c] += weightCA;
+        neighborSums[a] += current[c] * weightCA;
+        neighborWeights[a] += weightCA;
+      }
+    }
+    for (let vertex = 0; vertex < vertexCount; vertex += 1) {
+      if (!active[vertex]) { next[vertex] = 0; continue; }
+      const isSupported = supported[vertex] !== 0;
+      const dataWeight = isSupported
+        ? clamp(supportWeights[vertex] * 5, 0.5, 8)
+        : 0;
+      const priorWeight = isSupported ? supportedPrior : unsupportedPrior;
+      const graphWeight = smoothness * neighborWeights[vertex];
+      const denominator = dataWeight + priorWeight + graphWeight;
+      const numerator = dataWeight * targets[vertex] + smoothness * neighborSums[vertex];
+      let value = denominator > 1e-8 ? numerator / denominator : 0;
+      value = clamp(value, isSupported ? -maximumDisplacement : -haloLimit, isSupported ? maximumDisplacement : haloLimit);
+      next[vertex] = value;
+    }
+    [current, next] = [next, current];
+  }
+
+  let regularizedVertexCount = 0;
+  let haloVertexCount = 0;
+  let maximumHaloDisplacement = 0;
+  let activeVertexCount = 0;
+  for (let vertex = 0; vertex < vertexCount; vertex += 1) {
+    if (!active[vertex]) { current[vertex] = 0; continue; }
+    activeVertexCount += 1;
+    if (Math.abs(current[vertex] - targets[vertex]) > voxelSize * 0.01) regularizedVertexCount += 1;
+    if (!supported[vertex] && Math.abs(current[vertex]) > voxelSize * 0.01) {
+      haloVertexCount += 1;
+      maximumHaloDisplacement = Math.max(maximumHaloDisplacement, Math.abs(current[vertex]));
+    }
+  }
+  return {
+    corrections: current,
+    supportedVertexCount,
+    activeVertexCount,
+    regularizedVertexCount,
+    haloVertexCount,
+    maximumHaloDisplacement
+  };
 }
 
 function findInvalidGeometryVertices(original, candidate, indices, corrections) {
@@ -210,15 +379,14 @@ export function refineMeshToObservedDepth(mesh, views, depthFusion, dimensions, 
   }
 
   const vertexCount = positions.length / 3;
-  const corrections = new Float32Array(vertexCount);
+  const targetCorrections = new Float32Array(vertexCount);
+  const supportWeights = new Float32Array(vertexCount);
   let supportedVertexCount = 0;
   let visibleMapObservationCount = 0;
   let rejectedConflictCount = 0;
   let outOfTrustRegionCount = 0;
   let residualCandidateCount = 0;
   let maximumObservedResidual = 0;
-  let displacementSum = 0;
-  let maximumObservedDisplacement = 0;
 
   for (let vertex = 0; vertex < vertexCount; vertex += 1) {
     const offset = vertex * 3;
@@ -277,10 +445,9 @@ export function refineMeshToObservedDepth(mesh, views, depthFusion, dimensions, 
     const averageDelta = consistent.reduce((sum, item) => sum + item.delta * item.weight, 0) / Math.max(1e-8, totalWeight);
     const displacement = clamp(averageDelta, -maximumDisplacement, maximumDisplacement) * strength;
     if (Math.abs(displacement) < voxelSize * 0.015) continue;
-    corrections[vertex] = displacement;
+    targetCorrections[vertex] = displacement;
+    supportWeights[vertex] = totalWeight;
     supportedVertexCount += 1;
-    displacementSum += Math.abs(displacement);
-    maximumObservedDisplacement = Math.max(maximumObservedDisplacement, Math.abs(displacement));
   }
 
   if (!supportedVertexCount) {
@@ -299,11 +466,23 @@ export function refineMeshToObservedDepth(mesh, views, depthFusion, dimensions, 
     };
   }
 
+  const regularized = regularizeSurfaceCorrections(
+    positions, indices, normals, targetCorrections, supportWeights, voxelSize, {
+      maximumDisplacement,
+      maximumHaloFraction: options.maximumHaloFraction ?? 0.3,
+      iterations: options.graphIterations ?? 4
+    }
+  );
+  const corrections = regularized.corrections;
   const original = new Float32Array(positions);
   const candidate = new Float32Array(positions.length);
   let topologyRejectedVertexCount = 0;
   let valid = false;
   let acceptedVertexCount = 0;
+  let acceptedSupportedVertexCount = 0;
+  let acceptedHaloVertexCount = 0;
+  let acceptedRegularizedVertexCount = 0;
+  let acceptedMaximumHaloDisplacement = 0;
   let acceptedDisplacementSum = 0;
   let acceptedMaximumDisplacement = 0;
   // Reject only the local corrections that would damage a triangle. A single
@@ -339,6 +518,9 @@ export function refineMeshToObservedDepth(mesh, views, depthFusion, dimensions, 
         ...inactive('The proposed local surface corrections could not preserve every existing triangle; the original mesh was retained.'),
         supportedVertexCount,
         topologyRejectedVertexCount,
+        regularizedVertexCount: 0,
+        regularizedHaloVertexCount: 0,
+        maximumHaloDisplacement: 0,
         visibleMapObservationCount,
         rejectedConflictCount,
         residualCandidateCount,
@@ -355,14 +537,26 @@ export function refineMeshToObservedDepth(mesh, views, depthFusion, dimensions, 
     acceptedVertexCount += 1;
     acceptedDisplacementSum += Math.abs(displacement);
     acceptedMaximumDisplacement = Math.max(acceptedMaximumDisplacement, Math.abs(displacement));
+    if (Math.abs(displacement - targetCorrections[vertex]) > voxelSize * 0.01) {
+      acceptedRegularizedVertexCount += 1;
+    }
+    if (supportWeights[vertex] > 0 && targetCorrections[vertex] !== 0) {
+      acceptedSupportedVertexCount += 1;
+    } else {
+      acceptedHaloVertexCount += 1;
+      acceptedMaximumHaloDisplacement = Math.max(acceptedMaximumHaloDisplacement, Math.abs(displacement));
+    }
   }
   if (!acceptedVertexCount) {
     return {
       mesh,
       diagnostics: {
         ...inactive('All candidate surface corrections were rejected by the local triangle-preservation guard.'),
-        supportedVertexCount: 0,
+        supportedVertexCount,
         topologyRejectedVertexCount,
+        regularizedVertexCount: 0,
+        regularizedHaloVertexCount: 0,
+        maximumHaloDisplacement: 0,
         visibleMapObservationCount,
         rejectedConflictCount,
         residualCandidateCount,
@@ -378,7 +572,12 @@ export function refineMeshToObservedDepth(mesh, views, depthFusion, dimensions, 
   const diagnostics = {
     positionsChanged: true,
     movedVertexCount: acceptedVertexCount,
-    supportedVertexCount: acceptedVertexCount,
+    supportedVertexCount,
+    movedSupportedVertexCount: acceptedSupportedVertexCount,
+    movedHaloVertexCount: acceptedHaloVertexCount,
+    regularizedVertexCount: acceptedRegularizedVertexCount,
+    regularizedHaloVertexCount: acceptedHaloVertexCount,
+    maximumHaloDisplacement: acceptedMaximumHaloDisplacement,
     topologyRejectedVertexCount,
     visibleMapObservationCount,
     rejectedConflictCount,
@@ -389,7 +588,7 @@ export function refineMeshToObservedDepth(mesh, views, depthFusion, dimensions, 
     meanDisplacement: acceptedDisplacementSum / acceptedVertexCount,
     maximumDisplacement: acceptedMaximumDisplacement,
     appliedScale: 1,
-    reason: 'Visible mesh vertices were moved toward nearby, validated depth-map surfaces along their existing normals; unsupported, occluded, and locally unsafe vertices were retained.'
+    reason: 'Visible mesh vertices were fitted to validated depth maps, then regularized over one normal-consistent mesh-edge ring; distant, hidden, occluded, and locally unsafe vertices were retained.'
   };
   return { mesh: { ...mesh, positions, normals: updatedNormals }, diagnostics };
 }

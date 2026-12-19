@@ -192,12 +192,12 @@ async function runTests() {
   try {
     const { runSurfaceRefinementTests } = await import('./surface-refinement.test.js');
     const result = runSurfaceRefinementTests();
-    console.log(`✓ Observed-depth surface refinement passed (${result.movedVertices} vertices refined; max displacement ${result.maximumDisplacement.toFixed(4)} model units; hidden/unsupported vertices preserved; triangle geometry retained).`);
+    console.log(`✓ Graph-regularized observed-depth fitting passed (${result.movedVertices} directly measured vertices; ${result.graphRegularizedVertices} graph-adjusted vertices; ${result.graphHaloVertices} one-ring halo vertices; halo max ${result.graphMaximumHaloDisplacement.toFixed(4)} units; hidden/distant vertices preserved; triangle geometry retained).`);
   } catch (error) { fail(`Observed-depth surface refinement tests failed: ${error.stack || error.message}`); }
   try {
     const { runSurfaceRefinementProductionIntegrationTests } = await import('./surface-refinement.test.js');
     const result = await runSurfaceRefinementProductionIntegrationTests();
-    console.log(`✓ Production observed-depth surface fitting passed (${result.supportedViews} supported views; ${result.globalTracks} global tracks; ${result.visibleDepthObservations} raw depth samples / ${result.measuredMapRefinedVertices} raw-measurement vertices; controlled coherent surface ${result.controlledRefinedVertices} vertices refined / ${result.topologyRejectedVertices} local corrections rejected; ${result.triangles.toLocaleString()} triangles; watertight=${result.watertight}).`);
+    console.log(`✓ Production graph-regularized depth fitting passed (${result.supportedViews} supported views; ${result.globalTracks} global tracks; ${result.visibleDepthObservations} raw depth samples / ${result.measuredMapRefinedVertices} moved vertices; controlled coherent surface ${result.directlyMovedVertices} measured + ${result.graphHaloVertices} one-ring halo vertices moved (halo max ${result.graphMaximumHaloDisplacement.toFixed(4)} units) / ${result.topologyRejectedVertices} local corrections rejected; ${result.triangles.toLocaleString()} triangles; watertight=${result.watertight}).`);
   } catch (error) { fail(`Production observed-depth surface fitting tests failed: ${error.stack || error.message}`); }
   try {
     const { runViewVisibilityTests } = await import('./view-visibility.test.js');

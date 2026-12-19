@@ -1,4 +1,14 @@
-# Unflatten reconstruction pipeline — v0.6.5
+# Unflatten reconstruction pipeline — v0.6.6
+## v0.6.6: confidence-weighted mesh-graph regularization
+
+v0.6.5 moved supported visible vertices independently. That made each accepted point-to-plane correction geometrically safe, but neighboring vertices near the edge of a sparse triangulated depth patch could still receive different displacements and form a visible kink. v0.6.6 keeps the same validated measurements and camera visibility checks, then solves for a smoother scalar displacement over the existing indexed mesh.
+
+The solve builds its neighborhood from the actual triangle indices. It activates measured vertices and only the first edge-connected ring around them. Each edge weight is reduced by endpoint-normal disagreement, by the alignment of the current triangle face normal with both endpoint vertex normals, and by edge length. This face-to-vertex normal gate prevents the averaged vertex normals at a hard fold from making the crease look artificially smooth; edges below either normal-agreement threshold or beyond the bounded edge-length threshold do not participate. Directly measured vertices retain a strong confidence-weighted data term and a small zero-displacement prior. Unmeasured vertices in the one-ring halo have a stronger zero prior and a strict displacement cap of 0.3 source voxels. There is no second-ring propagation, no connection between separate index components, and no new vertex or triangle creation.
+
+This regularizer smooths transitions around the measured local patches while retaining the extracted visual-hull topology. It does not solve a global TSDF, recover missing diagonal views, fill hidden concavities, or create unseen anatomy. The same local triangle orientation/area checks run after the solve; unsafe local corrections are rejected, and the original mesh is retained if validity cannot be preserved. The maintained-character review remains pending.
+
+---
+
 ## v0.6.5: visibility-gated observed-depth surface projection
 
 The previous pipeline used depth maps to classify known free space before meshing, then extracted the final surface solely from the filtered binary silhouette occupancy. This meant validated local triangulated measurements could remove an incorrectly occupied voxel, but they could not pull an already-existing mesh surface toward a measured 3D point. v0.6.5 adds a conservative post-isosurface point-to-plane fitting pass.

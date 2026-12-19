@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.6.5';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.6.5';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.6.5';
-import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.6.5';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.6.6';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.6.6';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.6.6';
+import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.6.6';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -17,7 +17,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.6.5';
+} from '../utils/photo-collection.js?v=0.6.6';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;

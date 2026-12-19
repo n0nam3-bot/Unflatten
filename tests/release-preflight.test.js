@@ -89,10 +89,20 @@ export function runReleasePreflightTests() {
       'release patchers must preserve the production observed-depth mesh refinement call');
     assert.ok(surfaceRefinement.includes('findInvalidGeometryVertices'),
       'surface projection must keep the local geometric triangle validity gate');
+    assert.ok(surfaceRefinement.includes('regularizeSurfaceCorrections'),
+      'release preparation must preserve confidence-weighted mesh-graph regularization');
+    assert.ok(surfaceRefinement.includes('maximumHaloFraction'),
+      'unsupported transition vertices must retain a strict one-ring displacement cap');
+    assert.ok(surfaceRefinement.includes('minimumFaceVertexNormalDot'),
+      'graph regularization must reject edges that cross a sharp face-normal crease');
+    assert.ok(surfaceRefinementTests.includes('perpendicular sheet must not receive halo movement'),
+      'surface-refinement tests must keep a folded unobserved side sheet fixed');
     assert.ok(surfaceRefinementTests.includes('topologyRejectedVertexCount'),
       'production surface refinement must reject locally unsafe corrections without rolling back safe regions');
     assert.ok(surfaceRefinementTests.includes('hidden rear layer'),
       'surface-refinement tests must prove occluded geometry is not dragged onto a visible surface');
+    assert.ok(surfaceRefinementTests.includes('next unsupported ring must remain exactly anchored'),
+      'mesh graph fitting must not propagate beyond one edge-connected neighbor ring');
     assert.ok(firstPrepare.includes('guarded pair-local depth') || secondPrepare.includes('guarded pair-local depth'));
     assert.ok(firstLegacy.includes('Preserved existing color-consensus')
       || secondLegacy.includes('Preserved existing color-consensus'));
@@ -105,6 +115,7 @@ export function runReleasePreflightTests() {
       preservedPairwiseDepth: true,
       preservedFirstVisibleFreeSpaceSemantics: true,
       preservedObservedDepthSurfaceRefinement: true,
+      preservedMeshGraphRegularization: true,
       releaseLabelsSynchronized: true
     };
   } finally {
