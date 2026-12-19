@@ -1,11 +1,12 @@
 import { createSilhouetteMask, getMaskBounds, mirrorSilhouetteView } from '../utils/image-processing.js';
 import { normalizeViewAngles } from '../utils/photo-collection.js';
 import { blendFacingViewColors } from '../utils/color-projection.js';
-import { createViewDepthBuffer, isPointVisibleInView } from '../utils/view-visibility.js?v=0.6.4';
+import { createViewDepthBuffer, isPointVisibleInView } from '../utils/view-visibility.js?v=0.6.5';
 import { createProtectedNegativeSpaceMask, preserveProtectedAirChannels } from '../utils/negative-space.js';
-import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.6.4';
-import { estimateTurntableDepthFusion, isVoxelInFrontOfTurntableDepth } from './turntable-depth.js?v=0.6.4';
-import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.6.4';
+import { isDepthCarvingWithinSafetyLimit } from './depth-fusion.js?v=0.6.5';
+import { estimateTurntableDepthFusion, isVoxelInFrontOfTurntableDepth } from './turntable-depth.js?v=0.6.5';
+import { estimateSilhouetteCenterX, projectHeightNormalizedPoint, normalizedVolumePointToHeightUnits } from './turntable-coordinates.js?v=0.6.5';
+import { refineMeshToObservedDepth } from './surface-refinement.js?v=0.6.5';
 
 const STAGES = Object.freeze([
   { id: 'segment', label: 'Remove backgrounds' },
@@ -266,7 +267,7 @@ function analyzeMeshTopology(indices, vertexCount) {
  * six axis-aligned quads for every occupied voxel. It improves surface shape
  * quality but does not invent anatomy or hidden surface detail.
  */
-async function createSurfaceMesh(occupancy, views, resolution, dimensions, onProgress, protectedAir = null) {
+async function createSurfaceMesh(occupancy, views, resolution, dimensions, onProgress, protectedAir = null, depthFusion = null) {
   const { field, size: fieldSize, protectedNegativeSpaceVoxelCount } = createSmoothedOccupancyField(occupancy, resolution, protectedAir);
   const isoLevel = 0.5;
   const positions = [];
@@ -405,9 +406,31 @@ async function createSurfaceMesh(occupancy, views, resolution, dimensions, onPro
     }
   }
 
-  const positionArray = new Float32Array(positions);
+  let positionArray = new Float32Array(positions);
   const indexArray = new Uint32Array(indices);
-  const normalArray = new Float32Array(normalSums);
+  let normalArray = new Float32Array(normalSums);
+  let depthRefinementDiagnostics = {
+    positionsChanged: false,
+    movedVertexCount: 0,
+    supportedVertexCount: 0,
+    visibleMapObservationCount: 0,
+    rejectedConflictCount: 0,
+    meanDisplacement: 0,
+    maximumDisplacement: 0,
+    reason: 'No active depth maps were supplied to the surface refinement stage.'
+  };
+  if (depthFusion?.active) {
+    const refined = refineMeshToObservedDepth(
+      { positions: positionArray, indices: indexArray, normals: normalArray, resolution },
+      views,
+      depthFusion,
+      dimensions,
+      { resolution, visibilityBufferSize: Math.min(192, Math.max(96, resolution * 2)) }
+    );
+    positionArray = refined.mesh.positions;
+    normalArray = refined.mesh.normals || normalArray;
+    depthRefinementDiagnostics = refined.diagnostics;
+  }
   // Release large temporary JavaScript arrays and the edge cache before the
   // topology pass; this matters on mobile browsers with constrained heaps.
   positions.length = 0;
@@ -494,7 +517,9 @@ async function createSurfaceMesh(occupancy, views, resolution, dimensions, onPro
     resolution,
     dimensions,
     smoothingIterations: 0,
-    surfaceMethod: 'gaussian-isosurface-marching-tetrahedra',
+    surfaceMethod: depthRefinementDiagnostics.positionsChanged
+      ? 'gaussian-isosurface-marching-tetrahedra-with-observed-depth-refinement'
+      : 'gaussian-isosurface-marching-tetrahedra',
     surfaceDiagnostics: {
       ...topology,
       sampledColorVertexCount: sampledVertexCount,
@@ -502,6 +527,7 @@ async function createSurfaceMesh(occupancy, views, resolution, dimensions, onPro
       visibilityBufferViewCount: visibilityBufferCount,
       visibilityCoveredPixelCount,
       colorOcclusionRejectedCount,
+      depthRefinement: depthRefinementDiagnostics,
       protectedNegativeSpaceVoxelCount,
       protectedNegativeSpacePixelCount: views.reduce((sum, view) => sum + (view.negativeSpacePixelCount || 0), 0),
       negativeSpaceCandidatePixelCount: views.reduce((sum, view) => sum + (view.negativeSpaceCandidatePixelCount || 0), 0),
@@ -690,13 +716,13 @@ export async function reconstructFromImages(images, options = {}) {
       throw new Error('The photos did not produce a usable shared silhouette. Check direction assignments and use consistent framing.');
     }
 
-    let mesh = await createSurfaceMesh(occupancy, views, resolution, dimensions, options.onProgress, protectedAir);
+    let mesh = await createSurfaceMesh(occupancy, views, resolution, dimensions, options.onProgress, protectedAir, depthFusionStatus.active ? depthFusionStatus : null);
     if (depthFusionStatus.active && (!mesh.indices.length || !mesh.surfaceDiagnostics.watertight) && silhouetteOccupancy) {
       occupancy.set(silhouetteOccupancy);
       occupiedCount = silhouetteOccupancy.reduce((sum, value) => sum + value, 0);
       depthFusionStatus = { ...depthFusion, active: false, reason: 'Depth carving damaged mesh topology; the original silhouette hull was restored.' };
       freeSpaceCarvedVoxelCount = 0;
-      mesh = await createSurfaceMesh(occupancy, views, resolution, dimensions, options.onProgress, protectedAir);
+      mesh = await createSurfaceMesh(occupancy, views, resolution, dimensions, options.onProgress, protectedAir, null);
     }
     if (!mesh.indices.length) throw new Error('No visible surface could be generated from these photos.');
     mesh.depthFusion = {

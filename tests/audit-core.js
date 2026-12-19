@@ -117,6 +117,7 @@ function validateHtml(html, htmlPath) {
 async function validateModuleExports() {
   const expected = [
     ['src/core/reconstructor.js', ['reconstructFromImages', 'getReconstructionStages', 'estimateModelDimensions', 'selectFacingView']],
+    ['src/core/surface-refinement.js', ['refineMeshToObservedDepth']],
     ['src/core/depth-fusion.js', ['estimateDenseDepthFusion', 'isDepthCarvingWithinSafetyLimit', 'isVoxelOccludedByDepth', 'triangulateDepthMatch']],
     ['src/core/turntable-depth.js', ['estimateTurntableDepthFusion', 'isVoxelInFrontOfTurntableDepth', 'isVoxelOccludedByTurntableDepth', 'triangulateTurntableFeatureMatch', 'triangulateLocalDepthSamples', 'fitOrthographicLandmarkTrack', 'optimizeTurntableAzimuths']],
     ['src/core/turntable-coordinates.js', ['estimateSilhouetteCenterX', 'imagePixelToHeightNormalizedPoint', 'projectHeightNormalizedPoint', 'normalizedVolumePointToHeightUnits']],
@@ -189,6 +190,16 @@ async function runTests() {
     console.log('✓ Part-region segmentation and cross-view identity passed ' + result.regions + ' regions, ' + result.linkedParts + ' shared part groups, ' + result.supportedPointTracks + ' supported 3D tracks.');
   } catch (error) { fail('Part-region correspondence tests failed: ' + (error.stack || error.message)); }
   try {
+    const { runSurfaceRefinementTests } = await import('./surface-refinement.test.js');
+    const result = runSurfaceRefinementTests();
+    console.log(`✓ Observed-depth surface refinement passed (${result.movedVertices} vertices refined; max displacement ${result.maximumDisplacement.toFixed(4)} model units; hidden/unsupported vertices preserved; triangle geometry retained).`);
+  } catch (error) { fail(`Observed-depth surface refinement tests failed: ${error.stack || error.message}`); }
+  try {
+    const { runSurfaceRefinementProductionIntegrationTests } = await import('./surface-refinement.test.js');
+    const result = await runSurfaceRefinementProductionIntegrationTests();
+    console.log(`✓ Production observed-depth surface fitting passed (${result.supportedViews} supported views; ${result.globalTracks} global tracks; ${result.visibleDepthObservations} raw depth samples / ${result.measuredMapRefinedVertices} raw-measurement vertices; controlled coherent surface ${result.controlledRefinedVertices} vertices refined / ${result.topologyRejectedVertices} local corrections rejected; ${result.triangles.toLocaleString()} triangles; watertight=${result.watertight}).`);
+  } catch (error) { fail(`Production observed-depth surface fitting tests failed: ${error.stack || error.message}`); }
+  try {
     const { runViewVisibilityTests } = await import('./view-visibility.test.js');
     const result = runViewVisibilityTests();
     console.log('✓ Occlusion-aware multi-view surface projection passed (' + result.rasterizedPixels.toLocaleString() + ' rasterized pixels; hidden rear surfaces rejected; non-square shared-scale projection verified).');
@@ -228,8 +239,8 @@ async function main() {
     '.github/workflows/deploy-and-audit.yml', 'uploads/.gitkeep', 'HANDOFF.md', 'README.md', 'ROADMAP.md', 'scripts/apply-depth-free-space-carving.mjs',
     'FILE_INDEX.md', 'index.html', 'styles.css', 'src/ui/app.js', 'src/core/reconstructor.js',
     'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'src/utils/photo-collection.js', 'src/utils/color-projection.js', 'tests/audit.js',
-    'src/utils/view-visibility.js', 'src/utils/negative-space.js', 'src/core/depth-fusion.js', 'src/core/turntable-depth.js', 'src/core/turntable-coordinates.js', 'src/core/front-side-wrap.js', 'src/core/part-regions.js', 'src/core/profile-fusion.js',
-    'tests/release-preflight.test.js', 'tests/turntable-calibration.test.js', 'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/negative-space.test.js', 'tests/depth-fusion.test.js', 'tests/turntable-depth.test.js', 'tests/part-regions.test.js', 'tests/view-visibility.test.js', 'tests/front-side-wrap.test.js', 'tests/profile-fusion.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'
+    'src/utils/view-visibility.js', 'src/utils/negative-space.js', 'src/core/depth-fusion.js', 'src/core/turntable-depth.js', 'src/core/turntable-coordinates.js', 'src/core/front-side-wrap.js', 'src/core/part-regions.js', 'src/core/profile-fusion.js', 'src/core/surface-refinement.js',
+    'tests/release-preflight.test.js', 'tests/turntable-calibration.test.js', 'tests/surface-refinement.test.js', 'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/negative-space.test.js', 'tests/depth-fusion.test.js', 'tests/turntable-depth.test.js', 'tests/part-regions.test.js', 'tests/view-visibility.test.js', 'tests/front-side-wrap.test.js', 'tests/profile-fusion.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'
   ];
   for (const file of required) if (!fs.existsSync(path.join(ROOT, file))) fail(`Required project file is missing: ${file}`);
   const htmlPath = path.join(ROOT, 'index.html');

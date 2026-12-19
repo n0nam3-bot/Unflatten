@@ -498,6 +498,10 @@ export async function runSparseTurntableDepthIntegrationTests() {
   assert.ok(mesh.depthFusion.triangulatedPixelCount > 0,
     'the production maps must include supported surface pixels between measured landmarks');
   assert.equal(mesh.surfaceDiagnostics.watertight, true);
+  assert.ok(mesh.surfaceDiagnostics.depthRefinement,
+    'the production isosurface extractor must run the observed-depth refinement stage');
+  assert.ok(mesh.surfaceDiagnostics.depthRefinement.visibilityBufferViewCount >= 3,
+    'surface refinement must use frontmost mesh visibility checks for genuine depth-map cameras');
   return {
     pairCount: mesh.depthFusion.acceptedPairCount,
     landmarks: mesh.depthFusion.sampleCount,
@@ -506,7 +510,10 @@ export async function runSparseTurntableDepthIntegrationTests() {
     localSurfaceTriangles: mesh.depthFusion.triangulatedTriangleCount,
     localSurfacePixels: mesh.depthFusion.triangulatedPixelCount,
     triangles: mesh.faceCount,
-    watertight: mesh.surfaceDiagnostics.watertight
+    watertight: mesh.surfaceDiagnostics.watertight,
+    refinedVertices: mesh.surfaceDiagnostics.depthRefinement.movedVertexCount,
+    visibleDepthObservations: mesh.surfaceDiagnostics.depthRefinement.visibleMapObservationCount,
+    rejectedOutOfTrustObservations: mesh.surfaceDiagnostics.depthRefinement.outOfTrustRegionCount
   };
 }
 

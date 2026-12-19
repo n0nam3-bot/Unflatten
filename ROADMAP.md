@@ -2,7 +2,19 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.6.4` — corrects the depth/free-space convention. A supported depth sample is the first visible surface on its camera ray: only voxels in front of that surface are known free space. Interior or unobserved voxels behind it are retained. Two independent camera maps must agree before carving; the 45% occupancy-loss cap and watertight rollback remain active. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts, and v0.6.2 guarded pair-local depth remains in place. Maintained-character visual validation is pending.
+**Current application baseline:** `v0.6.5` — adds conservative point-to-plane refinement of the extracted isosurface from validated turntable depth maps. Only already-existing vertices that face the source camera, are frontmost in that view, and lie near a supported measurement can move. Corrections are capped at one source voxel; unsupported/hidden vertices remain unchanged; corrections that would flip or collapse a face are rejected locally, and the full update is rolled back if validity cannot be preserved. The v0.6.4 first-visible free-space rule and its two-map vote / 45% cap / watertight rollback remain active. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. This is local surface fitting, not global TSDF completion or a learned shape prior. Maintained-character visual validation remains pending.
+
+## Implemented — v0.6.5 observed-depth surface projection (synthetic validation passed; maintained character review pending)
+
+- [x] After isosurface extraction, project the existing mesh into each supported depth-map camera using the same orthographic coordinates and first-visible near/far convention.
+- [x] Consider only existing vertices whose outward normals face that camera and whose positions are frontmost in a mesh depth buffer.
+- [x] Use nearby valid depth samples to estimate point-to-plane corrections along the existing vertex normal; do not create vertices or bridge unsupported patches.
+- [x] Bound each movement to at most one source voxel and ignore residuals outside a small local trust region.
+- [x] Reject conflicting camera corrections and recompute vertex normals after accepted updates.
+- [x] Validate every triangle before/after projection; reduce the update or retain the original mesh if a face would flip or collapse.
+- [x] Add synthetic tests for visible-surface movement, hidden rear-surface preservation, unsupported-region preservation, and triangle geometry.
+- [ ] Inspect the maintained character's face, hair, torso, arms, clothing, and legs from front/diagonal/side/rear views before accepting this as a visual improvement.
+- [ ] Continue toward a globally regularized connected surface; this stage only refines locally observed areas.
 
 ## Implemented — v0.6.4 first-visible-surface free-space carving (synthetic validation passed; maintained-character review pending)
 

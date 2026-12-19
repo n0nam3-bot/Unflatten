@@ -57,6 +57,8 @@ export function runReleasePreflightTests() {
     const reconstructor = fs.readFileSync(path.join(temporaryRoot, 'src/core/reconstructor.js'), 'utf8');
     const depth = fs.readFileSync(path.join(temporaryRoot, 'src/core/turntable-depth.js'), 'utf8');
     const depthTests = fs.readFileSync(path.join(temporaryRoot, 'tests/turntable-depth.test.js'), 'utf8');
+    const surfaceRefinement = fs.readFileSync(path.join(temporaryRoot, 'src/core/surface-refinement.js'), 'utf8');
+    const surfaceRefinementTests = fs.readFileSync(path.join(temporaryRoot, 'tests/surface-refinement.test.js'), 'utf8');
 
     assert.match(html, new RegExp(`styles\\.css\\?v=${packageVersion.replaceAll('.', '\\.')}"`));
     assert.ok(readme.includes(`Current baseline: v${packageVersion}.`));
@@ -83,6 +85,14 @@ export function runReleasePreflightTests() {
       'the legacy predicate export must remain a compatibility alias');
     assert.ok(depthTests.includes('must not be carved away'),
       'depth regressions must prove that interior points are preserved');
+    assert.ok(reconstructor.includes('refineMeshToObservedDepth'),
+      'release patchers must preserve the production observed-depth mesh refinement call');
+    assert.ok(surfaceRefinement.includes('findInvalidGeometryVertices'),
+      'surface projection must keep the local geometric triangle validity gate');
+    assert.ok(surfaceRefinementTests.includes('topologyRejectedVertexCount'),
+      'production surface refinement must reject locally unsafe corrections without rolling back safe regions');
+    assert.ok(surfaceRefinementTests.includes('hidden rear layer'),
+      'surface-refinement tests must prove occluded geometry is not dragged onto a visible surface');
     assert.ok(firstPrepare.includes('guarded pair-local depth') || secondPrepare.includes('guarded pair-local depth'));
     assert.ok(firstLegacy.includes('Preserved existing color-consensus')
       || secondLegacy.includes('Preserved existing color-consensus'));
@@ -94,6 +104,7 @@ export function runReleasePreflightTests() {
       preservedVisibleSurfaceProjection: true,
       preservedPairwiseDepth: true,
       preservedFirstVisibleFreeSpaceSemantics: true,
+      preservedObservedDepthSurfaceRefinement: true,
       releaseLabelsSynchronized: true
     };
   } finally {

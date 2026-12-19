@@ -1,4 +1,14 @@
-# Unflatten reconstruction pipeline — v0.6.4
+# Unflatten reconstruction pipeline — v0.6.5
+## v0.6.5: visibility-gated observed-depth surface projection
+
+The previous pipeline used depth maps to classify known free space before meshing, then extracted the final surface solely from the filtered binary silhouette occupancy. This meant validated local triangulated measurements could remove an incorrectly occupied voxel, but they could not pull an already-existing mesh surface toward a measured 3D point. v0.6.5 adds a conservative post-isosurface point-to-plane fitting pass.
+
+For each genuine camera with a valid depth map, `surface-refinement.js` rasterizes the current indexed mesh into a compact depth buffer whose positive depth direction matches the map's `nearIsMaximum` convention. A vertex is eligible only when its outward normal faces that camera, the mesh depth buffer confirms it is frontmost, and a nearby source pixel contains a valid local depth sample. The difference between the vertex's projected depth and the measured first-visible depth is converted to a correction along the existing vertex normal. The update is constrained to a small local trust region and capped at one source voxel.
+
+Measurements that disagree across cameras are rejected rather than averaged into a blur. Vertices without support, rear-facing vertices, and occluded vertices remain unchanged. No new vertices or faces are created, and no gap between disconnected depth patches is bridged. After corrections, vertex normals are rebuilt. Each candidate update is checked against the original triangles. If a triangle flips or collapses, only the corrections on its moved vertices are rejected, then the remaining candidate surface is checked again. If triangle validity still cannot be established, the complete original mesh is retained. This keeps one unstable sliver from cancelling safe corrections elsewhere while preserving exact face connectivity.
+
+This pass changes actual exported vertex positions where the source views provide local geometric evidence. It is not a TSDF volume, a globally regularized connected surface, semantic anatomy, or a learned shape prior. It cannot reconstruct hidden concavities or unobserved surfaces. The synthetic tests prove only the local projection contract and safety behavior; the maintained character must still be reviewed at multiple azimuths.
+
 ## v0.6.4: first-visible-surface free-space carving
 
 A depth map created from a matched feature stores the first visible surface along that camera ray. For the turntable convention used here, `nearIsMaximum=true` means larger projected depth is closer to the camera. A voxel with projected depth greater than the measured surface plus its safety margin lies in front of the visible surface; if two independent camera maps agree, that voxel is in measured free space and may be removed from the silhouette envelope.
