@@ -151,8 +151,8 @@ await import('./apply-depth-free-space-carving.mjs');
 // tree after cache-version synchronization is unsafe: the v0.7.0 patcher
 // searches for a literal v0.7.2 import after it has already become v0.7.3,
 // while the v0.7.2 patcher deliberately refuses package versions other than
-// 0.7.2. v0.7.3 only needs the additive quality patch below.
-if (version === '0.7.3') {
+// 0.7.2. v0.7.3 and v0.7.4 use the additive template-quality patch below.
+if (version === '0.7.3' || version === '0.7.4') {
   const appSource = read('src/ui/app.js');
   const templateSource = read('src/core/template-fitting.js');
   const htmlSource = read('index.html');
@@ -162,13 +162,20 @@ if (version === '0.7.3') {
     && htmlSource.includes('aria-label="Reconstruction method"')
     && testsSource.includes('runTemplateFittingTests');
   if (!templateBaselinePresent) {
-    throw new Error('v0.7.3 expects the audited v0.7.2 unified-template baseline; refusing to skip required migration patchers.');
+    throw new Error(`v${version} expects the audited unified-template baseline; refusing to skip required migration patchers.`);
   }
-  console.log('✓ Skipped superseded v0.7.0–v0.7.2 template migration patchers; verified the unified-template baseline.');
+  if (version === '0.7.4' && (!templateSource.includes('buildFrontDepthTrack')
+    || !templateSource.includes('repairSmallBoundaryLoops')
+    || !testsSource.includes('armDepthSamples')
+    || !testsSource.includes('repairedBoundaryLoops')
+    || !testsSource.includes('cappedLoopCount'))) {
+    throw new Error('v0.7.4 expects side-fitted arm depth and tiny-boundary-loop regressions; refusing an incomplete template release.');
+  }
+  console.log(`✓ Skipped superseded v0.7.0–v0.7.2 template migration patchers; verified the v${version} unified-template baseline.`);
 } else {
   await import('./apply-template-guided.mjs');
   await import('./apply-template-improvements.mjs');
   await import('./apply-template-union.mjs');
 }
 await import('./apply-template-quality.mjs');
-console.log(`✓ Audit preflight prepared: dynamic v${version} cache checks; part-aware, visible-surface, free-space, unified-template, foreground-safe colors, and local joint transitions applied.`);
+console.log(`✓ Audit preflight prepared: dynamic v${version} cache checks; part-aware, visible-surface, free-space, unified-template, foreground-safe colors, and side-fitted limb depth applied.`);

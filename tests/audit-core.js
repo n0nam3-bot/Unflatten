@@ -117,7 +117,7 @@ function validateHtml(html, htmlPath) {
 async function validateModuleExports() {
   const expected = [
     ['src/core/reconstructor.js', ['reconstructFromImages', 'getReconstructionStages', 'estimateModelDimensions', 'selectFacingView']],
-    ['src/core/template-fitting.js', ['fitTemplateProfiles', 'fitContourComponentTracks', 'sampleTemplateViewColor', 'reconstructTemplateGuidedMesh']],
+    ['src/core/template-fitting.js', ['fitTemplateProfiles', 'fitContourComponentTracks', 'sampleTemplateViewColor', 'repairSmallBoundaryLoops', 'reconstructTemplateGuidedMesh']],
     ['src/core/surface-refinement.js', ['refineMeshToObservedDepth']],
     ['src/core/depth-fusion.js', ['estimateDenseDepthFusion', 'isDepthCarvingWithinSafetyLimit', 'isVoxelOccludedByDepth', 'triangulateDepthMatch']],
     ['src/core/turntable-depth.js', ['estimateTurntableDepthFusion', 'isVoxelInFrontOfTurntableDepth', 'isVoxelOccludedByTurntableDepth', 'triangulateTurntableFeatureMatch', 'triangulateLocalDepthSamples', 'fitOrthographicLandmarkTrack', 'optimizeTurntableAzimuths']],

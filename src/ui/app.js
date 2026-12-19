@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.7.3';
-import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.7.3';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.7.3';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.7.3';
-import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.7.3';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.7.4';
+import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.7.4';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.7.4';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.7.4';
+import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.7.4';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -18,7 +18,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.7.3';
+} from '../utils/photo-collection.js?v=0.7.4';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -165,17 +165,20 @@ function showMesh(mesh) {
       const colorCoverage = Math.round((topology.colorCoverage || 0) * 100);
       const topologyText = topology.watertight
         ? 'watertight manifold'
-        : (topology.boundaryEdgeCount || 0) + ' boundary / '
+        : (topology.boundaryEdgeCount || 0) + ' open / '
           + (topology.nonManifoldEdgeCount || 0) + ' non-manifold edges';
+      const depthFit = contours.supportedArmDepthSamples || 0;
+      const repairedLoops = topology.boundaryCappedLoopCount || 0;
       elements.depthDiagnostics.dataset.active = 'true';
       elements.depthDiagnostics.textContent = 'Unified smooth-union surface · '
         + mesh.templateFit.realViewCount + ' genuine views · '
         + mesh.templateFit.profileSamples + ' height sections · '
-        + 'measured contour support: arms ' + (contours.supportedArmSamples || 0)
-        + ' / legs ' + (contours.supportedLegSamples || 0) + ' · '
+        + 'measured contours: arms ' + (contours.supportedArmSamples || 0)
+        + ' / legs ' + (contours.supportedLegSamples || 0)
+        + ' · side arm-depth samples ' + depthFit + ' · '
         + (mesh.templateFit.isUnifiedSurface ? 'one connected component' : 'multiple components') + ' · '
-        + topologyText + ' · color coverage ' + colorCoverage + '% · '
-        + mesh.vertexCount.toLocaleString() + ' vertices';
+        + topologyText + ' · capped tiny loops ' + repairedLoops + ' · '
+        + 'color coverage ' + colorCoverage + '% · ' + mesh.vertexCount.toLocaleString() + ' vertices';
     }
   }
   elements.modelState.classList.add('ready');
@@ -211,7 +214,7 @@ function showMesh(mesh) {
   const optimizedText = mesh.exportOptimization?.applied ? ` · export optimized ${Math.round((1 - mesh.faceCount / mesh.exportOptimization.originalTriangleCount) * 100)}%` : '';
   const topologyText = mesh.surfaceDiagnostics
     ? mesh.surfaceDiagnostics.watertight
-      ? ' · manifold/closed'
+      ? ' · manifold/closed · capped ' + (mesh.surfaceDiagnostics.boundaryCappedLoopCount || 0) + ' tiny loops'
       : ' · topology: ' + (mesh.surfaceDiagnostics.boundaryEdgeCount || 0)
         + ' open, ' + (mesh.surfaceDiagnostics.nonManifoldEdgeCount || 0)
         + ' non-manifold, ' + (mesh.surfaceDiagnostics.degenerateTriangleCount || 0) + ' degenerate'

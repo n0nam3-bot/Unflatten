@@ -6,15 +6,15 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (relative) => fs.readFileSync(path.join(ROOT, relative), 'utf8');
 const write = (relative, content) => fs.writeFileSync(path.join(ROOT, relative), content);
 const VERSION = JSON.parse(read('package.json')).version;
-if (VERSION !== '0.7.3') {
-  throw new Error(`Template quality patch expected package version 0.7.3, received ${VERSION}.`);
+if (VERSION !== '0.7.4') {
+  throw new Error(`Template depth-fit patch expected package version 0.7.4, received ${VERSION}.`);
 }
 
 function replaceOnce(source, before, after, label) {
   if (source.includes(after)) return source;
   const first = source.indexOf(before);
   if (first < 0 || source.indexOf(before, first + before.length) >= 0) {
-    throw new Error(`Template quality patch could not uniquely locate ${label}; refusing a partial update.`);
+    throw new Error(`Template depth-fit patch could not uniquely locate ${label}; refusing a partial update.`);
   }
   return source.slice(0, first) + after + source.slice(first + before.length);
 }
@@ -27,7 +27,7 @@ function updateSelector() {
   source = source.replace(panels, (panel) => {
     count += 1;
     if (count > 1) return '';
-    const copy = '<p>Template mode uses foreground-only multi-view color projection and locally blended shoulder/hip joints. It remains experimental; the directional visual-hull path stays the default.</p>';
+    const copy = '<p>Template mode uses side-photo depth fitting for arms, separated leg depth, and small-hole topology repair. It remains experimental; visual hull stays the default.</p>';
     if (panel.includes(copy)) return panel;
     const updated = panel.replace(/<p>[\s\S]*?<\/p>/, copy);
     if (updated === panel) throw new Error('Reconstruction selector is missing its guidance paragraph.');
@@ -46,17 +46,20 @@ const diagnosticsBlock = `  if (mesh.templateFit?.active) {
       const colorCoverage = Math.round((topology.colorCoverage || 0) * 100);
       const topologyText = topology.watertight
         ? 'watertight manifold'
-        : (topology.boundaryEdgeCount || 0) + ' boundary / '
+        : (topology.boundaryEdgeCount || 0) + ' open / '
           + (topology.nonManifoldEdgeCount || 0) + ' non-manifold edges';
+      const depthFit = contours.supportedArmDepthSamples || 0;
+      const repairedLoops = topology.boundaryCappedLoopCount || 0;
       elements.depthDiagnostics.dataset.active = 'true';
       elements.depthDiagnostics.textContent = 'Unified smooth-union surface · '
         + mesh.templateFit.realViewCount + ' genuine views · '
         + mesh.templateFit.profileSamples + ' height sections · '
-        + 'measured contour support: arms ' + (contours.supportedArmSamples || 0)
-        + ' / legs ' + (contours.supportedLegSamples || 0) + ' · '
+        + 'measured contours: arms ' + (contours.supportedArmSamples || 0)
+        + ' / legs ' + (contours.supportedLegSamples || 0)
+        + ' · side arm-depth samples ' + depthFit + ' · '
         + (mesh.templateFit.isUnifiedSurface ? 'one connected component' : 'multiple components') + ' · '
-        + topologyText + ' · color coverage ' + colorCoverage + '% · '
-        + mesh.vertexCount.toLocaleString() + ' vertices';
+        + topologyText + ' · capped tiny loops ' + repairedLoops + ' · '
+        + 'color coverage ' + colorCoverage + '% · ' + mesh.vertexCount.toLocaleString() + ' vertices';
     }
   }
 `;
@@ -80,12 +83,25 @@ function updateApp() {
     : '';`;
   const newTopology = `  const topologyText = mesh.surfaceDiagnostics
     ? mesh.surfaceDiagnostics.watertight
+      ? ' · manifold/closed · capped ' + (mesh.surfaceDiagnostics.boundaryCappedLoopCount || 0) + ' tiny loops'
+      : ' · topology: ' + (mesh.surfaceDiagnostics.boundaryEdgeCount || 0)
+        + ' open, ' + (mesh.surfaceDiagnostics.nonManifoldEdgeCount || 0)
+        + ' non-manifold, ' + (mesh.surfaceDiagnostics.degenerateTriangleCount || 0) + ' degenerate'
+    : '';`;
+  const currentV073Topology = `  const topologyText = mesh.surfaceDiagnostics
+    ? mesh.surfaceDiagnostics.watertight
       ? ' · manifold/closed'
       : ' · topology: ' + (mesh.surfaceDiagnostics.boundaryEdgeCount || 0)
         + ' open, ' + (mesh.surfaceDiagnostics.nonManifoldEdgeCount || 0)
         + ' non-manifold, ' + (mesh.surfaceDiagnostics.degenerateTriangleCount || 0) + ' degenerate'
     : '';`;
-  source = replaceOnce(source, oldTopology, newTopology, 'viewport topology summary');
+  if (!source.includes(newTopology)) {
+    if (source.includes(currentV073Topology)) {
+      source = source.replace(currentV073Topology, newTopology);
+    } else {
+      source = replaceOnce(source, oldTopology, newTopology, 'viewport topology summary');
+    }
+  }
   write(file, source);
 }
 
@@ -99,7 +115,7 @@ function updateAuditCore() {
     }
   }
   if (!entryIndexes.length) {
-    throw new Error('Template quality patch could not find the template-fitting public export audit entry.');
+    throw new Error('Template depth-fit patch could not find the template-fitting public export audit entry.');
   }
 
   // Older template migrations already inserted this row twice. Normalize all
@@ -108,12 +124,12 @@ function updateAuditCore() {
   // branch after an earlier Audit stage failed.
   const firstIndex = entryIndexes[0];
   const indent = lines[firstIndex].match(/^\s*/)[0];
-  lines[firstIndex] = `${indent}['src/core/template-fitting.js', ['fitTemplateProfiles', 'fitContourComponentTracks', 'sampleTemplateViewColor', 'reconstructTemplateGuidedMesh']],`;
+  lines[firstIndex] = `${indent}['src/core/template-fitting.js', ['fitTemplateProfiles', 'fitContourComponentTracks', 'sampleTemplateViewColor', 'repairSmallBoundaryLoops', 'reconstructTemplateGuidedMesh']],`;
   for (const index of entryIndexes.slice(1).reverse()) lines.splice(index, 1);
 
   const remaining = lines.filter((line) => /^\s*\['src\/core\/template-fitting\.js',\s*\[/.test(line));
-  if (remaining.length !== 1 || !remaining[0].includes('sampleTemplateViewColor')) {
-    throw new Error('Template quality patch could not normalize the template-fitting public export audit.');
+  if (remaining.length !== 1 || !remaining[0].includes('sampleTemplateViewColor') || !remaining[0].includes('repairSmallBoundaryLoops')) {
+    throw new Error('Template depth-fit patch could not normalize the template-fitting public export audit.');
   }
   write(file, lines.join('\n'));
 }
@@ -123,14 +139,35 @@ function updateReadme() {
   let source = read(file);
   source = source.replace(/(\*\*Current baseline: v)\d+\.\d+\.\d+/, `$1${VERSION}`);
   const marker = '### v0.7.2 unified implicit-surface update';
-  const section = `### v0.7.3 foreground-safe color and joint transition update
+  const section = `### v0.7.4 side-fitted limb depth and tiny-hole repair
 
-The v0.7.2 capture improved the overall silhouette and recognizable outfit, but the hairline/crown and garment edges still showed color smearing, and the arm-to-torso / leg-to-skirt blends remained too broad. v0.7.3 projects vertex colors with foreground-only sub-pixel interpolation, rejects samples more than two source pixels outside the mask, and blends compatible camera samples in linear light around the strongest-facing view. Conflicting camera colors are rejected rather than averaged across feature boundaries. Shoulder and hip smooth-union radii now taper rapidly below the joint regions to retain a clearer separation through the sleeves and legs.
+The v0.7.3 side-view capture showed that front/back photos successfully controlled lateral sleeve tracks, but the generated arm tubes still sat on the body's center-depth plane. In profile this allowed the sleeves and hands to disappear into the torso. v0.7.4 derives a shared anterior arm-depth track from genuine 90° and 270° side masks, corrects the image-horizontal sign for each camera, and applies a bounded depth scale so the sleeves remain connected to the shoulder instead of being pushed outside the torso. The left/right arm identity still comes only from front/back photos; side views constrain shared fore/aft placement, not anatomical left/right.
 
-The viewer now distinguishes a connected component from a watertight manifold and reports boundary, non-manifold, degenerate-face, and color-coverage diagnostics. These are measurable quality indicators, not proof of correct anatomy. The template path remains a procedural silhouette proxy with no bones, skin weights, semantic anatomy detection, hidden-surface recovery, or UV texture atlas. Visual validation against the maintained character remains pending.
+The legs now receive a small mirrored front/back stagger so the two lower limbs do not occupy exactly the same side-view plane. Shoes follow those offsets. A conservative surface-repair pass closes only small, closed boundary loops (at most eight edges and within 4.5 grid cells). Branched or larger openings are not concealed and remain visible in the reported topology. The synthetic regression covers side-camera orientation, measured arm-depth influence, tiny-loop capping, and manifold closure.
+
+This improves the geometric placement of appendages, but does not provide a skeleton, semantic anatomy, hidden-surface reconstruction, or a UV texture atlas. The face, hair, skirt hem, and maintained four-photo likeness still require visual validation.
 `;
-  if (!source.includes('### v0.7.3 foreground-safe color and joint transition update')) {
-    source = replaceOnce(source, marker, `${section}\n${marker}`, 'README v0.7.2 marker');
+  const v073Marker = '### v0.7.3 foreground-safe color and joint transition update';
+  if (!source.includes('### v0.7.4 side-fitted limb depth and tiny-hole repair')) {
+    if (source.includes(v073Marker)) {
+      source = replaceOnce(source, v073Marker, `${section}\n${v073Marker}`, 'README v0.7.3 marker');
+    } else {
+      source = replaceOnce(source, marker, `${section}\n${marker}`, 'README v0.7.2 marker');
+    }
+  }
+  const v073Heading = '### v0.7.3 foreground-safe color and joint transition update';
+  const firstV073 = source.indexOf(v073Heading);
+  if (firstV073 >= 0) {
+    let searchFrom = firstV073 + v073Heading.length;
+    while (true) {
+      const duplicateAt = source.indexOf(v073Heading, searchFrom);
+      if (duplicateAt < 0) break;
+      const duplicateStart = source.lastIndexOf('\n', duplicateAt - 1) + 1;
+      const nextSection = source.indexOf('\n### ', duplicateAt + v073Heading.length);
+      const duplicateEnd = nextSection < 0 ? source.length : nextSection + 1;
+      source = source.slice(0, duplicateStart) + source.slice(duplicateEnd);
+      searchFrom = firstV073 + v073Heading.length;
+    }
   }
   write(file, source);
 }
@@ -138,9 +175,9 @@ The viewer now distinguishes a connected component from a watertight manifold an
 function updateRoadmap() {
   const file = 'ROADMAP.md';
   let source = read(file);
-  source = source.replace(/(\*\*Current application baseline:\s*\`v)\d+\.\d+\.\d+(\`)/, `$1${VERSION}$2`);
+  source = source.replace(/(\*\*Current application baseline:\s*`v)\d+\.\d+\.\d+(`)/, `$1${VERSION}$2`);
   const marker = '## Implemented — v0.7.2 unified smooth-union surface (synthetic topology validation passed; maintained-character review pending)';
-  const section = `## Implemented — v0.7.3 foreground-safe color projection and joint transitions (synthetic validation passed; maintained-character review pending)
+  const v073 = `## Implemented — v0.7.3 foreground-safe color projection and joint transitions (synthetic validation passed; maintained-character review pending)
 
 - [x] Replace nearest-pixel color pickup with masked bilinear interpolation that renormalizes only valid foreground taps.
 - [x] Reject projected color samples that fall more than two source pixels outside the foreground mask.
@@ -150,11 +187,27 @@ function updateRoadmap() {
 - [x] Add regressions for sub-pixel sampling, background-color exclusion, distant-mask rejection, and closed synthetic topology.
 - [ ] Verify crown/hairline detail, face readability, sleeves, skirt hem, side silhouette, and rear appearance on the maintained four-photo character capture.
 - [ ] Replace vertex colors with a real multi-view texture atlas and part-aware UV projection; no UV coordinates are created by this release.
-- [ ] Replace the procedural silhouette proxy with a verified licensed deformable base mesh and skeletal rig when one is available.
+- [ ] Replace the procedural proxy with a verified licensed deformable base mesh and skeletal rig when one is available.
 
 `;
   if (!source.includes('## Implemented — v0.7.3 foreground-safe color projection')) {
-    source = replaceOnce(source, marker, `${section}${marker}`, 'ROADMAP v0.7.2 marker');
+    source = replaceOnce(source, marker, `${v073}${marker}`, 'ROADMAP v0.7.2 marker');
+  }
+  const v073Marker = '## Implemented — v0.7.3 foreground-safe color projection and joint transitions (synthetic validation passed; maintained-character review pending)';
+  const v074 = `## Implemented — v0.7.4 side-fitted limb depth and conservative boundary repair (synthetic validation passed; maintained-character review pending)
+
+- [x] Derive shared anterior arm-depth centerlines and widths from genuine 90° / 270° side silhouettes, with camera-sign correction and bounded scaling.
+- [x] Keep anatomical left/right arm assignment tied to front/back contour tracks; side photos only constrain shared fore/aft placement.
+- [x] Add a restrained mirrored depth stagger to left/right legs and propagate it into footwear placement.
+- [x] Cap only tiny closed boundary loops up to eight edges and within 4.5 grid cells; preserve diagnostics for larger or branched openings.
+- [x] Add synthetic regressions for side-view depth orientation, arm-depth support, triangular boundary repair, and watertight topology.
+- [ ] Recheck the maintained character's arm silhouette, hand placement, leg separation, crown closure, face, and clothing detail from all available angles.
+- [ ] Add a genuine multi-view texture atlas and part-aware projection; this release still uses vertex colors and has no UVs.
+- [ ] Replace the procedural proxy with a verified licensed deformable humanoid base mesh and skeletal rig.
+
+`;
+  if (!source.includes('## Implemented — v0.7.4 side-fitted limb depth')) {
+    source = replaceOnce(source, v073Marker, `${v074}${v073Marker}`, 'ROADMAP v0.7.3 marker');
   }
   write(file, source);
 }
@@ -164,21 +217,32 @@ function updateHandoff() {
   let source = read(file);
   source = source.replace(/(> \*\*Application baseline:\*\* v)\d+\.\d+\.\d+/, `$1${VERSION}`);
   source = source.replace(
-    '- The v0.7.2 Template-guided components selector remains opt-in;',
-    '- The v0.7.3 Template-guided components selector remains opt-in;'
+    /- The v0\.7\.[23] Template-guided components selector remains opt-in;/,
+    '- The v0.7.4 Template-guided components selector remains opt-in;'
   );
-  source = replaceOnce(source,
-    '- The v0.7.2 proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas. Maintain the stable visual-hull fallback until maintained-character comparison verifies the unified surface on the maintained character.',
-    '- The v0.7.3 proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas. Maintain the stable visual-hull fallback until the maintained-character comparison verifies silhouette, joints, color projection, and manifold topology.',
-    'template proxy limitations invariant');
+  const limitations = /- The v0\.7\.[23] proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas\. Maintain the stable visual-hull fallback until [^\n]+\./;
+  if (!source.includes('- The v0.7.4 proxy has no licensed base mesh,')) {
+    if (!limitations.test(source)) throw new Error('Could not locate template proxy limitations invariant.');
+    source = source.replace(limitations,
+      '- The v0.7.4 proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas. Maintain the stable visual-hull fallback until maintained-character comparison verifies the unified surface, appendage placement, and topology on the maintained character.');
+  }
   const colorInvariant = '- For template vertex colors, sample only foreground mask pixels using sub-pixel interpolation. Reject distant mask misses, blend compatible views in linear light around the strongest-facing camera, and reject conflicting colors; keep source sRGB in reconstruction arrays.';
   if (!source.includes(colorInvariant)) {
     const unionLine = '- The template proxy is one smooth-union signed-distance surface extracted with marching tetrahedra. Keep the head/neck/trunk/garment core continuous and blend contour-guided limbs, face, hands, and shoes into it; do not restore independent capped component shells.';
     source = replaceOnce(source, unionLine, `${unionLine}\n${colorInvariant}`, 'template color-projection invariant');
   }
-  const mapLine = '- `src/core/template-fitting.js` — opt-in height-profile and front/back contour fitting, fused into one smooth-union SDF surface with marching-tetrahedra extraction and vertex-color projection.';
-  const updatedMap = '- `src/core/template-fitting.js` — opt-in height-profile and contour fitting, proximal shoulder/hip smooth unions, foreground-only bilinear multi-view color projection, and topology diagnostics.';
-  source = replaceOnce(source, mapLine, updatedMap, 'template-fitting file map');
+  const sideDepthInvariant = '- For template arms, front/back photos determine canonical left/right X tracks and genuine 90°/270° side photos determine only shared anterior Z placement. Correct the horizontal sign for each side camera and clamp the fit toward the torso; do not assign side-view pixels to anatomical left/right arms.';
+  if (!source.includes(sideDepthInvariant)) {
+    source = replaceOnce(source, colorInvariant, `${colorInvariant}\n${sideDepthInvariant}`, 'side-fitted appendage-depth invariant');
+  }
+  const capInvariant = '- The template isosurface may cap only simple closed boundary loops of at most eight edges and a radius no greater than 4.5 grid cells. Leave larger or branched boundaries visible in diagnostics; never report a mesh as closed unless the post-repair indexed topology check passes.';
+  if (!source.includes(capInvariant)) {
+    source = replaceOnce(source, sideDepthInvariant, `${sideDepthInvariant}\n${capInvariant}`, 'conservative boundary-repair invariant');
+  }
+  const updatedMap = '- `src/core/template-fitting.js` — opt-in height-profile, front/back lateral contours, side-fitted anterior arm depth, staggered legs, foreground-safe color projection, and conservative tiny-boundary repair.';
+  const mapLine = source.split(/\r?\n/).find((line) => line.startsWith('- `src/core/template-fitting.js`'));
+  if (!mapLine) throw new Error('Could not find the template-fitting repository map entry.');
+  if (mapLine !== updatedMap) source = source.replace(mapLine, updatedMap);
   write(file, source);
 }
 
@@ -188,7 +252,7 @@ function updatePipeline() {
   source = source.replace(/^# Unflatten reconstruction pipeline — v?\d+\.\d+\.\d+$/m,
     `# Unflatten reconstruction pipeline — ${VERSION}`);
   const marker = '## v0.7.2: unified smooth-union implicit surface';
-  const section = `## v0.7.3: foreground-safe color projection and local joint blending
+  const v073 = `## v0.7.3: foreground-safe color projection and local joint blending
 
 The next maintained-character review found that the unified surface improved the silhouette but the nearest-pixel color picker still produced jagged/blurred boundaries. The template projector now bilinearly samples only mask-valid foreground texels, renormalizes partial foreground coverage, allows only a two-pixel registration fallback, and rejects samples farther outside the mask. Candidate camera samples are compared in linear light against the strongest-facing view; incompatible samples are discarded instead of creating ghosted face/hair/clothing colors. Reconstruction colors remain source sRGB.
 
@@ -196,7 +260,20 @@ Smooth-union blend strength is highest only around proximal shoulder and hip att
 
 `;
   if (!source.includes('## v0.7.3: foreground-safe color projection and local joint blending')) {
-    source = replaceOnce(source, marker, `${section}${marker}`, 'pipeline v0.7.2 marker');
+    source = replaceOnce(source, marker, `${v073}${marker}`, 'pipeline v0.7.2 marker');
+  }
+  const v073Marker = '## v0.7.3: foreground-safe color projection and local joint blending';
+  const v074 = `## v0.7.4: side-fitted appendage depth and tiny boundary-loop repair
+
+Front/back silhouettes determine the two arm centerlines in canonical X, but they cannot tell how far the sleeves sit in front of or behind the torso. v0.7.4 adds a shared +Z arm-depth profile from genuine side views at 90° and 270°. Each side camera uses the opposite image-horizontal sign; supported detached sleeve runs are height-normalized and then conservatively scaled/clamped to avoid turning camera/pose offsets into detached arm geometry. The same depth profile is used by both arms because a side photograph cannot establish anatomical left/right identity. Missing side-depth support falls back to an anterior prior derived from the measured body depth.
+
+The two legs receive a small opposite fore/aft prior and their shoes inherit that offset, giving the side view a visible near/far distinction while front/back images continue to determine left/right. This is an explicit symmetry prior, not a claim that the side photos identify which named leg is forward.
+
+Marching tetrahedra can leave tiny closed boundary loops when several samples land extremely close to an exact zero crossing. The post-extraction repair walks indexed boundary edges and caps only simple closed loops of at most eight edges and a radius no greater than 4.5 grid cells. It does not bridge branches or larger holes. The final topology diagnostic is recomputed after capping; open edges that remain are still reported. Synthetic regressions cover side-camera sign, supported arm-depth influence, a triangular cap, and watertight reconstruction. Real-photo review remains required.
+
+`;
+  if (!source.includes('## v0.7.4: side-fitted appendage depth')) {
+    source = replaceOnce(source, v073Marker, `${v074}${v073Marker}`, 'pipeline v0.7.3 marker');
   }
   write(file, source);
 }
@@ -208,4 +285,4 @@ updateReadme();
 updateRoadmap();
 updateHandoff();
 updatePipeline();
-console.log('✓ v0.7.3 masked color projection, proximal joint blending, and topology diagnostics applied.');
+console.log('✓ v0.7.4 side-fitted arm depth, leg staggering, and conservative tiny-boundary repair applied.');

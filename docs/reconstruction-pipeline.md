@@ -1,4 +1,12 @@
-# Unflatten reconstruction pipeline — 0.7.3
+# Unflatten reconstruction pipeline — 0.7.4
+## v0.7.4: side-fitted appendage depth and tiny boundary-loop repair
+
+Front/back silhouettes determine the two arm centerlines in canonical X, but they cannot tell how far the sleeves sit in front of or behind the torso. v0.7.4 adds a shared +Z arm-depth profile from genuine side views at 90° and 270°. Each side camera uses the opposite image-horizontal sign; supported detached sleeve runs are height-normalized and then conservatively scaled/clamped to avoid turning camera/pose offsets into detached arm geometry. The same depth profile is used by both arms because a side photograph cannot establish anatomical left/right identity. Missing side-depth support falls back to an anterior prior derived from the measured body depth.
+
+The two legs receive a small opposite fore/aft prior and their shoes inherit that offset, giving the side view a visible near/far distinction while front/back images continue to determine left/right. This is an explicit symmetry prior, not a claim that the side photos identify which named leg is forward.
+
+Marching tetrahedra can leave tiny closed boundary loops when several samples land extremely close to an exact zero crossing. The post-extraction repair walks indexed boundary edges and caps only simple closed loops of at most eight edges and a radius no greater than 4.5 grid cells. It does not bridge branches or larger holes. The final topology diagnostic is recomputed after capping; open edges that remain are still reported. Synthetic regressions cover side-camera sign, supported arm-depth influence, a triangular cap, and watertight reconstruction. Real-photo review remains required.
+
 ## v0.7.3: foreground-safe color projection and local joint blending
 
 The next maintained-character review found that the unified surface improved the silhouette but the nearest-pixel color picker still produced jagged/blurred boundaries. The template projector now bilinearly samples only mask-valid foreground texels, renormalizes partial foreground coverage, allows only a two-pixel registration fallback, and rejects samples farther outside the mask. Candidate camera samples are compared in linear light against the strongest-facing view; incompatible samples are discarded instead of creating ghosted face/hair/clothing colors. Reconstruction colors remain source sRGB.

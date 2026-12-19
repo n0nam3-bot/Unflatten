@@ -1,7 +1,7 @@
 /**
  * Deterministic, browser-only component-profile template fitting.
  *
- * v0.7.2 builds a single blended implicit surface from measured body profiles
+ * v0.7.4 builds a single blended implicit surface from measured body profiles
  * and front/back appendage contours. A smooth-union signed-distance field
  * removes the intersecting closed-shell seams of the earlier proxy. This is
  * still a geometric proxy, not semantic anatomy, a skeletal rig, or a UV atlas.
@@ -246,6 +246,74 @@ function buildSideTrack(views, part, worldSide, targetHeight, sampleCount) {
   };
 }
 
+
+/**
+ * Fit the front/back placement of appendages from genuine side photographs.
+ * The front of the subject is canonical +Z. At 90 degrees it appears on the
+ * image's left; at 270 degrees it appears on the image's right. This track is
+ * deliberately shared by both arms because a side view cannot identify their
+ * left/right anatomy independently.
+ */
+function buildFrontDepthTrack(views, part, targetHeight, sampleCount) {
+  const start = part === 'arm' ? 0.29 : 0.585;
+  const end = part === 'arm' ? 0.605 : 0.99;
+  const centerValues = Array(sampleCount).fill(null);
+  const radiusValues = Array(sampleCount).fill(null);
+  const observations = Array(sampleCount).fill(0);
+
+  for (const view of views) {
+    const angle = ((view.angleDegrees % 360) + 360) % 360;
+    const sideDistance = Math.min(Math.abs(angle - 90), Math.abs(angle - 270));
+    if (sideDistance > 2) continue;
+    const sine = Math.sin(angle * Math.PI / 180);
+    if (Math.abs(sine) < 0.98) continue;
+    const frontScreenSide = -Math.sign(sine);
+    const centerX = view.templateCenterX;
+    const scale = targetHeight / Math.max(1, view.bounds.height);
+
+    for (let index = 0; index < sampleCount; index += 1) {
+      const t = start + (end - start) * index / (sampleCount - 1);
+      const run = chooseDetachedRun(
+        view, centerX, t, frontScreenSide, part === 'arm' ? 0.14 : 0.16
+      );
+      if (!run) continue;
+      // Silhouette offsets include pose/perspective and the visible arm may
+      // sit at the outermost depth edge. A conservative 0.45 scale keeps the
+      // measured trace attached to the torso rather than exaggerating depth.
+      const centerZ = clamp(-(run.center - centerX) * scale / sine * 0.45,
+        targetHeight * 0.025, targetHeight * 0.075);
+      const radiusZ = clamp(run.half * scale * 0.75,
+        targetHeight * 0.012, targetHeight * 0.05);
+      centerValues[index] = Number.isFinite(centerValues[index])
+        ? median([centerValues[index], centerZ]) : centerZ;
+      radiusValues[index] = Number.isFinite(radiusValues[index])
+        ? median([radiusValues[index], radiusZ]) : radiusZ;
+      observations[index] += 1;
+    }
+  }
+
+  const centers = interpolateSeries(centerValues, 0);
+  const radii = interpolateSeries(radiusValues, targetHeight * 0.018).map((value) =>
+    clamp(value, 0.012, part === 'arm' ? 0.075 : 0.09)
+  );
+  const support = smoothValues(observations.map((count) => count > 0 ? 1 : 0))
+    .map((value) => clamp(value, 0, 1));
+  return {
+    part,
+    start,
+    end,
+    supportedSamples: observations.filter((count) => count > 0).length,
+    observations: observations.reduce((sum, value) => sum + value, 0),
+    points: centers.map((centerZ, index) => ({
+      t: start + (end - start) * index / (sampleCount - 1),
+      centerZ,
+      radiusZ: radii[index],
+      support: support[index],
+      observations: observations[index]
+    }))
+  };
+}
+
 /** Public diagnostic fitter for image-derived bilateral appendage centerlines. */
 export function fitContourComponentTracks(inputViews, options = {}) {
   const views = (Array.isArray(inputViews) ? inputViews : []).filter(validView).map((view) => ({
@@ -263,12 +331,15 @@ export function fitContourComponentTracks(inputViews, options = {}) {
     left: buildSideTrack(views, 'leg', -1, targetHeight, sampleCount),
     right: buildSideTrack(views, 'leg', 1, targetHeight, sampleCount)
   };
+  const armDepth = buildFrontDepthTrack(views, 'arm', targetHeight, sampleCount);
   return {
     arms,
     legs,
+    armDepth,
     sampleCount,
     supportedArmSamples: arms.left.supportedSamples + arms.right.supportedSamples,
     supportedLegSamples: legs.left.supportedSamples + legs.right.supportedSamples,
+    supportedArmDepthSamples: armDepth.supportedSamples,
     genuineCardinalViews: views.filter((view) => {
       const angle = view.angleDegrees;
       return Math.min(Math.abs(angle), Math.abs(angle - 180), Math.abs(angle - 360)) <= 2;
@@ -439,6 +510,110 @@ function topologyDiagnostics(positions, indices) {
     connectedComponentCount: roots.size,
     watertight: boundaryEdgeCount === 0 && nonManifoldEdgeCount === 0 && degenerateTriangleCount === 0,
     vertexCount
+  };
+}
+
+/**
+ * Close only tiny, simple boundary loops left by exact-zero marching-tetrahedra
+ * corner cases. Larger openings and branched boundaries are intentionally
+ * left untouched and remain visible in topology diagnostics.
+ */
+export function repairSmallBoundaryLoops(positions, indices, options = {}) {
+  const outputPositions = Array.from(positions || []);
+  const outputIndices = Array.from(indices || []);
+  if (outputPositions.length % 3 !== 0 || outputIndices.length % 3 !== 0) {
+    throw new TypeError('Boundary repair requires complete position and triangle triplets.');
+  }
+  const maxLoopEdges = clamp(Math.floor(Number(options.maxLoopEdges) || 8), 3, 16);
+  const maxLoopRadius = clamp(Number(options.maxLoopRadius) || 0.04, 0.001, 0.12);
+  const edgeMap = new Map();
+  const keyOf = (a, b) => a < b ? `${a}:${b}` : `${b}:${a}`;
+  for (let index = 0; index < outputIndices.length; index += 3) {
+    const a = outputIndices[index], b = outputIndices[index + 1], c = outputIndices[index + 2];
+    for (const [from, to] of [[a, b], [b, c], [c, a]]) {
+      const key = keyOf(from, to);
+      const current = edgeMap.get(key);
+      if (current) current.count += 1;
+      else edgeMap.set(key, { from, to, count: 1 });
+    }
+  }
+  const boundary = [...edgeMap.entries()].filter(([, edge]) => edge.count === 1);
+  const adjacency = new Map();
+  for (const [key, edge] of boundary) {
+    if (!adjacency.has(edge.from)) adjacency.set(edge.from, []);
+    if (!adjacency.has(edge.to)) adjacency.set(edge.to, []);
+    adjacency.get(edge.from).push({ vertex: edge.to, key });
+    adjacency.get(edge.to).push({ vertex: edge.from, key });
+  }
+
+  const visited = new Set();
+  let cappedLoopCount = 0;
+  let cappedEdgeCount = 0;
+  for (const [initialKey, initialEdge] of boundary) {
+    if (visited.has(initialKey)) continue;
+    if (adjacency.get(initialEdge.from)?.length !== 2
+      || adjacency.get(initialEdge.to)?.length !== 2) {
+      visited.add(initialKey);
+      continue;
+    }
+    const loop = [initialEdge.from];
+    let previous = initialEdge.from;
+    let current = initialEdge.to;
+    visited.add(initialKey);
+    let closed = false;
+    while (loop.length <= maxLoopEdges) {
+      if (current === loop[0]) { closed = true; break; }
+      if (adjacency.get(current)?.length !== 2) break;
+      loop.push(current);
+      const nextEdge = adjacency.get(current).find((item) => item.vertex !== previous && !visited.has(item.key));
+      if (!nextEdge) break;
+      visited.add(nextEdge.key);
+      previous = current;
+      current = nextEdge.vertex;
+    }
+    if (!closed || loop.length < 3 || loop.length > maxLoopEdges) continue;
+
+    const center = [0, 0, 0];
+    for (const vertex of loop) {
+      center[0] += outputPositions[vertex * 3];
+      center[1] += outputPositions[vertex * 3 + 1];
+      center[2] += outputPositions[vertex * 3 + 2];
+    }
+    center[0] /= loop.length; center[1] /= loop.length; center[2] /= loop.length;
+    let radius = 0;
+    for (const vertex of loop) {
+      radius = Math.max(radius, Math.hypot(
+        outputPositions[vertex * 3] - center[0],
+        outputPositions[vertex * 3 + 1] - center[1],
+        outputPositions[vertex * 3 + 2] - center[2]
+      ));
+    }
+    if (radius > maxLoopRadius) continue;
+
+    // The cap's perimeter direction must oppose the existing face direction.
+    const firstBoundary = edgeMap.get(keyOf(loop[0], loop[1]));
+    const followsExisting = firstBoundary.from === loop[0] && firstBoundary.to === loop[1];
+    const capLoop = followsExisting
+      ? [loop[0], ...loop.slice(1).reverse()]
+      : loop;
+    const centerIndex = outputPositions.length / 3;
+    outputPositions.push(...center);
+    for (let index = 0; index < capLoop.length; index += 1) {
+      const a = capLoop[index];
+      const b = capLoop[(index + 1) % capLoop.length];
+      outputIndices.push(centerIndex, a, b);
+    }
+    cappedLoopCount += 1;
+    cappedEdgeCount += loop.length;
+  }
+
+  const topology = topologyDiagnostics(outputPositions, outputIndices);
+  return {
+    positions: outputPositions,
+    indices: outputIndices,
+    cappedLoopCount,
+    cappedEdgeCount,
+    topology
   };
 }
 
@@ -663,8 +838,23 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
         const attach = 0.68 + 0.32 * smoothStep(0.245, 0.335, t);
         return Math.max(0.012, measured * attach);
       },
-      rz: (p, t) => Math.max(0.014, Math.min(0.060, p.depth * 0.21)),
-      cx: (p, t) => sampleContourTrack(track, clamp(t, track.start, track.end), 'centerX')
+      rz: (p, t) => {
+        const depthTrack = tracks.armDepth;
+        const clampedT = clamp(t, depthTrack.start, depthTrack.end);
+        const support = sampleContourTrack(depthTrack, clampedT, 'support');
+        const measured = sampleContourTrack(depthTrack, clampedT, 'radiusZ');
+        const prior = p.depth * 0.22;
+        return Math.max(0.014, Math.min(0.075, prior * (1 - support) + measured * support));
+      },
+      cx: (p, t) => sampleContourTrack(track, clamp(t, track.start, track.end), 'centerX'),
+      cz: (p, t) => {
+        const depthTrack = tracks.armDepth;
+        const clampedT = clamp(t, depthTrack.start, depthTrack.end);
+        const support = sampleContourTrack(depthTrack, clampedT, 'support');
+        const measured = sampleContourTrack(depthTrack, clampedT, 'centerZ');
+        const prior = p.depth * 0.72;
+        return prior * (1 - support) + measured * support;
+      }
     };
   });
   const legSections = ['left', 'right'].map((side) => {
@@ -676,8 +866,9 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
         const attach = 0.62 + 0.38 * smoothStep(0.555, 0.645, t);
         return Math.max(0.014, measured * attach);
       },
-      rz: (p) => Math.max(0.018, Math.min(0.075, p.depth * 0.34)),
-      cx: (p, t) => sampleContourTrack(track, clamp(t, track.start, track.end), 'centerX')
+      rz: (p) => Math.max(0.018, Math.min(0.068, p.depth * 0.27)),
+      cx: (p, t) => sampleContourTrack(track, clamp(t, track.start, track.end), 'centerX'),
+      cz: (p) => (side === 'left' ? -1 : 1) * Math.max(0.018, p.depth * 0.17)
     };
   });
 
@@ -695,12 +886,20 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
   const handShapes = ['left', 'right'].map((side) => {
     const track = tracks.arms[side];
     const handX = sampleContourTrack(track, track.end, 'centerX');
-    return { center: [handX, (0.5 - 0.615) * targetHeight, 0.008], radii: [0.030, 0.045, 0.028] };
+    const handT = track.end;
+    const depthTrack = tracks.armDepth;
+    const depthProfile = profileAt(profiles, handT);
+    const support = sampleContourTrack(depthTrack, handT, 'support');
+    const measuredZ = sampleContourTrack(depthTrack, handT, 'centerZ');
+    const handZ = depthProfile.depth * 0.72 * (1 - support) + measuredZ * support;
+    return { center: [handX, (0.5 - 0.615) * targetHeight, handZ], radii: [0.030, 0.045, 0.032] };
   });
   const shoeShapes = ['left', 'right'].map((side) => {
     const track = tracks.legs[side];
     const footX = sampleContourTrack(track, track.end, 'centerX');
-    return { center: [footX, (0.5 - 0.982) * targetHeight, 0.055], radii: [0.052, 0.037, 0.091] };
+    const footProfile = profileAt(profiles, track.end);
+    const stagger = (side === 'left' ? -1 : 1) * Math.max(0.018, footProfile.depth * 0.17);
+    return { center: [footX, (0.5 - 0.982) * targetHeight, stagger + 0.045], radii: [0.050, 0.036, 0.082] };
   });
 
   const sliceSections = new Array(ny);
@@ -717,6 +916,7 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
       },
       arms: armSections.map((section) => ({
         cx: section.cx(p, sampleT),
+        cz: section.cz(p, sampleT),
         rx: section.rx(p, sampleT),
         rz: section.rz(p, sampleT),
         insideY: t >= section.start && t <= section.end,
@@ -725,6 +925,7 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
       })),
       legs: legSections.map((section) => ({
         cx: section.cx(p, sampleT),
+        cz: section.cz(p, sampleT),
         rx: section.rx(p, sampleT),
         rz: section.rz(p, sampleT),
         insideY: t >= section.start && t <= section.end,
@@ -734,8 +935,8 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     };
   }
 
-  const cappedEllipticalDistance = (x, z, cx, rx, rz, rawT, start, end) => {
-    const radial = Math.sqrt(((x - cx) / rx) ** 2 + (z / rz) ** 2);
+  const cappedEllipticalDistance = (x, z, cx, cz, rx, rz, rawT, start, end) => {
+    const radial = Math.sqrt(((x - cx) / rx) ** 2 + ((z - cz) / rz) ** 2);
     const radialDistance = (radial - 1) * Math.min(rx, rz);
     const verticalSigned = Math.max((start - rawT) * targetHeight, (rawT - end) * targetHeight);
     return Math.hypot(Math.max(0, radialDistance), Math.max(0, verticalSigned))
@@ -751,16 +952,16 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
       for (let iz = 0; iz < nz; iz += 1) {
         const z = gridZ(iz);
         let distance = cappedEllipticalDistance(
-          x, z, 0, section.core.rx, section.core.rz, rawT, coreSection.start, coreSection.end
+          x, z, 0, 0, section.core.rx, section.core.rz, rawT, coreSection.start, coreSection.end
         );
         for (let limb = 0; limb < 2; limb += 1) {
           const arm = section.arms[limb];
-          const armDistance = cappedEllipticalDistance(x, z, arm.cx, arm.rx, arm.rz,
+          const armDistance = cappedEllipticalDistance(x, z, arm.cx, arm.cz, arm.rx, arm.rz,
             rawT, arm.start, arm.end);
           const shoulderBlend = 0.0025 + 0.0215 * (1 - smoothStep(0.315, 0.405, rawT));
           distance = smoothMinimum(distance, armDistance, shoulderBlend);
           const leg = section.legs[limb];
-          const legDistance = cappedEllipticalDistance(x, z, leg.cx, leg.rx, leg.rz,
+          const legDistance = cappedEllipticalDistance(x, z, leg.cx, leg.cz, leg.rx, leg.rz,
             rawT, leg.start, leg.end);
           const hipBlend = 0.0025 + 0.0155 * (1 - smoothStep(0.585, 0.685, rawT));
           distance = smoothMinimum(distance, legDistance, hipBlend);
@@ -792,8 +993,8 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
   ];
   const tetrahedra = [[0, 5, 1, 7], [0, 1, 3, 7], [0, 3, 2, 7],
     [0, 2, 6, 7], [0, 6, 4, 7], [0, 4, 5, 7]];
-  const positions = [];
-  const indices = [];
+  let positions = [];
+  let indices = [];
   const edgeVertices = new Map();
   const gridSurfaceVertices = new Map();
   const weldedVertices = new Map();
@@ -906,6 +1107,13 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
   }
   if (!indices.length) throw new Error('Smooth-union proxy did not produce an isosurface. Check the supplied silhouette profiles.');
 
+  const repaired = repairSmallBoundaryLoops(positions, indices, {
+    maxLoopEdges: 8,
+    maxLoopRadius: Math.min(dx, dy, dz) * 4.5
+  });
+  positions = repaired.positions;
+  indices = repaired.indices;
+
   const normals = new Float32Array(positions.length);
   for (let face = 0; face < indices.length; face += 3) {
     const a = indices[face], b = indices[face + 1], c = indices[face + 2];
@@ -934,6 +1142,8 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     gridDimensions: [nx, ny, nz],
     activeCellCount,
     gridSampleCount: grid.length,
+    boundaryCappedLoopCount: repaired.cappedLoopCount,
+    boundaryCappedEdgeCount: repaired.cappedEdgeCount,
     bounds: { halfX, halfY, halfZ }
   };
 }
@@ -1033,6 +1243,8 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
     profileFusion: { active: false, reason: 'The retired global ellipse/superellipse experiments remain disabled.', mode: 'withdrawn-experimental' },
     surfaceDiagnostics: {
       ...topology,
+      boundaryCappedLoopCount: surface.boundaryCappedLoopCount,
+      boundaryCappedEdgeCount: surface.boundaryCappedEdgeCount,
       sampledColorVertexCount,
       colorCoverage,
       depthFusionActive: false,
@@ -1042,8 +1254,11 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         sampledPoints: surface.gridSampleCount,
         activeCells: surface.activeCellCount,
         smoothUnionRadius: 0.024,
-        armBlend: 'proximal-shoulder-only',
-        legBlend: 'proximal-hip-only',
+        armBlend: 'side-fitted-anterior-depth-and-proximal-shoulder-only',
+        legBlend: 'left-right-depth-stagger-and-proximal-hip-only',
+        armDepthSamples: tracks.supportedArmDepthSamples,
+        boundaryCappedLoops: surface.boundaryCappedLoopCount,
+        boundaryCappedEdges: surface.boundaryCappedEdgeCount,
         colorProjection: 'masked-bilinear-linear-light-consensus'
       }
     },
@@ -1062,6 +1277,7 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         genuineCardinalViews: tracks.genuineCardinalViews,
         supportedArmSamples: tracks.supportedArmSamples,
         supportedLegSamples: tracks.supportedLegSamples,
+        supportedArmDepthSamples: tracks.supportedArmDepthSamples,
         leftArmSamples: tracks.arms.left.supportedSamples,
         rightArmSamples: tracks.arms.right.supportedSamples,
         leftLegSamples: tracks.legs.left.supportedSamples,

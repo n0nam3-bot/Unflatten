@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { fitTemplateProfiles, fitContourComponentTracks, sampleTemplateViewColor, reconstructTemplateGuidedMesh } from '../src/core/template-fitting.js';
+import { fitTemplateProfiles, fitContourComponentTracks, sampleTemplateViewColor, repairSmallBoundaryLoops, reconstructTemplateGuidedMesh } from '../src/core/template-fitting.js';
 
 function makeView(angleDegrees, halfWidth, color) {
   const width = 128;
@@ -79,11 +79,16 @@ function makeContourView(angleDegrees, color = [165, 170, 185]) {
         addRun(y, 75, 6.2);
       }
     } else {
-      // Side silhouettes provide depth but do not pretend to separate the
-      // arms from the torso when the source profile cannot observe that gap.
+      // Side silhouettes provide front/back placement. A detached sleeve run
+      // sits on the image side that projects to canonical +Z at 90°/270°.
       const radius = t < 0.25 ? 8 + 2 * Math.sin(t / 0.25 * Math.PI)
         : t < 0.58 ? 9 : t < 0.755 ? 12 : t < 0.985 ? 5 : 8;
       addRun(y, 64, radius);
+      if (t >= 0.30 && t <= 0.60) {
+        const sine = Math.sin(angleDegrees * Math.PI / 180);
+        const frontScreenSide = -Math.sign(sine);
+        addRun(y, 64 + frontScreenSide * 18, 3.5);
+      }
     }
   }
   let minX = width, minY = height, maxX = -1, maxY = -1;
@@ -160,6 +165,17 @@ export async function runTemplateFittingTests() {
       (0.5 - 66 / edgeView.bounds.height) * 1.8, 0], [0, 0, 1], 1.8);
   assert.equal(distantColor, null, 'color projection must reject pixels more than two pixels outside the mask');
 
+  // A tiny triangular opening from an exact-zero isosurface corner is capped,
+  // but larger boundaries are deliberately left visible for diagnostics.
+  const openTetra = repairSmallBoundaryLoops(
+    [0, 0, 0, 0.025, 0, 0, 0.0125, 0.022, 0, 0.0125, 0.010, 0.018],
+    [0, 1, 3, 1, 2, 3, 2, 0, 3],
+    { maxLoopEdges: 6, maxLoopRadius: 0.04 }
+  );
+  assert.equal(openTetra.cappedLoopCount, 1, 'small triangular boundary loops should be capped');
+  assert.equal(openTetra.topology.boundaryEdgeCount, 0, 'capped triangular loop should become closed');
+  assert.equal(openTetra.topology.nonManifoldEdgeCount, 0, 'boundary capping must preserve manifold edge use');
+
   const fourCardinalViews = [
     makeContourView(0, [180, 145, 135]),
     makeContourView(90, [55, 60, 70]),
@@ -178,6 +194,12 @@ export async function runTemplateFittingTests() {
   assert.ok(contourTracks.arms.left.points.every((point) => point.centerX < 0)
     && contourTracks.arms.right.points.every((point) => point.centerX > 0),
   'rear-camera image mirroring must preserve canonical character left/right assignment');
+  assert.ok(contourTracks.supportedArmDepthSamples > 8,
+    'genuine side silhouettes should constrain the fore/aft arm placement');
+  const supportedDepthPoints = contourTracks.armDepth.points.filter((point) => point.observations > 0);
+  assert.ok(supportedDepthPoints.length > 8
+    && supportedDepthPoints.every((point) => point.centerZ > 0 && point.centerZ < 1.8 * 0.08),
+  '90° and 270° camera directions must map the subject-front arm trace to canonical +Z');
 
   const progress = [];
   const mesh = await reconstructTemplateGuidedMesh(views, {
@@ -214,8 +236,8 @@ export async function runTemplateFittingTests() {
     assert.equal(mesh.surfaceDiagnostics.nonManifoldEdgeCount, 0);
     assert.equal(mesh.surfaceMethod, 'smooth-union-sdf-marching-tetrahedra');
     assert.ok(mesh.surfaceDiagnostics.implicitGrid.activeCells > 0);
-    assert.equal(mesh.surfaceDiagnostics.implicitGrid.armBlend, 'proximal-shoulder-only');
-    assert.equal(mesh.surfaceDiagnostics.implicitGrid.legBlend, 'proximal-hip-only');
+    assert.equal(mesh.surfaceDiagnostics.implicitGrid.armBlend, 'side-fitted-anterior-depth-and-proximal-shoulder-only');
+    assert.equal(mesh.surfaceDiagnostics.implicitGrid.legBlend, 'left-right-depth-stagger-and-proximal-hip-only');
     assert.equal(mesh.surfaceDiagnostics.implicitGrid.colorProjection, 'masked-bilinear-linear-light-consensus');
     const [gridX, gridY, gridZ] = mesh.surfaceDiagnostics.implicitGrid.dimensions;
     assert.ok(gridX <= 116 && gridY <= 264 && gridZ <= 86,
@@ -229,6 +251,7 @@ export async function runTemplateFittingTests() {
     const contourMesh = await reconstructTemplateGuidedMesh(fourCardinalViews, {
       resolution: 96, profileSamples: 36
     });
+    assert.ok(contourMesh.surfaceDiagnostics.implicitGrid.armDepthSamples >= 8, 'side-image depth measurements must reach generated geometry');
     assert.equal(contourMesh.templateFit.contourDiagnostics.genuineCardinalViews, 2);
     assert.ok(contourMesh.templateFit.contourDiagnostics.supportedArmSamples >= 16,
       'the four-view contour fixture must affect generated arm positions');
@@ -256,6 +279,8 @@ export async function runTemplateFittingTests() {
       components: mesh.templateFit.components.length,
       armSamples: contourMesh.templateFit.contourDiagnostics.supportedArmSamples,
       legSamples: contourMesh.templateFit.contourDiagnostics.supportedLegSamples,
+      armDepthSamples: contourTracks.supportedArmDepthSamples,
+      repairedBoundaryLoops: openTetra.cappedLoopCount,
       vertices: mesh.vertexCount,
       triangles: mesh.faceCount,
       watertight: mesh.surfaceDiagnostics.watertight
