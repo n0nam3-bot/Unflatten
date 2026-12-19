@@ -2,7 +2,7 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable directional mesh from reference photos locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current baseline: v0.7.9.** The production mesh now fits validated observed-depth samples with a confidence-weighted, one-ring mesh-graph regularizer. A vertex must still face a genuine source camera, pass its mesh visibility buffer, and lie near a supported first-visible depth sample. Corrections are solved over existing triangle edges only; smoothing is suppressed across sharp normal changes and long edges. Measured vertices retain strong data terms, while only their immediate unsupported neighbors may receive a small, capped transition correction. The update cannot propagate into a second ring, add faces, bridge separate components, or infer hidden anatomy. Local triangle-flip/collapse checks, the first-visible free-space rule, two-map vote, 45% occupancy cap, and watertight fallback remain intact. This is a more coherent local fit, not global surface completion or verified gaming/sculpting-grade reconstruction; maintained-character visual validation remains pending.
+> **Current baseline: v0.8.0.** The stable directional visual-hull reconstruction remains the default. The opt-in template-guided proxy now maps genuine source photos into a per-triangle UV atlas, preserving face, hair, and garment detail beyond vertex-color resolution. The atlas is exported in standard and compact GLB; OBJ remains vertex-color-only. Geometry remains the existing procedural smooth-union proxy, not a rigged or semantically reconstructed character. The atlas is synthetic-tested, while maintained-character visual review is still pending.
 
 ## What it currently does
 
@@ -27,6 +27,12 @@
 - Processes photos in the browser; source images are never sent to a reconstruction server.
 
 ## v0.7.0 template-guided component profiles (experimental)
+
+### v0.8.0 per-triangle multi-view UV photo atlas
+
+The v0.7.9 maintained-character screenshots showed that vertex colors still blur eyes, facial line art, hair strands, and garment patterns: one color sample per mesh vertex cannot preserve source-photo resolution. v0.8.0 adds a UV atlas to the optional template-guided proxy. Each triangle is assigned to the strongest-facing genuine camera only when its centroid and all three projected corners land inside the source foreground mask or its two-pixel edge guard. Vertices are duplicated only where a triangle changes camera, preserving UV seams while keeping source geometry unchanged. Unsupported faces use a neutral atlas tile and retain their original vertex colors.
+
+The browser preview, standard GLB, and compact quantized GLB carry the atlas; the compact GLB embeds a PNG image plus `TEXCOORD_0`. OBJ remains a vertex-color export because there is no texture/MTL package workflow. Atlas meshes bypass spatial vertex clustering so photo assignments are not lost. This improves texture detail only: it does not fix procedural anatomy, infer hidden surfaces, add a rig, or replace genuine diagonal photos. The stable visual-hull default is unchanged; maintained-character visual acceptance remains pending.
 
 ### v0.7.9 edge-preserving source-photo color sampling
 

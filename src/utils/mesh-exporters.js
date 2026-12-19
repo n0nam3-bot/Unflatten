@@ -183,6 +183,19 @@ export function optimizeMeshForExport(mesh, options = {}) {
   }
   const originalVertexCount = mesh.positions.length / 3;
   const originalTriangleCount = mesh.indices.length / 3;
+  if (mesh.textureAtlas && mesh.uvs) {
+    return {
+      ...mesh,
+      exportOptimization: {
+        applied: false,
+        reason: 'uv-texture-atlas-preservation',
+        originalVertexCount,
+        originalTriangleCount,
+        vertexCount: originalVertexCount,
+        triangleCount: originalTriangleCount
+      }
+    };
+  }
   const resolution = Math.max(32, Math.min(256, Number(mesh.resolution) || 128));
   const minimumTriangleCount = Math.max(10_000, Math.floor(Number(options.targetTriangleCount ?? 250_000)));
   const bounds = meshBounds(mesh.positions);
@@ -269,11 +282,56 @@ export function meshToOBJ(mesh, options = {}) {
 export function createBufferGeometry(mesh, THREE) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));
-  geometry.setAttribute('color', new THREE.BufferAttribute(srgbColorsToLinear(mesh.colors), 3));
+  const renderColors = mesh.textureAtlas && mesh.textureColors ? mesh.textureColors : mesh.colors;
+  geometry.setAttribute('color', new THREE.BufferAttribute(srgbColorsToLinear(renderColors), 3));
+  if (mesh.normals && mesh.normals.length === mesh.positions.length) {
+    geometry.setAttribute('normal', new THREE.BufferAttribute(mesh.normals, 3));
+  }
+  if (mesh.uvs && mesh.uvs.length === mesh.positions.length / 3 * 2) {
+    geometry.setAttribute('uv', new THREE.BufferAttribute(mesh.uvs, 2));
+  }
   geometry.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
-  geometry.computeVertexNormals();
+  if (!mesh.normals || mesh.normals.length !== mesh.positions.length) geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
   return geometry;
+}
+
+/** Create a browser texture from the raw sRGB atlas pixels. */
+export function createTextureAtlasTexture(mesh, THREE) {
+  const atlas = mesh?.textureAtlas;
+  if (!atlas || !Number.isInteger(atlas.width) || !Number.isInteger(atlas.height)
+    || !(atlas.pixels instanceof Uint8Array || atlas.pixels instanceof Uint8ClampedArray)
+    || atlas.pixels.length !== atlas.width * atlas.height * 4) return null;
+  if (typeof document === 'undefined') throw new Error('UV texture preview requires a browser canvas.');
+  const canvas = document.createElement('canvas');
+  canvas.width = atlas.width;
+  canvas.height = atlas.height;
+  const context = canvas.getContext('2d', { willReadFrequently: false });
+  if (!context) throw new Error('This browser could not create the UV texture canvas.');
+  const imageData = context.createImageData(atlas.width, atlas.height);
+  imageData.data.set(atlas.pixels);
+  context.putImageData(imageData, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.flipY = false; // Atlas UVs use the glTF top-left image origin.
+  if (THREE.SRGBColorSpace) texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+async function encodeTextureAtlasPng(atlas) {
+  if (typeof document === 'undefined') throw new Error('Compact UV-textured GLB export requires browser PNG encoding.');
+  const canvas = document.createElement('canvas');
+  canvas.width = atlas.width;
+  canvas.height = atlas.height;
+  const context = canvas.getContext('2d', { willReadFrequently: false });
+  if (!context) throw new Error('This browser could not create the UV atlas export canvas.');
+  const imageData = context.createImageData(atlas.width, atlas.height);
+  imageData.data.set(atlas.pixels);
+  context.putImageData(imageData, 0, 0);
+  const blob = await new Promise((resolve, reject) => {
+    canvas.toBlob((result) => result ? resolve(result) : reject(new Error('The UV atlas could not be encoded as PNG.')), 'image/png');
+  });
+  return new Uint8Array(await blob.arrayBuffer());
 }
 
 export function downloadOBJ(mesh, filename = 'unflatten-model.obj', options = {}) {
@@ -344,7 +402,7 @@ export async function downloadCompressedOBJ(mesh, filename = 'unflatten-model.ob
  * vertex colors use normalized unsigned 16-bit values. A node transform
  * restores the source mesh bounds. The original mesh is never modified.
  */
-export async function createQuantizedGLBBlob(mesh) {
+export async function createQuantizedGLBBlob(mesh, options = {}) {
   if (!mesh?.positions || !mesh?.colors || !mesh?.indices
     || mesh.positions.length % 3 !== 0 || mesh.colors.length !== mesh.positions.length
     || mesh.indices.length < 3 || mesh.indices.length % 3 !== 0) {
@@ -353,6 +411,17 @@ export async function createQuantizedGLBBlob(mesh) {
 
   const vertexCount = mesh.positions.length / 3;
   const triangleIndexCount = mesh.indices.length;
+  for (let index = 0; index < triangleIndexCount; index += 1) {
+    const vertex = mesh.indices[index];
+    if (!Number.isInteger(vertex) || vertex < 0 || vertex >= vertexCount) {
+      throw new RangeError('Compact GLB export found an out-of-range triangle index.');
+    }
+  }
+  const hasUVs = !!mesh.textureAtlas && mesh.uvs?.length === vertexCount * 2;
+  if (mesh.textureAtlas && !hasUVs) throw new TypeError('A UV photo atlas requires two texture coordinates per exported vertex.');
+  const textureImageBytes = mesh.textureAtlas
+    ? (options.textureImageBytes ? new Uint8Array(options.textureImageBytes) : await encodeTextureAtlasPng(mesh.textureAtlas))
+    : null;
   const bounds = meshBounds(mesh.positions);
   const center = bounds.min.map((value, axis) => (value + bounds.max[axis]) * 0.5);
   // Degenerate axes stay unscaled instead of introducing a zero node scale.
@@ -377,9 +446,12 @@ export async function createQuantizedGLBBlob(mesh) {
     }
   }
 
-  // Accumulate area-weighted vertex normals, matching indexed smooth shading.
+  // Reuse the source smooth normals when present. This preserves shading across
+  // duplicated UV seam vertices; ordinary meshes still calculate them here.
   const normalSums = new Float64Array(vertexCount * 3);
-  for (let index = 0; index < triangleIndexCount; index += 3) {
+  const hasSourceNormals = mesh.normals && mesh.normals.length === vertexCount * 3;
+  if (hasSourceNormals) normalSums.set(mesh.normals);
+  for (let index = 0; !hasSourceNormals && index < triangleIndexCount; index += 3) {
     const a = mesh.indices[index];
     const b = mesh.indices[index + 1];
     const c = mesh.indices[index + 2];
@@ -428,8 +500,10 @@ export async function createQuantizedGLBBlob(mesh) {
   // glTF vertex colors are linear-light. 16-bit normalized channels preserve
   // far more tonal precision than 8-bit quantization, especially in shadows.
   const colors = new Uint16Array(vertexCount * 3);
+  const sourceColors = hasUVs && mesh.textureColors?.length === mesh.colors.length
+    ? mesh.textureColors : mesh.colors;
   for (let index = 0; index < colors.length; index += 1) {
-    colors[index] = Math.max(0, Math.min(65535, Math.round(srgbToLinearChannel(mesh.colors[index]) * 65535)));
+    colors[index] = Math.max(0, Math.min(65535, Math.round(srgbToLinearChannel(sourceColors[index]) * 65535)));
   }
 
   let maxIndex = 0;
@@ -441,9 +515,13 @@ export async function createQuantizedGLBBlob(mesh) {
   const arrays = [
     { data: positions, target: 34962 },
     { data: normals, target: 34962 },
-    { data: colors, target: 34962 },
-    { data: indices, target: 34963 }
+    { data: colors, target: 34962 }
   ];
+  if (hasUVs) arrays.push({ data: new Float32Array(mesh.uvs), target: 34962 });
+  const indexBufferView = arrays.length;
+  arrays.push({ data: indices, target: 34963 });
+  const imageBufferView = textureImageBytes ? arrays.length : -1;
+  if (textureImageBytes) arrays.push({ data: textureImageBytes, target: null });
   let binaryLength = 0;
   for (const item of arrays) {
     binaryLength = Math.ceil(binaryLength / 4) * 4;
@@ -457,46 +535,53 @@ export async function createQuantizedGLBBlob(mesh) {
     binary.set(new Uint8Array(item.data.buffer, item.data.byteOffset, item.data.byteLength), item.byteOffset);
   }
 
+  const attributes = { POSITION: 0, NORMAL: 1, COLOR_0: 2 };
+  const accessors = [
+    { bufferView: 0, componentType: 5122, normalized: true, count: vertexCount, type: 'VEC3', min: positionMin, max: positionMax },
+    { bufferView: 1, componentType: 5122, normalized: true, count: vertexCount, type: 'VEC3' },
+    { bufferView: 2, componentType: 5123, normalized: true, count: vertexCount, type: 'VEC3' }
+  ];
+  if (hasUVs) {
+    attributes.TEXCOORD_0 = 3;
+    accessors.push({ bufferView: 3, componentType: 5126, count: vertexCount, type: 'VEC2' });
+  }
+  const indexAccessor = accessors.length;
+  accessors.push({ bufferView: indexBufferView, componentType: indices instanceof Uint16Array ? 5123 : 5125,
+    count: triangleIndexCount, type: 'SCALAR' });
+  const material = {
+    name: hasUVs ? 'MultiViewPhotoAtlasMaterial' : 'VertexColorMaterial',
+    pbrMetallicRoughness: {
+      baseColorFactor: [1, 1, 1, 1],
+      metallicFactor: 0.02,
+      roughnessFactor: 0.82
+    },
+    alphaMode: 'OPAQUE',
+    doubleSided: false
+  };
+  if (hasUVs) material.pbrMetallicRoughness.baseColorTexture = { index: 0, texCoord: 0 };
   const json = {
-    asset: { version: '2.0', generator: 'Unflatten 0.4.7 compact GLB exporter' },
+    asset: { version: '2.0', generator: 'Unflatten 0.8.0 UV atlas exporter' },
     extensionsUsed: ['KHR_mesh_quantization'],
     extensionsRequired: ['KHR_mesh_quantization'],
     scene: 0,
     scenes: [{ nodes: [0] }],
     nodes: [{ mesh: 0, translation: center, scale: halfExtent, name: 'UnflattenModel' }],
-    meshes: [{
-      name: 'UnflattenModel',
-      primitives: [{
-        attributes: { POSITION: 0, NORMAL: 1, COLOR_0: 2 },
-        indices: 3,
-        material: 0,
-        mode: 4
-      }]
-    }],
-    materials: [{
-      name: 'VertexColorMaterial',
-      pbrMetallicRoughness: {
-        baseColorFactor: [1, 1, 1, 1],
-        metallicFactor: 0.02,
-        roughnessFactor: 0.82
-      },
-      alphaMode: 'OPAQUE',
-      doubleSided: false
-    }],
+    meshes: [{ name: 'UnflattenModel', primitives: [{ attributes, indices: indexAccessor, material: 0, mode: 4 }] }],
+    materials: [material],
     buffers: [{ byteLength: binaryLength }],
     bufferViews: arrays.map((item) => ({
       buffer: 0,
       byteOffset: item.byteOffset,
       byteLength: item.byteLength,
-      target: item.target
+      ...(item.target ? { target: item.target } : {})
     })),
-    accessors: [
-      { bufferView: 0, componentType: 5122, normalized: true, count: vertexCount, type: 'VEC3', min: positionMin, max: positionMax },
-      { bufferView: 1, componentType: 5122, normalized: true, count: vertexCount, type: 'VEC3' },
-      { bufferView: 2, componentType: 5123, normalized: true, count: vertexCount, type: 'VEC3' },
-      { bufferView: 3, componentType: indices instanceof Uint16Array ? 5123 : 5125, count: triangleIndexCount, type: 'SCALAR' }
-    ]
+    accessors
   };
+  if (hasUVs) {
+    json.samplers = [{ magFilter: 9729, minFilter: 9729, wrapS: 10497, wrapT: 10497 }];
+    json.textures = [{ sampler: 0, source: 0 }];
+    json.images = [{ bufferView: imageBufferView, mimeType: 'image/png' }];
+  }
 
   const jsonBytes = new TextEncoder().encode(JSON.stringify(json));
   const paddedJsonLength = Math.ceil(jsonBytes.length / 4) * 4;
@@ -528,7 +613,10 @@ export function downloadQuantizedGLB(mesh, filename = 'unflatten-model-compact.g
 /** Build a native binary glTF Blob without triggering a download. */
 export async function createGLBBlob(mesh, THREE, GLTFExporter) {
   const geometry = createBufferGeometry(mesh, THREE);
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.02 });
+  const map = createTextureAtlasTexture(mesh, THREE);
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true, map, roughness: 0.82, metalness: 0.02
+  });
   const scene = new THREE.Scene();
   scene.add(new THREE.Mesh(geometry, material));
   const exporter = new GLTFExporter();
@@ -540,6 +628,7 @@ export async function createGLBBlob(mesh, THREE, GLTFExporter) {
   } finally {
     geometry.dispose();
     material.dispose();
+    if (map) map.dispose();
   }
 }
 

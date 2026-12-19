@@ -6,8 +6,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (relative) => fs.readFileSync(path.join(ROOT, relative), 'utf8');
 const write = (relative, content) => fs.writeFileSync(path.join(ROOT, relative), content);
 const VERSION = JSON.parse(read('package.json')).version;
-if (VERSION.split('.').slice(0, 2).join('.') !== '0.7' || Number(VERSION.split('.')[2]) < 5) {
-  throw new Error(`Template quality patch expected package version 0.7.5, received ${VERSION}.`);
+if (!/^0\.(?:7\.(?:[5-9]|\d{2,})|8\.\d+)$/.test(VERSION)) {
+  throw new Error(`Template quality patch expected package 0.7.5+ or 0.8.x, received ${VERSION}.`);
 }
 
 function replaceOnce(source, before, after, label) {
@@ -27,7 +27,7 @@ function updateSelector() {
   source = source.replace(panels, (panel) => {
     count += 1;
     if (count > 1) return '';
-    const copy = '<p>Template mode uses connected side-silhouette depth fitting, a smaller face envelope, and smoother shoulder transitions. It remains experimental; visual hull stays the default.</p>';
+    const copy = '<p>Template mode fits a procedural unified surface and projects genuine-view photos into a UV atlas. It remains experimental; the stable visual hull stays the default. The atlas does not infer hidden anatomy or create a rig.</p>';
     if (panel.includes(copy)) return panel;
     const updated = panel.replace(/<p>[\s\S]*?<\/p>/, copy);
     if (updated === panel) throw new Error('Reconstruction selector is missing its guidance paragraph.');
@@ -44,6 +44,7 @@ const diagnosticsBlock = `  if (mesh.templateFit?.active) {
       const contours = mesh.templateFit.contourDiagnostics || {};
       const topology = mesh.surfaceDiagnostics || {};
       const colorCoverage = Math.round((topology.colorCoverage || 0) * 100);
+      const atlasCoverage = Math.round((mesh.textureAtlasDiagnostics?.texturedTriangleCoverage || 0) * 100);
       const topologyText = topology.watertight
         ? 'watertight manifold'
         : (topology.boundaryEdgeCount || 0) + ' open / '
@@ -60,7 +61,8 @@ const diagnosticsBlock = `  if (mesh.templateFit?.active) {
         + (contours.supportedLegDepthSamples || 0) + ' · '
         + (mesh.templateFit.isUnifiedSurface ? 'one connected component' : 'multiple components') + ' · '
         + topologyText + ' · capped tiny loops ' + repairedLoops + ' · '
-        + 'color coverage ' + colorCoverage + '% · ' + mesh.vertexCount.toLocaleString() + ' vertices';
+        + 'color coverage ' + colorCoverage + '% · UV photo atlas ' + atlasCoverage + '% faces · '
+        + mesh.vertexCount.toLocaleString() + ' vertices';
     }
   }
 `;
@@ -249,13 +251,16 @@ function updateHandoff() {
   const file = 'HANDOFF.md';
   let source = read(file);
   source = source.replace(/(> \*\*Application baseline:\*\* v)\d+\.\d+\.\d+/, `$1${VERSION}`);
-  source = source.replace(/- The v0\.7\.[34] Template-guided components selector remains opt-in;/,
-    '- The v0.7.5 Template-guided components selector remains opt-in;');
+  source = source.replace(/- The v\d+\.\d+\.\d+ Template-guided components selector remains opt-in;/,
+    `- The v${VERSION} Template-guided components selector remains opt-in;`);
   const limitations = /- The v(\d+\.\d+\.\d+) proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas\. Maintain the stable visual-hull fallback until [^\n]+\./;
   const limitationMatch = source.match(limitations);
-  if (!limitationMatch) throw new Error('Could not locate template proxy limitations invariant.');
-  const limitationVersion = limitationMatch[1].split('.').map(Number);
-  if (limitationVersion[0] === 0 && limitationVersion[1] === 7 && limitationVersion[2] < 5) {
+  const atlasLimitation = '- The v0.8.0 opt-in proxy includes a genuine-view, foreground-guarded UV photo atlas, but still has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, or hidden-anatomy inference.';
+  if (!limitationMatch && !(VERSION.startsWith('0.8.') && source.includes(atlasLimitation))) {
+    throw new Error('Could not locate template proxy limitations invariant.');
+  }
+  const limitationVersion = limitationMatch?.[1].split('.').map(Number);
+  if (limitationVersion && limitationVersion[0] === 0 && limitationVersion[1] === 7 && limitationVersion[2] < 5) {
     source = source.replace(limitations,
       '- The v0.7.5 proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas. Maintain the stable visual-hull fallback until maintained-character comparison verifies connected-side depth, shoulder placement, face envelope, and topology.');
   }
@@ -269,7 +274,7 @@ function updateHandoff() {
   const faceInvariant = '- Keep the template face core shallow and mostly inside the measured head envelope; do not use a large forward-projecting ellipsoid as a substitute for facial landmarks or texture detail.';
   if (!source.includes(faceInvariant)) source = replaceOnce(source, newSideInvariant, `${newSideInvariant}\n${faceInvariant}`, 'compact face-envelope invariant');
   const oldMap = '- `src/core/template-fitting.js` — opt-in height-profile, front/back lateral contours, side-fitted anterior arm depth, staggered legs, foreground-safe color projection, and conservative tiny-boundary repair.';
-  const updatedMap = '- `src/core/template-fitting.js` — opt-in height profiles, front/back lateral contours, connected-side silhouette depth fitting, compact face-core geometry, staggered legs, foreground-safe color projection, and conservative tiny-boundary repair.';
+  const updatedMap = '- `src/core/template-fitting.js` — opt-in height profiles, connected silhouette/depth contours, compact face-core geometry, foreground-edge-aware sampling, genuine-view per-triangle UV atlas projection with mask guards, and smooth-union surface extraction.';
   const mapLine = source.split(/\r?\n/).find((line) => line.startsWith('- `src/core/template-fitting.js`'));
   if (!mapLine) throw new Error('Could not find the template-fitting repository map entry.');
   if (mapLine !== updatedMap) source = source.replace(mapLine, updatedMap);

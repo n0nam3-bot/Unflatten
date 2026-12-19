@@ -1,7 +1,15 @@
-# Unflatten reconstruction pipeline — 0.7.9
+# Unflatten reconstruction pipeline — 0.8.0
 ## ZIP upload and audit persistence semantics
 
 The Upload job validates and extracts each direct-child ZIP into its isolated GitHub Actions workspace, then packages the expanded repository snapshot and manifest as a short-lived artifact. This is a temporary runner operation, not a commit to main. The Audit job restores that snapshot, applies release preparation, regenerates the file index, and runs the full test suite. Only after every audit check passes does the workflow remove processed ZIPs and commit the extracted/updated repository tree. Therefore, a successful Upload stage followed by a failed Audit stage leaves the ZIP in uploads/ and does not show its expanded source files in the repository. The correct recovery is to upload a repair ZIP or rerun the pipeline with all required source archives still present; do not assume runner-local extracted files persisted.
+
+## v0.8.0: per-triangle multi-view UV photo atlas
+
+Vertex colors store one sample per vertex, so even a dense proxy cannot preserve source resolution for eye lines, hair strands, and garment patterns. v0.8.0 keeps the smooth-union geometry and builds a packed atlas from each genuine source photo. For every triangle, its geometric face normal selects the strongest-facing camera. The projected centroid and all three corners must lie in the source foreground mask or a two-pixel nearest-foreground dilation; otherwise the face uses a neutral white fallback tile. This prevents backdrop pixels entering the texture, but it is not a mesh z-buffer visibility or occlusion test.
+
+Triangle corners receive UVs in the selected camera tile. Vertices are duplicated only when neighboring faces use different cameras, preserving UV seams without moving the source surface. Original vertex colors remain available for OBJ and fallback faces. Textured faces use neutral-white vertex colors so the atlas is not multiplied by previous low-resolution samples. The viewport uses an sRGB CanvasTexture; standard GLB uses Three.js texture export; compact GLB embeds a PNG image bufferView, texture/material, and `TEXCOORD_0` accessor. UV meshes bypass spatial clustering because clustering would invalidate photo assignments. OBJ remains vertex-color-only.
+
+Only genuine, non-mirrored source photos contribute. This improves texture detail, not geometry: it does not recognize anatomy, infer hidden concavities, fix head/hand proportions, or add a rig/skin weights. The default directional visual-hull path remains unchanged. A maintained-character browser export is required before accepting the visual result.
 
 ## v0.7.9: edge-preserving source-photo color sampling
 

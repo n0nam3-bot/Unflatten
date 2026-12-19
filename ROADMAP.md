@@ -2,7 +2,19 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.7.9` — replaces independent observed-depth vertex nudges with a confidence-weighted one-ring mesh-graph solve. Direct depth constraints still require front-facing, camera-visible existing vertices and nearby validated measurements. Corrections are regularized only over short existing triangle edges with compatible normals; the immediate unsupported neighbor ring can move by at most 0.3 source voxels, and no second-ring propagation is allowed. Disconnected components and sharp normal transitions are not joined. The v0.6.5 local triangle-preservation guard and the v0.6.4 first-visible free-space rule / two-map vote / 45% cap / watertight rollback remain active; the v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. This is local connected-mesh fitting, not global TSDF completion or a learned shape prior. Maintained-character visual validation remains pending.
+**Current application baseline:** `v0.8.0` — the stable directional visual-hull path remains the default. The opt-in template proxy now has foreground-guarded per-triangle UV photo projection with a compact GLB PNG atlas; OBJ stays vertex-color-only. This preserves source-photo detail, not new geometry. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. The procedural proxy still lacks semantic anatomy, hidden-surface inference, rigging, and skin weights. Synthetic/export regressions pass; maintained-character visual review remains pending.
+
+## Implemented — v0.8.0 per-triangle multi-view UV photo atlas (synthetic/export regressions passed; maintained-character visual review pending)
+
+- [x] Build a packed source-photo atlas from genuine views only; mirrored silhouettes remain excluded as independent photos.
+- [x] Assign each triangle to its strongest-facing genuine camera only when its centroid and all three projected corners pass the foreground-mask / two-pixel edge guard.
+- [x] Duplicate vertices only at camera-assignment UV seams; retain source positions, smooth normals, topology diagnostics, and original vertex colors for fallback/OBJ.
+- [x] Carry source detail through the template preview, standard GLB, and compact quantized GLB; embed PNG and `TEXCOORD_0` in compact GLB.
+- [x] Keep unsupported faces on a neutral atlas tile with original vertex colors; bypass spatial clustering for textured meshes.
+- [x] Test camera assignment, UV seam duplication, mask rejection, UV bounds, fallback colors, preview attributes, and embedded compact-GLB texture metadata.
+- [x] Keep the stable directional visual-hull path, SDF geometry, mobile grid limits, local-only photo handling, and no-API architecture unchanged.
+- [ ] Re-export the maintained character and review face, hairline, garment patterns, and camera seams from front, diagonal, side, and rear views. Synthetic tests do not prove visual acceptance.
+- [ ] Continue separate anatomy work: this remains a procedural proxy without semantic anatomy, a licensed rigged base mesh, skin weights, or hidden-anatomy inference.
 
 ## Implemented — v0.7.9 edge-preserving template color sampling (synthetic regression passed; maintained-character visual review pending)
 

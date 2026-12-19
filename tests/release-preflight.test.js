@@ -62,12 +62,16 @@ export function runReleasePreflightTests() {
 
     assert.match(html, new RegExp(`styles\\.css\\?v=${packageVersion.replaceAll('.', '\\.')}"`));
     assert.ok(readme.includes(`Current baseline: v${packageVersion}.`));
+    assert.ok(html.includes('Template-guided GLB exports include the multi-view UV photo atlas')
+      && html.includes('OBJ remains vertex-color-only'),
+    'the export guidance must distinguish photo-textured GLB from vertex-color OBJ output');
     assert.ok(roadmap.includes(`Current application baseline:** ` + '`v' + packageVersion + '`'));
     assert.ok(handoff.includes(`Application baseline:** v${packageVersion}`));
-    const initialProxyVersion = handoffInput.match(/^- The v(\d+\.\d+\.\d+) proxy has no licensed base mesh,/m)?.[1];
-    const preparedProxyVersion = handoff.match(/^- The v(\d+\.\d+\.\d+) proxy has no licensed base mesh,/m)?.[1];
-    assert.ok(initialProxyVersion, 'the source Handoff must contain its current template-proxy invariant');
-    assert.equal(preparedProxyVersion, initialProxyVersion,
+    const proxyInvariantPattern = /^- The v\d+\.\d+\.\d+ (?:proxy has no licensed base mesh,|opt-in proxy includes a genuine-view, foreground-guarded UV photo atlas)[^\n]*$/m;
+    const initialProxyInvariant = handoffInput.match(proxyInvariantPattern)?.[0];
+    const preparedProxyInvariant = handoff.match(proxyInvariantPattern)?.[0];
+    assert.ok(initialProxyInvariant, 'the source Handoff must contain its current template-proxy invariant');
+    assert.equal(preparedProxyInvariant, initialProxyInvariant,
       'repeated release preparation must not downgrade the current template-proxy invariant');
     assert.ok(roadmap.includes(roadmapCapability),
       'preflight patchers must preserve the newer roadmap capability summary');
@@ -127,15 +131,32 @@ export function runReleasePreflightTests() {
     assert.ok(templateTests.includes('high-contrast source texels must not be averaged into a grey fringe'),
       'template color regressions must protect crisp face and line-art boundaries');
     assert.ok(firstPrepare.includes('edge-preserving template color sampling applied')
-      || secondPrepare.includes('edge-preserving template color sampling applied'),
-    'release preparation must invoke the v0.7.9 edge-preserving color patcher');
+      || secondPrepare.includes('edge-preserving template color sampling applied')
+      || (packageVersion === '0.8.0' && templateFitting.includes('const maximumEdgeDistance = 0.22')),
+    'release preparation must invoke or preserve the v0.7.9 edge-preserving color implementation');
     assert.ok(templateFitting.includes('const maximumEdgeDistance = 0.22'),
       'release preparation must preserve contrast-aware foreground color interpolation');
     assert.ok(templateTests.includes('high-contrast source texels must not be averaged into a grey fringe'),
       'template color regressions must protect crisp face and line-art boundaries');
     assert.ok(firstPrepare.includes('edge-preserving template color sampling applied')
-      || secondPrepare.includes('edge-preserving template color sampling applied'),
-    'release preparation must invoke the v0.7.9 edge-preserving color patcher');
+      || secondPrepare.includes('edge-preserving template color sampling applied')
+      || (packageVersion === '0.8.0' && templateFitting.includes('const maximumEdgeDistance = 0.22')),
+    'release preparation must invoke or preserve the v0.7.9 edge-preserving color implementation');
+    assert.ok(templateFitting.includes('buildTemplateTextureAtlas')
+      && templateFitting.includes('genuine-camera-facing-per-triangle-uv-with-two-pixel-foreground-guard'),
+    'the optional proxy must retain camera-facing per-triangle UV projection and foreground-mask guards');
+    const meshExporters = fs.readFileSync(path.join(temporaryRoot, 'src/utils/mesh-exporters.js'), 'utf8');
+    assert.ok(meshExporters.includes('attributes.TEXCOORD_0 = 3')
+      && meshExporters.includes('baseColorTexture = { index: 0, texCoord: 0 }')
+      && meshExporters.includes("mimeType: 'image/png'"),
+    'the compact GLB must embed the UV atlas image and TEXCOORD_0 accessor');
+    assert.ok(firstPrepare.includes('per-triangle multi-view UV photo atlas applied')
+      || secondPrepare.includes('per-triangle multi-view UV photo atlas applied'),
+    'release preparation must verify the v0.8.0 UV atlas implementation');
+    const atlasTests = fs.readFileSync(path.join(temporaryRoot, 'tests/template-texture-atlas.test.js'), 'utf8');
+    assert.ok(atlasTests.includes('compact GLB must export TEXCOORD_0')
+      && atlasTests.includes('the atlas PNG must be embedded inside the GLB binary chunk'),
+    'release regressions must cover compact GLB UV and PNG embedding');
     assert.ok(firstPrepare.includes('guarded pair-local depth') || secondPrepare.includes('guarded pair-local depth'));
     assert.ok(firstLegacy.includes('Preserved existing color-consensus')
       || secondLegacy.includes('Preserved existing color-consensus'));
@@ -151,6 +172,7 @@ export function runReleasePreflightTests() {
       preservedMeshGraphRegularization: true,
       preservedTemplateLimbDepth: true,
       preservedEdgeAwareTemplateColor: true,
+      preservedPerTriangleUVAtlas: true,
       releaseLabelsSynchronized: true
     };
   } finally {

@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.7.9';
-import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.7.9';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.7.9';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.7.9';
-import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.7.9';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.8.0';
+import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.8.0';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.8.0';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.8.0';
+import { createBufferGeometry, createTextureAtlasTexture, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.8.0';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -18,7 +18,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.7.9';
+} from '../utils/photo-collection.js?v=0.8.0';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -101,6 +101,7 @@ function clearModel() {
   if (modelObject) {
     scene.remove(modelObject);
     modelObject.geometry.dispose();
+    if (modelObject.material.map) modelObject.material.map.dispose();
     modelObject.material.dispose();
     modelObject = null;
   }
@@ -122,8 +123,10 @@ function fitCamera() {
 function showMesh(mesh) {
   clearModel();
   const geometry = createBufferGeometry(mesh, THREE);
+  const texture = createTextureAtlasTexture(mesh, THREE);
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
+    map: texture,
     roughness: 0.82,
     metalness: 0,
     flatShading: false
@@ -163,6 +166,7 @@ function showMesh(mesh) {
       const contours = mesh.templateFit.contourDiagnostics || {};
       const topology = mesh.surfaceDiagnostics || {};
       const colorCoverage = Math.round((topology.colorCoverage || 0) * 100);
+      const atlasCoverage = Math.round((mesh.textureAtlasDiagnostics?.texturedTriangleCoverage || 0) * 100);
       const topologyText = topology.watertight
         ? 'watertight manifold'
         : (topology.boundaryEdgeCount || 0) + ' open / '
@@ -179,7 +183,8 @@ function showMesh(mesh) {
         + (contours.supportedLegDepthSamples || 0) + ' · '
         + (mesh.templateFit.isUnifiedSurface ? 'one connected component' : 'multiple components') + ' · '
         + topologyText + ' · capped tiny loops ' + repairedLoops + ' · '
-        + 'color coverage ' + colorCoverage + '% · ' + mesh.vertexCount.toLocaleString() + ' vertices';
+        + 'color coverage ' + colorCoverage + '% · UV photo atlas ' + atlasCoverage + '% faces · '
+        + mesh.vertexCount.toLocaleString() + ' vertices';
     }
   }
   elements.modelState.classList.add('ready');
@@ -698,8 +703,10 @@ async function runReconstruction() {
         + (mesh.templateFit.sideProfileDiagnostics?.supportedSections || 0) + '/'
         + (mesh.templateFit.profileSamples || 0) + ' height rows · limb depth arms '
         + (mesh.templateFit.contourDiagnostics?.supportedArmDepthSamples || 0) + ' / legs '
-        + (mesh.templateFit.contourDiagnostics?.supportedLegDepthSamples || 0) + '. Inspect front, diagonal, side, and rear views. '
-        + 'This experimental mode does not claim a skeletal rig, semantic anatomy, or UV textures.');
+        + (mesh.templateFit.contourDiagnostics?.supportedLegDepthSamples || 0) + ' · UV photo atlas '
+        + Math.round((mesh.textureAtlasDiagnostics?.texturedTriangleCoverage || 0) * 100)
+        + '% of faces. Inspect front, diagonal, side, and rear views. '
+        + 'The atlas preserves source-photo detail; it does not add a skeletal rig or infer hidden anatomy.');
     }
   } catch (error) {
     elements.modelState.textContent = 'RECONSTRUCTION FAILED';
@@ -829,7 +836,7 @@ elements.exportGLBGzip.addEventListener('click', async () => {
     const originalMiB = result.originalBytes / (1024 * 1024);
     const compressedMiB = result.bytes / (1024 * 1024);
     const reduction = Math.max(0, (1 - result.compressionRatio) * 100);
-    setStatus(`Compact GLB archive exported: ${compressedMiB.toFixed(2)} MiB from ${originalMiB.toFixed(2)} MiB (${reduction.toFixed(1)}% gzip reduction after 16-bit quantization). Upload the .glb.gz archive to GitHub; decompress it before importing.`);
+    setStatus(`Compact GLB archive exported: ${compressedMiB.toFixed(2)} MiB from ${originalMiB.toFixed(2)} MiB (${reduction.toFixed(1)}% gzip reduction after 16-bit quantization)${currentMesh.textureAtlas ? ' · embedded multi-view UV photo atlas' : ''}. Upload the .glb.gz archive to GitHub; decompress it before importing.`);
   } catch (error) {
     setStatus(`Compressed GLB export failed: ${error.message}`);
   } finally {
@@ -844,7 +851,7 @@ elements.exportGLBCompact.addEventListener('click', async () => {
   setStatus('Building compact GLB with 16-bit quantized geometry and colors…');
   try {
     const result = await downloadQuantizedGLB(currentMesh);
-    setStatus(`Compact GLB exported: ${(result.bytes / (1024 * 1024)).toFixed(2)} MiB · ${result.vertexCount.toLocaleString()} vertices · ${result.triangleCount.toLocaleString()} triangles. It uses KHR_mesh_quantization; the full-precision GLB remains available for older importers.`);
+    setStatus(`Compact GLB exported: ${(result.bytes / (1024 * 1024)).toFixed(2)} MiB · ${result.vertexCount.toLocaleString()} vertices · ${result.triangleCount.toLocaleString()} triangles${currentMesh.textureAtlas ? ' · includes multi-view UV photo atlas' : ''}. It uses KHR_mesh_quantization; the full-precision GLB remains available for older importers.`);
   } catch (error) {
     setStatus(`Compact GLB export failed: ${error.message}`);
   } finally {

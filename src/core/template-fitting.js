@@ -935,6 +935,251 @@ function sampleViewColor(views, position, normal, targetHeight) {
   return sampleTemplateViewColor(views, position, normal, targetHeight);
 }
 
+/**
+ * Build a mask-guarded, per-triangle UV atlas from genuine source cameras.
+ * Each triangle uses the strongest camera-facing photograph whose projected
+ * centroid and all three corners remain within the two-pixel foreground guard.
+ * View-specific vertex copies preserve UV seams without changing the original
+ * indexed surface used for topology diagnostics.
+ */
+export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, options = {}) {
+  if (!mesh?.positions || !mesh?.normals || !mesh?.colors || !mesh?.indices
+    || mesh.positions.length % 3 !== 0 || mesh.normals.length !== mesh.positions.length
+    || mesh.colors.length !== mesh.positions.length || mesh.indices.length % 3 !== 0
+    || !Number.isFinite(targetHeight) || targetHeight <= 0) {
+    throw new TypeError('UV atlas generation requires matching position, normal, color, and indexed triangle arrays.');
+  }
+  const views = (Array.isArray(inputViews) ? inputViews : []).filter((view) =>
+    validView(view) && (view.pixels instanceof Uint8ClampedArray || view.pixels instanceof Uint8Array)
+      && view.pixels.length === view.width * view.height * 4
+  );
+  if (!views.length) throw new Error('UV photo projection needs at least one genuine foreground-masked source view.');
+
+  const maximumMaskGuard = clamp(Math.floor(Number(options.maskGuardPixels) || 2), 0, 4);
+  const cellSize = 512;
+  const tileCount = views.length + 1; // The final tile is neutral white for unsupported faces.
+  const columns = tileCount <= 4 ? 2 : tileCount <= 9 ? 3 : 4;
+  const rows = Math.ceil(tileCount / columns);
+  const atlasWidth = columns * cellSize;
+  const atlasHeight = rows * cellSize;
+  const atlasPixels = new Uint8Array(atlasWidth * atlasHeight * 4);
+  atlasPixels.fill(255);
+
+  const nearestMaps = [];
+  const tiles = [];
+  const makeNearestMap = (view) => {
+    const count = view.width * view.height;
+    const nearest = new Int32Array(count);
+    nearest.fill(-1);
+    const distance = new Uint8Array(count);
+    distance.fill(255);
+    const queue = new Int32Array(count);
+    let tail = 0;
+    for (let pixel = 0; pixel < count; pixel += 1) {
+      if (!view.mask[pixel]) continue;
+      nearest[pixel] = pixel;
+      distance[pixel] = 0;
+      queue[tail++] = pixel;
+    }
+    let head = 0;
+    while (head < tail) {
+      const pixel = queue[head++];
+      const level = distance[pixel];
+      if (level >= maximumMaskGuard) continue;
+      const x = pixel % view.width;
+      const y = Math.floor(pixel / view.width);
+      for (let oy = -1; oy <= 1; oy += 1) {
+        const ny = y + oy;
+        if (ny < 0 || ny >= view.height) continue;
+        for (let ox = -1; ox <= 1; ox += 1) {
+          if (ox === 0 && oy === 0) continue;
+          const nx = x + ox;
+          if (nx < 0 || nx >= view.width) continue;
+          const next = ny * view.width + nx;
+          if (distance[next] <= level + 1) continue;
+          distance[next] = level + 1;
+          nearest[next] = nearest[pixel];
+          queue[tail++] = next;
+        }
+      }
+    }
+    return { nearest, distance };
+  };
+
+  for (let viewIndex = 0; viewIndex < views.length; viewIndex += 1) {
+    const view = views[viewIndex];
+    const nearestMap = makeNearestMap(view);
+    const scale = Math.min(1, cellSize / view.width, cellSize / view.height);
+    const drawWidth = Math.max(1, Math.round(view.width * scale));
+    const drawHeight = Math.max(1, Math.round(view.height * scale));
+    const padX = Math.floor((cellSize - drawWidth) * 0.5);
+    const padY = Math.floor((cellSize - drawHeight) * 0.5);
+    const tileX = (viewIndex % columns) * cellSize;
+    const tileY = Math.floor(viewIndex / columns) * cellSize;
+    const tile = { tileX, tileY, padX, padY, scaleX: drawWidth / view.width,
+      scaleY: drawHeight / view.height, width: view.width, height: view.height };
+    tiles.push(tile);
+
+    // Dilate only the two-pixel foreground boundary into the background. This
+    // keeps bilinear texture filtering from introducing the original backdrop.
+    for (let dy = 0; dy < drawHeight; dy += 1) {
+      const sourceY = Math.min(view.height - 1, Math.floor((dy + 0.5) / tile.scaleY));
+      for (let dx = 0; dx < drawWidth; dx += 1) {
+        const sourceX = Math.min(view.width - 1, Math.floor((dx + 0.5) / tile.scaleX));
+        const sourcePixel = sourceY * view.width + sourceX;
+        const nearestPixel = nearestMap.nearest[sourcePixel];
+        if (nearestPixel < 0) continue;
+        const sourceOffset = nearestPixel * 4;
+        const targetOffset = ((tileY + padY + dy) * atlasWidth + tileX + padX + dx) * 4;
+        atlasPixels[targetOffset] = view.pixels[sourceOffset];
+        atlasPixels[targetOffset + 1] = view.pixels[sourceOffset + 1];
+        atlasPixels[targetOffset + 2] = view.pixels[sourceOffset + 2];
+        atlasPixels[targetOffset + 3] = 255;
+      }
+    }
+    // Pixel indices are needed only while copying this source tile. Retain the
+    // one-byte mask-distance map for triangle guards, not the extra 32-bit map.
+    nearestMaps.push({ distance: nearestMap.distance });
+  }
+  const fallbackTile = { tileX: (views.length % columns) * cellSize,
+    tileY: Math.floor(views.length / columns) * cellSize };
+
+  const project = (view, position) => {
+    const angle = view.angleDegrees * Math.PI / 180;
+    const scale = view.bounds.height / targetHeight;
+    return {
+      x: view.templateCenterX + (position[0] * Math.cos(angle) + position[2] * Math.sin(angle)) * scale,
+      y: view.bounds.minY + (0.5 - position[1] / targetHeight) * view.bounds.height
+    };
+  };
+  const isInsideGuard = (map, view, point) => {
+    const x = Math.round(point.x), y = Math.round(point.y);
+    if (x < 0 || y < 0 || x >= view.width || y >= view.height) return false;
+    return map.distance[y * view.width + x] <= maximumMaskGuard;
+  };
+  const toAtlasUV = (tile, point) => [
+    (tile.tileX + tile.padX + (point.x + 0.5) * tile.scaleX) / atlasWidth,
+    (tile.tileY + tile.padY + (point.y + 0.5) * tile.scaleY) / atlasHeight
+  ];
+
+  const sourceVertexCount = mesh.positions.length / 3;
+  for (let index = 0; index < mesh.indices.length; index += 1) {
+    const vertex = mesh.indices[index];
+    if (!Number.isInteger(vertex) || vertex < 0 || vertex >= sourceVertexCount) {
+      throw new RangeError('UV atlas generation found an out-of-range triangle index.');
+    }
+  }
+  const remaps = Array.from({ length: views.length + 1 }, () => {
+    const mapping = new Int32Array(sourceVertexCount);
+    mapping.fill(-1);
+    return mapping;
+  });
+  const positions = [];
+  const normals = [];
+  const colors = [];
+  const textureColors = [];
+  const uvs = [];
+  const indices = [];
+  const fallbackUV = [
+    (fallbackTile.tileX + cellSize * 0.5) / atlasWidth,
+    (fallbackTile.tileY + cellSize * 0.5) / atlasHeight
+  ];
+  let texturedTriangleCount = 0;
+  const triangleCount = mesh.indices.length / 3;
+
+  for (let triangle = 0; triangle < triangleCount; triangle += 1) {
+    const offset = triangle * 3;
+    const vertexIds = [mesh.indices[offset], mesh.indices[offset + 1], mesh.indices[offset + 2]];
+    const points = vertexIds.map((vertex) => [
+      mesh.positions[vertex * 3], mesh.positions[vertex * 3 + 1], mesh.positions[vertex * 3 + 2]
+    ]);
+    const ab = [points[1][0] - points[0][0], points[1][1] - points[0][1], points[1][2] - points[0][2]];
+    const ac = [points[2][0] - points[0][0], points[2][1] - points[0][1], points[2][2] - points[0][2]];
+    const faceNormal = [
+      ab[1] * ac[2] - ab[2] * ac[1],
+      ab[2] * ac[0] - ab[0] * ac[2],
+      ab[0] * ac[1] - ab[1] * ac[0]
+    ];
+    const normalLength = Math.hypot(...faceNormal);
+    if (normalLength > 1e-12) for (let axis = 0; axis < 3; axis += 1) faceNormal[axis] /= normalLength;
+    const centroid = [
+      (points[0][0] + points[1][0] + points[2][0]) / 3,
+      (points[0][1] + points[1][1] + points[2][1]) / 3,
+      (points[0][2] + points[1][2] + points[2][2]) / 3
+    ];
+    const candidates = [];
+    if (normalLength > 1e-12) {
+      for (let viewIndex = 0; viewIndex < views.length; viewIndex += 1) {
+        const view = views[viewIndex];
+        const angle = view.angleDegrees * Math.PI / 180;
+        const direction = [Math.sin(angle), 0, Math.cos(angle)];
+        const facing = faceNormal[0] * direction[0] + faceNormal[2] * direction[2];
+        if (facing <= 0.035) continue;
+        const centerProjection = project(view, centroid);
+        if (!isInsideGuard(nearestMaps[viewIndex], view, centerProjection)) continue;
+        candidates.push({ viewIndex, score: facing ** 4 });
+      }
+    }
+    candidates.sort((a, b) => b.score - a.score || a.viewIndex - b.viewIndex);
+
+    let selectedView = -1;
+    let selectedProjections = null;
+    for (const candidate of candidates) {
+      const view = views[candidate.viewIndex];
+      const projected = points.map((point) => project(view, point));
+      if (!projected.every((point) => isInsideGuard(nearestMaps[candidate.viewIndex], view, point))) continue;
+      selectedView = candidate.viewIndex;
+      selectedProjections = projected;
+      break;
+    }
+    const remapIndex = selectedView >= 0 ? selectedView : views.length;
+    const tile = selectedView >= 0 ? tiles[selectedView] : fallbackTile;
+    if (selectedView >= 0) texturedTriangleCount += 1;
+
+    for (let corner = 0; corner < 3; corner += 1) {
+      const originalVertex = vertexIds[corner];
+      let outputVertex = remaps[remapIndex][originalVertex];
+      if (outputVertex < 0) {
+        outputVertex = positions.length / 3;
+        remaps[remapIndex][originalVertex] = outputVertex;
+        const sourceOffset = originalVertex * 3;
+        positions.push(mesh.positions[sourceOffset], mesh.positions[sourceOffset + 1], mesh.positions[sourceOffset + 2]);
+        normals.push(mesh.normals[sourceOffset], mesh.normals[sourceOffset + 1], mesh.normals[sourceOffset + 2]);
+        colors.push(mesh.colors[sourceOffset], mesh.colors[sourceOffset + 1], mesh.colors[sourceOffset + 2]);
+        if (selectedView >= 0) textureColors.push(1, 1, 1);
+        else textureColors.push(mesh.colors[sourceOffset], mesh.colors[sourceOffset + 1], mesh.colors[sourceOffset + 2]);
+        const uv = selectedView >= 0 ? toAtlasUV(tile, selectedProjections[corner]) : fallbackUV;
+        uvs.push(uv[0], uv[1]);
+      }
+      indices.push(outputVertex);
+    }
+  }
+
+  const vertexCount = positions.length / 3;
+  return {
+    positions: new Float32Array(positions),
+    normals: new Float32Array(normals),
+    colors: new Float32Array(colors),
+    textureColors: new Float32Array(textureColors),
+    uvs: new Float32Array(uvs),
+    indices: new Uint32Array(indices),
+    textureAtlas: { width: atlasWidth, height: atlasHeight, pixels: atlasPixels, viewCount: views.length },
+    textureAtlasDiagnostics: {
+      sourceVertexCount,
+      exportVertexCount: vertexCount,
+      triangleCount,
+      texturedTriangleCount,
+      texturedTriangleCoverage: triangleCount ? texturedTriangleCount / triangleCount : 0,
+      viewCount: views.length,
+      fallbackTriangleCount: triangleCount - texturedTriangleCount,
+      atlasWidth,
+      atlasHeight,
+      maskGuardPixels: maximumMaskGuard,
+      projection: 'genuine-camera-facing-per-triangle-uv-with-two-pixel-foreground-guard'
+    }
+  };
+}
+
 /** Smooth minimum used to fuse intersecting body and appendage distance fields. */
 function smoothMinimum(a, b, radius) {
   if (!(radius > 0)) return Math.min(a, b);
@@ -1370,6 +1615,9 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
   }
   const topology = topologyDiagnostics(positions, indices);
   const colorCoverage = vertexCount ? sampledColorVertexCount / vertexCount : 0;
+  const textureProjection = buildTemplateTextureAtlas({ positions, normals, colors, indices }, views, targetHeight);
+  const exportPositions = textureProjection.positions;
+  const exportVertexCount = exportPositions.length / 3;
   const bounds = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
   for (let vertex = 0; vertex < vertexCount; vertex += 1) {
     for (let axis = 0; axis < 3; axis += 1) {
@@ -1393,13 +1641,13 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
   const component = {
     name: 'unified-smooth-union-surface',
     vertexStart: 0,
-    vertexCount,
+    vertexCount: exportVertexCount,
     indexStart: 0,
     triangleCount: indices.length / 3
   };
   return {
-    positions, normals, colors, indices,
-    vertexCount,
+    ...textureProjection,
+    vertexCount: exportVertexCount,
     faceCount: indices.length / 3,
     resolution,
     dimensions: actualDimensions,
@@ -1438,7 +1686,11 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         hipBlend: 'broad-at-hip-tapering-through-upper-thigh',
         boundaryCappedLoops: surface.boundaryCappedLoopCount,
         boundaryCappedEdges: surface.boundaryCappedEdgeCount,
-        colorProjection: 'foreground-edge-preserving-bilinear-linear-light-consensus'
+        colorProjection: 'foreground-edge-preserving-bilinear-linear-light-consensus',
+        textureProjection: textureProjection.textureAtlasDiagnostics.projection,
+        texturedTriangleCount: textureProjection.textureAtlasDiagnostics.texturedTriangleCount,
+        texturedTriangleCoverage: textureProjection.textureAtlasDiagnostics.texturedTriangleCoverage,
+        atlasDimensions: [textureProjection.textureAtlas.width, textureProjection.textureAtlas.height]
       }
     },
     templateFit: {
@@ -1467,10 +1719,11 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         rightLegSamples: tracks.legs.right.supportedSamples
       },
       isRigged: false,
-      hasUVs: false,
+      hasUVs: true,
+      hasTextureAtlas: true,
       isUnifiedSurface: topology.connectedComponentCount === 1,
       faceCore: { center: [...surface.faceCore.center], radii: [...surface.faceCore.radii] },
-      warning: 'One blended procedural surface: no licensed base mesh, skeletal rig, semantic anatomy recognition, or UV texture atlas is included.'
+      warning: 'One blended procedural surface with a mask-guarded multi-view UV photo atlas; no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, or hidden-anatomy inference is included.'
     }
   };
 }

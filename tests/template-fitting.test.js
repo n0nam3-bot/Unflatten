@@ -435,7 +435,10 @@ export async function runTemplateFittingTests() {
     assert.equal(mesh.depthFusion.active, false, 'template proxy must not claim stereo depth fusion');
     assert.ok(mesh.surfaceDiagnostics.colorCoverage > 0.5, 'source photo colors should project onto most component vertices');
     assert.equal(mesh.viewCount, 8, 'the proxy should use all eight genuine directional views');
-    assert.equal(mesh.templateFit.hasUVs, false, 'the proxy must not claim UV texture support');
+    assert.equal(mesh.templateFit.hasUVs, true, 'the optional proxy must provide real UV coordinates');
+    assert.equal(mesh.templateFit.hasTextureAtlas, true, 'the optional proxy must return a packed source-photo atlas');
+    assert.ok(mesh.textureAtlas && mesh.uvs.length === mesh.positions.length / 3 * 2,
+      'export geometry must carry one UV pair per seam-preserving vertex');
     const contourMesh = await reconstructTemplateGuidedMesh(fourCardinalViews, {
       resolution: 96, profileSamples: 36
     });

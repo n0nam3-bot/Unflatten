@@ -131,7 +131,7 @@ async function validateModuleExports() {
     ['src/utils/color-projection.js', ['blendFacingViewColors']],
     ['src/utils/view-visibility.js', ['createViewDepthBuffer', 'isPointVisibleInView']],
     ['src/utils/negative-space.js', ['createProtectedNegativeSpaceMask', 'preserveProtectedAirChannels']],
-    ['src/utils/mesh-exporters.js', ['meshToOBJ', 'createBufferGeometry', 'downloadOBJ', 'downloadCompressedOBJ', 'createCompressedOBJBlob', 'createGLBBlob', 'downloadGLB', 'downloadCompressedGLB', 'createQuantizedGLBBlob', 'downloadQuantizedGLB', 'srgbToLinearChannel', 'srgbColorsToLinear', 'optimizeMeshForExport']]
+    ['src/utils/mesh-exporters.js', ['meshToOBJ', 'createBufferGeometry', 'createTextureAtlasTexture', 'downloadOBJ', 'downloadCompressedOBJ', 'createCompressedOBJBlob', 'createGLBBlob', 'downloadGLB', 'downloadCompressedGLB', 'createQuantizedGLBBlob', 'downloadQuantizedGLB', 'srgbToLinearChannel', 'srgbColorsToLinear', 'optimizeMeshForExport']]
   ];
   for (const [relative, exportsNeeded] of expected) {
     try {
@@ -154,6 +154,11 @@ async function runTests() {
       + result.components + ' closed components; ' + result.vertices.toLocaleString()
       + ' vertices; watertight=' + result.watertight + ').');
   } catch (error) { fail('Template-guided component-profile tests failed: ' + (error.stack || error.message)); }
+  try {
+    const { runTextureAtlasTests } = await import('./template-texture-atlas.test.js');
+    const result = await runTextureAtlasTests();
+    console.log(`✓ Per-triangle multi-view UV atlas passed (${result.views} genuine views; ${result.atlas} atlas; ${result.texturedTriangles} textured triangles; ${result.exportedVertices.toLocaleString()} seam-preserving vertices; embedded PNG ${result.embeddedPngBytes} bytes).`);
+  } catch (error) { fail(`Multi-view UV texture atlas tests failed: ${error.stack || error.message}`); }
   try {
     const { runSilhouetteCleanupTests } = await import('./silhouette-cleanup.test.js');
     const result = await runSilhouetteCleanupTests();
@@ -249,7 +254,7 @@ async function main() {
     'FILE_INDEX.md', 'index.html', 'styles.css', 'src/ui/app.js', 'src/core/reconstructor.js', 'src/core/template-fitting.js', 'tests/template-fitting.test.js',
     'src/utils/image-processing.js', 'src/utils/mesh-exporters.js', 'src/utils/photo-collection.js', 'src/utils/color-projection.js', 'tests/audit.js',
     'src/utils/view-visibility.js', 'src/utils/negative-space.js', 'src/core/depth-fusion.js', 'src/core/turntable-depth.js', 'src/core/turntable-coordinates.js', 'src/core/front-side-wrap.js', 'src/core/part-regions.js', 'src/core/profile-fusion.js', 'src/core/surface-refinement.js',
-    'tests/release-preflight.test.js', 'tests/turntable-calibration.test.js', 'tests/surface-refinement.test.js', 'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/negative-space.test.js', 'tests/depth-fusion.test.js', 'tests/turntable-depth.test.js', 'tests/part-regions.test.js', 'tests/view-visibility.test.js', 'tests/front-side-wrap.test.js', 'tests/profile-fusion.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'
+    'tests/release-preflight.test.js', 'tests/template-texture-atlas.test.js', 'tests/turntable-calibration.test.js', 'tests/surface-refinement.test.js', 'tests/silhouette-cleanup.test.js', 'tests/photo-collection.test.js', 'tests/reconstruction-quality.test.js', 'tests/negative-space.test.js', 'tests/depth-fusion.test.js', 'tests/turntable-depth.test.js', 'tests/part-regions.test.js', 'tests/view-visibility.test.js', 'tests/front-side-wrap.test.js', 'tests/profile-fusion.test.js', 'tests/isosurface-topology.test.js', 'tests/export-optimization.test.js', 'package.json'
   ];
   for (const file of required) if (!fs.existsSync(path.join(ROOT, file))) fail(`Required project file is missing: ${file}`);
   const htmlPath = path.join(ROOT, 'index.html');

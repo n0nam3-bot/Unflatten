@@ -8,7 +8,7 @@ const write = (relative, content) => fs.writeFileSync(path.join(ROOT, relative),
 const TARGET = '0.7.6';
 const current = JSON.parse(read('package.json')).version;
 
-if (current === TARGET || /^0\.7\.(?:[7-9]|\d{2,})$/.test(current)) {
+if (current === TARGET || /^(?:0\.7\.(?:[7-9]|\d{2,})|0\.8\.\d+)$/.test(current)) {
   console.log(`✓ v0.7.6 projection patch already applied or superseded (package ${current}).`);
 } else {
 if (current !== '0.7.5') {

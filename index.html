@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0b0d12">
   <meta name="description" content="Build a multi-angle 3D visual hull from up to eight photos, entirely in your browser.">
   <title>Unflatten — Photo to 3D</title>
-  <link rel="stylesheet" href="styles.css?v=0.7.9">
+  <link rel="stylesheet" href="styles.css?v=0.8.0">
   <style>
     .file-chip { grid-template-columns: minmax(0, 1fr) 56px 112px 25px; }
     .file-direction { width: 112px; }
@@ -23,7 +23,7 @@
       }
     }
   </script>
-  <script type="module" src="src/ui/app.js?v=0.7.9"></script>
+  <script type="module" src="src/ui/app.js?v=0.8.0"></script>
 </head>
 <body>
   <main class="app-shell">
@@ -33,7 +33,7 @@
         <span>unflatten</span>
       </a>
       <div class="topbar-meta">
-        <span class="version-tag">BROWSER PREVIEW · v0.7.9</span>
+        <span class="version-tag">BROWSER PREVIEW · v0.8.0</span>
         <a class="source-link" href="https://github.com/n0nam3-bot/Unflatten" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
       </div>
     </header>
@@ -67,7 +67,7 @@
             <option value="visual-hull" selected>Directional visual hull · stable</option>
             <option value="template-guided">Template-guided unified surface · experimental</option>
           </select>
-          <p>Template mode uses connected side-silhouette depth fitting, a smaller face envelope, and smoother shoulder transitions. It remains experimental; visual hull stays the default.</p>
+          <p>Template mode fits a procedural unified surface and projects genuine-view photos into a UV atlas. It remains experimental; the stable visual hull stays the default. The atlas does not infer hidden anatomy or create a rig.</p>
         </section>
 
         <div class="setting-row" hidden style="display:none">
@@ -140,7 +140,7 @@
             <button id="export-glb-compact" class="secondary-button" type="button" disabled>Download compact .GLB <span aria-hidden="true">↓</span></button>
             <button id="export-glb" class="secondary-button" type="button" disabled>Download full-precision .GLB <span aria-hidden="true">↓</span></button>
           </div>
-          <p class="export-note">For GitHub storage, use compact .GLB.GZ or .OBJ.GZ. Compact GLB uses high-precision 16-bit mesh attributes and requires KHR_mesh_quantization support; decompress the archive before importing. Full-precision .GLB and .OBJ remain available for compatibility. Photos are never uploaded.</p>
+          <p class="export-note">For GitHub storage, use compact .GLB.GZ or .OBJ.GZ. Compact GLB uses high-precision 16-bit mesh attributes and requires KHR_mesh_quantization support; decompress the archive before importing. Template-guided GLB exports include the multi-view UV photo atlas; OBJ remains vertex-color-only. Full-precision .GLB and .OBJ remain available for compatibility. Photos are processed locally and are never uploaded.</p>
         </section>
       </aside>
 

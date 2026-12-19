@@ -125,9 +125,9 @@ function synchronizeReleaseLabels() {
 function makeTemplateQualityHandoffInvariantVersionAgnostic() {
   const file = 'scripts/apply-template-quality.mjs';
   let source = read(file);
-  const sentinel = "const limitationVersion = limitationMatch[1].split('.').map(Number);";
-  if (source.includes(sentinel)) {
-    console.log('✓ Template-quality Handoff proxy-version guard already supports newer releases.');
+  const atlasGuard = "const atlasLimitation = '- The v0.8.0 opt-in proxy includes a genuine-view, foreground-guarded UV photo atlas";
+  if (source.includes(atlasGuard)) {
+    console.log('✓ Template-quality Handoff guard recognizes the UV-atlas proxy invariant.');
     return;
   }
   const start = source.indexOf('  const limitations = ');
@@ -137,28 +137,32 @@ function makeTemplateQualityHandoffInvariantVersionAgnostic() {
   }
   const replacement = String.raw`  const limitations = /- The v(\d+\.\d+\.\d+) proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas\. Maintain the stable visual-hull fallback until [^\n]+\./;
   const limitationMatch = source.match(limitations);
-  if (!limitationMatch) throw new Error('Could not locate template proxy limitations invariant.');
-  const limitationVersion = limitationMatch[1].split('.').map(Number);
-  if (limitationVersion[0] === 0 && limitationVersion[1] === 7 && limitationVersion[2] < 5) {
+  const atlasLimitation = '- The v0.8.0 opt-in proxy includes a genuine-view, foreground-guarded UV photo atlas, but still has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, or hidden-anatomy inference.';
+  if (!limitationMatch && !(VERSION.startsWith('0.8.') && source.includes(atlasLimitation))) {
+    throw new Error('Could not locate template proxy limitations invariant.');
+  }
+  const limitationVersion = limitationMatch?.[1].split('.').map(Number);
+  if (limitationVersion && limitationVersion[0] === 0 && limitationVersion[1] === 7 && limitationVersion[2] < 5) {
     source = source.replace(limitations,
       '- The v0.7.5 proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas. Maintain the stable visual-hull fallback until maintained-character comparison verifies connected-side depth, shoulder placement, face envelope, and topology.');
   }
 `;
   source = source.slice(0, start) + replacement + source.slice(end);
   write(file, source);
-  console.log('✓ Repaired template-quality Handoff migration guard; current v0.7.x proxy versions are preserved on repeated preflight.');
+  console.log('✓ Extended template-quality Handoff guard for v0.8.x UV-atlas proxy invariants.');
 }
 
 function addProxyVersionRepeatabilityRegression() {
   const file = 'tests/release-preflight.test.js';
   let source = read(file);
-  const assertion = `    const initialProxyVersion = handoffInput.match(/^- The v(\\d+\\.\\d+\\.\\d+) proxy has no licensed base mesh,/m)?.[1];
-    const preparedProxyVersion = handoff.match(/^- The v(\\d+\\.\\d+\\.\\d+) proxy has no licensed base mesh,/m)?.[1];
-    assert.ok(initialProxyVersion, 'the source Handoff must contain its current template-proxy invariant');
-    assert.equal(preparedProxyVersion, initialProxyVersion,
+  const assertion = `    const proxyInvariantPattern = /^- The v\d+\.\d+\.\d+ (?:proxy has no licensed base mesh,|opt-in proxy includes a genuine-view, foreground-guarded UV photo atlas)[^\n]*$/m;
+    const initialProxyInvariant = handoffInput.match(proxyInvariantPattern)?.[0];
+    const preparedProxyInvariant = handoff.match(proxyInvariantPattern)?.[0];
+    assert.ok(initialProxyInvariant, 'the source Handoff must contain its current template-proxy invariant');
+    assert.equal(preparedProxyInvariant, initialProxyInvariant,
       'repeated release preparation must not downgrade the current template-proxy invariant');
 `;
-  if (source.includes('const initialProxyVersion = handoffInput.match(')) {
+  if (source.includes('const proxyInvariantPattern = /^- The v\\d+')) {
     console.log('✓ Proxy-version repeatability regression already present.');
     return;
   }
@@ -253,7 +257,7 @@ await import('./apply-depth-free-space-carving.mjs');
 
 // The v0.7.0–v0.7.2 patchers are one-time migrations. Later releases preserve
 // their audited unified-surface implementation and use additive quality patches.
-if (/^0\.7\.(?:3|4|5|6|[7-9]|\d{2,})$/.test(version)) {
+if (/^(?:0\.7\.(?:3|4|5|6|[7-9]|\d{2,})|0\.8\.\d+)$/.test(version)) {
   const appSource = read('src/ui/app.js');
   const templateSource = read('src/core/template-fitting.js');
   const htmlSource = read('index.html');
@@ -272,7 +276,7 @@ if (/^0\.7\.(?:3|4|5|6|[7-9]|\d{2,})$/.test(version)) {
     || !testsSource.includes('cappedLoopCount'))) {
     throw new Error(`v${version} expects side-fitted arm depth and tiny-boundary-loop regressions; refusing an incomplete template release.`);
   }
-  if (['0.7.5', '0.7.6', '0.7.7', '0.7.8'].includes(version) && (!templateSource.includes("side silhouette's half-depth")
+  if (['0.7.5', '0.7.6', '0.7.7', '0.7.8', '0.8.0'].includes(version) && (!templateSource.includes("side silhouette's half-depth")
     || !templateSource.includes('faceCore: { center: faceCenter, radii: faceRadii }')
     || !testsSource.includes('connected side silhouettes must provide arm-depth support')
     || !testsSource.includes('face proxy depth must stay close to the head envelope'))) {
@@ -301,5 +305,10 @@ if (['0.7.8', '0.7.9'].includes(version)) {
 } else {
   console.log(`✓ Skipped v0.7.9 edge-preserving color patcher (audit baseline ${version}).`);
 }
+if (version === '0.8.0') {
+  await import('./apply-v080.mjs');
+} else {
+  console.log(`✓ Skipped v0.8.0 UV atlas verifier (audit baseline ${version}).`);
+}
 updateAuditExtractionDocumentation();
-console.log(`✓ Audit preflight prepared: dynamic v${JSON.parse(read('package.json')).version} cache checks; part-aware, visible-surface, free-space, unified-template, foreground-safe, edge-preserving colors, connected-side silhouette depth, consistent camera projection, asymmetric side-profile geometry, and measured side-view limb volume applied when required.`);
+console.log(`✓ Audit preflight prepared: dynamic v${JSON.parse(read('package.json')).version} cache checks; part-aware, visible-surface, free-space, unified-template, edge-preserving colors, multi-view UV photo atlas, connected-side silhouette depth, and measured limb volume preserved when required.`);
