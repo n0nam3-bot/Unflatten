@@ -716,7 +716,7 @@ export function sampleTemplateViewColor(views, position, normal, targetHeight) {
     const angle = view.angleDegrees * Math.PI / 180;
     const direction = [Math.sin(angle), 0, Math.cos(angle)];
     const facing = Math.max(0, normal[0] * direction[0] + normal[1] * direction[1] + normal[2] * direction[2]);
-    const screenX = position[0] * Math.cos(angle) - position[2] * Math.sin(angle);
+    const screenX = position[0] * Math.cos(angle) + position[2] * Math.sin(angle);
     const pixelScale = view.bounds.height / targetHeight;
     const px = view.templateCenterX + screenX * pixelScale;
     const py = view.bounds.minY + (0.5 - position[1] / targetHeight) * view.bounds.height;

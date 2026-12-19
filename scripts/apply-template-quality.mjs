@@ -6,7 +6,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (relative) => fs.readFileSync(path.join(ROOT, relative), 'utf8');
 const write = (relative, content) => fs.writeFileSync(path.join(ROOT, relative), content);
 const VERSION = JSON.parse(read('package.json')).version;
-if (VERSION !== '0.7.5') {
+if (VERSION.split('.').slice(0, 2).join('.') !== '0.7' || Number(VERSION.split('.')[2]) < 5) {
   throw new Error(`Template quality patch expected package version 0.7.5, received ${VERSION}.`);
 }
 

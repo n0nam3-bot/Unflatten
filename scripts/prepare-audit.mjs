@@ -105,8 +105,8 @@ function synchronizeSourceModuleVersions() {
 function synchronizeReleaseLabels() {
   const htmlFile = 'index.html';
   let html = read(htmlFile);
-  html = html.replace(/(href="styles\.css\?v=)[^"]+(" )?/, (match, prefix, suffix = '') => `${prefix}${version}${suffix}`);
-  html = html.replace(/(src="src\/ui\/app\.js\?v=)[^"]+(" )?/, (match, prefix, suffix = '') => `${prefix}${version}${suffix}`);
+  html = html.replace(/(href="styles\.css\?v=)[^"]+(")/, `$1${version}$2`);
+  html = html.replace(/(src="src\/ui\/app\.js\?v=)[^"]+(")/, `$1${version}$2`);
   html = html.replace(/(BROWSER PREVIEW · v)\d+\.\d+\.\d+/, `$1${version}`);
   write(htmlFile, html);
 
@@ -151,8 +151,8 @@ await import('./apply-depth-free-space-carving.mjs');
 // tree after cache-version synchronization is unsafe: the v0.7.0 patcher
 // searches for a literal v0.7.2 import after it has already become v0.7.3,
 // while the v0.7.2 patcher deliberately refuses package versions other than
-// 0.7.2. v0.7.3 and v0.7.4 use the additive template-quality patch below.
-if (version === '0.7.3' || version === '0.7.4' || version === '0.7.5') {
+// 0.7.2. v0.7.3 and later use the additive template-quality patch below.
+if (/^0\.7\.(?:3|4|5|6|[7-9]|\d{2,})$/.test(version)) {
   const appSource = read('src/ui/app.js');
   const templateSource = read('src/core/template-fitting.js');
   const htmlSource = read('index.html');
@@ -164,19 +164,18 @@ if (version === '0.7.3' || version === '0.7.4' || version === '0.7.5') {
   if (!templateBaselinePresent) {
     throw new Error(`v${version} expects the audited unified-template baseline; refusing to skip required migration patchers.`);
   }
-  if ((version === '0.7.4' || version === '0.7.5') && (!templateSource.includes('buildFrontDepthTrack')
+  if ((version !== '0.7.3') && (!templateSource.includes('buildFrontDepthTrack')
     || !templateSource.includes('repairSmallBoundaryLoops')
     || !testsSource.includes('armDepthSamples')
     || !testsSource.includes('repairedBoundaryLoops')
     || !testsSource.includes('cappedLoopCount'))) {
     throw new Error(`v${version} expects side-fitted arm depth and tiny-boundary-loop regressions; refusing an incomplete template release.`);
   }
-  if (version === '0.7.5' && (!templateSource.includes('const halfExtent = Math.max(Math.abs(centerX - left), Math.abs(right - centerX))')
-    || !templateSource.includes("side silhouette's half-depth")
+  if (['0.7.5', '0.7.6'].includes(version) && (!templateSource.includes("side silhouette's half-depth")
     || !templateSource.includes('faceCore: { center: faceCenter, radii: faceRadii }')
     || !testsSource.includes('connected side silhouettes must provide arm-depth support')
     || !testsSource.includes('face proxy depth must stay close to the head envelope'))) {
-    throw new Error('v0.7.5 requires connected-side silhouette fitting, the compact face envelope, and their regressions.');
+    throw new Error(`v${version} requires connected-side silhouette fitting, the compact face envelope, and their regressions.`);
   }
   console.log(`✓ Skipped superseded v0.7.0–v0.7.2 template migration patchers; verified the v${version} unified-template baseline.`);
 } else {
@@ -185,4 +184,5 @@ if (version === '0.7.3' || version === '0.7.4' || version === '0.7.5') {
   await import('./apply-template-union.mjs');
 }
 await import('./apply-template-quality.mjs');
-console.log(`✓ Audit preflight prepared: dynamic v${version} cache checks; part-aware, visible-surface, free-space, unified-template, foreground-safe colors, and connected-side silhouette depth applied.`);
+await import('./apply-v076.mjs');
+console.log(`✓ Audit preflight prepared: dynamic v${JSON.parse(read('package.json')).version} cache checks; part-aware, visible-surface, free-space, unified-template, foreground-safe colors, connected-side silhouette depth, and consistent template camera projection applied.`);

@@ -240,6 +240,44 @@ export async function runTemplateFittingTests() {
   assert.ok(connectedSideTracks.armDepth.points.some((point) => point.observations > 0 && point.centerZ > 0),
     'connected side silhouettes must produce a positive, measured anterior arm-depth track');
 
+  // Template photo projection must share the same right-handed horizontal
+  // transform as projectHeightNormalizedPoint: X*cos(theta) + Z*sin(theta).
+  // An asymmetric horizontal gradient makes a mirrored 90°/270° sample fail.
+  const makeHorizontalGradientView = (angleDegrees) => {
+    const view = makeView(angleDegrees, 24, [0, 0, 0]);
+    view.templateCenterX = 64;
+    for (let y = 0; y < view.height; y += 1) {
+      for (let x = 0; x < view.width; x += 1) {
+        const offset = (y * view.width + x) * 4;
+        view.pixels[offset] = Math.round(x * 2);
+        view.pixels[offset + 1] = 0;
+        view.pixels[offset + 2] = 0;
+        view.pixels[offset + 3] = 255;
+      }
+    }
+    return view;
+  };
+  const sideDepthPoint = [0, 0, 0.12];
+  const rightProjectionView = makeHorizontalGradientView(90);
+  const rightProjectionX = 64 + sideDepthPoint[2] * rightProjectionView.bounds.height / 1.8;
+  const rightProjectionColor = sampleTemplateViewColor(
+    [rightProjectionView], sideDepthPoint, [1, 0, 0], 1.8
+  );
+  assert.ok(rightProjectionColor
+    && Math.abs(rightProjectionColor[0] - rightProjectionX * 2 / 255) < 0.01,
+  'the genuine Right (90°) camera must sample positive model depth on the right side of its image');
+
+  const leftProjectionView = makeHorizontalGradientView(270);
+  const leftProjectionX = 64 - sideDepthPoint[2] * leftProjectionView.bounds.height / 1.8;
+  const leftProjectionColor = sampleTemplateViewColor(
+    [leftProjectionView], sideDepthPoint, [-1, 0, 0], 1.8
+  );
+  assert.ok(leftProjectionColor
+    && Math.abs(leftProjectionColor[0] - leftProjectionX * 2 / 255) < 0.01,
+  'the genuine Left (270°) camera must sample positive model depth on the left side of its image');
+  assert.ok(Math.abs(rightProjectionColor[0] - leftProjectionColor[0]) > 0.08,
+    'opposed side cameras must not silently reuse mirrored horizontal texels');
+
   const progress = [];
   const mesh = await reconstructTemplateGuidedMesh(views, {
     resolution: 96,

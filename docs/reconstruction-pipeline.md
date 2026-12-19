@@ -1,4 +1,10 @@
-# Unflatten reconstruction pipeline — 0.7.5
+# Unflatten reconstruction pipeline — 0.7.6
+## v0.7.6: consistent template side-camera photo projection
+
+The maintained v0.7.5 capture showed color smearing on the template-guided proxy. The template sampler projected a model point with `X*cos(angle) - Z*sin(angle)`, while the shared turntable coordinate system uses `X*cos(angle) + Z*sin(angle)`. This reversed horizontal sampling for both cardinal side cameras: Right (90°) and Left (270°). The template projector now uses the shared transform, so the positive model-depth direction maps to opposite image-horizontal directions in the two opposed profile photographs, matching the silhouette and landmark coordinate convention.
+
+The regression uses asymmetric horizontal color gradients in both side views. A symmetric-color test would not have detected this mirror error. This change affects vertex-color sampling only; it does not change the signed-distance geometry, generate UVs, infer hidden anatomy, or make the model a photogrammetric reconstruction. A fresh maintained-character browser export is still required for visual acceptance.
+
 ## v0.7.5: connected side-silhouette depth and compact face envelope
 
 The v0.7.4 capture reported zero side arm-depth samples because the fitter required a detached sleeve run. In the maintained side photographs, the hanging sleeve touches the jacket/torso and the segmentation mask therefore contains one continuous foreground run. v0.7.5 instead measures the full row's half-depth from the robust side-view centerline to the farther silhouette edge. It samples a three-row vertical band, normalizes by foreground height, and clamps the resulting shared arm depth and radius. The value is unsigned by design: opposite side-camera labels and front/back-facing screen orientation cannot be resolved reliably from a profile silhouette alone. Front/back images still determine bilateral X positions; side images do not assign left/right identity.

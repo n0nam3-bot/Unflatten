@@ -2,7 +2,7 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable directional mesh from reference photos locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current baseline: v0.7.5.** The production mesh now fits validated observed-depth samples with a confidence-weighted, one-ring mesh-graph regularizer. A vertex must still face a genuine source camera, pass its mesh visibility buffer, and lie near a supported first-visible depth sample. Corrections are solved over existing triangle edges only; smoothing is suppressed across sharp normal changes and long edges. Measured vertices retain strong data terms, while only their immediate unsupported neighbors may receive a small, capped transition correction. The update cannot propagate into a second ring, add faces, bridge separate components, or infer hidden anatomy. Local triangle-flip/collapse checks, the first-visible free-space rule, two-map vote, 45% occupancy cap, and watertight fallback remain intact. This is a more coherent local fit, not global surface completion or verified gaming/sculpting-grade reconstruction; maintained-character visual validation remains pending.
+> **Current baseline: v0.7.6.** The production mesh now fits validated observed-depth samples with a confidence-weighted, one-ring mesh-graph regularizer. A vertex must still face a genuine source camera, pass its mesh visibility buffer, and lie near a supported first-visible depth sample. Corrections are solved over existing triangle edges only; smoothing is suppressed across sharp normal changes and long edges. Measured vertices retain strong data terms, while only their immediate unsupported neighbors may receive a small, capped transition correction. The update cannot propagate into a second ring, add faces, bridge separate components, or infer hidden anatomy. Local triangle-flip/collapse checks, the first-visible free-space rule, two-map vote, 45% occupancy cap, and watertight fallback remain intact. This is a more coherent local fit, not global surface completion or verified gaming/sculpting-grade reconstruction; maintained-character visual validation remains pending.
 
 ## What it currently does
 
@@ -27,6 +27,12 @@
 - Processes photos in the browser; source images are never sent to a reconstruction server.
 
 ## v0.7.0 template-guided component profiles (experimental)
+
+### v0.7.6 consistent side-camera photo projection
+
+The v0.7.5 maintained-character capture revealed a camera-coordinate mismatch in the optional template-guided color projector. The front/back and side silhouette fitter use the shared turntable convention, but the template photo sampler reversed the side-camera horizontal Z contribution. At Right (90°) and Left (270°), this could sample the opposite side of the source photograph and smear facial, hair, and clothing colors across the generated surface. v0.7.6 aligns the template projector with the shared transform, and adds asymmetric-gradient regressions for both opposed side cameras.
+
+This corrects source-photo placement only. The automated repository audit and maintained-photo visual review are still pending. It does not add geometry, a UV texture atlas, semantic anatomy, hidden-surface reconstruction, or a skeletal rig. The maintained four-photo model must be exported and reviewed again before claiming improved likeness; the directional visual-hull path remains the stable default.
 
 ### v0.7.5 connected side-silhouette fitting and compact face envelope
 
