@@ -2,7 +2,20 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.6.6` — replaces independent observed-depth vertex nudges with a confidence-weighted one-ring mesh-graph solve. Direct depth constraints still require front-facing, camera-visible existing vertices and nearby validated measurements. Corrections are regularized only over short existing triangle edges with compatible normals; the immediate unsupported neighbor ring can move by at most 0.3 source voxels, and no second-ring propagation is allowed. Disconnected components and sharp normal transitions are not joined. The v0.6.5 local triangle-preservation guard and the v0.6.4 first-visible free-space rule / two-map vote / 45% cap / watertight rollback remain active; the v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. This is local connected-mesh fitting, not global TSDF completion or a learned shape prior. Maintained-character visual validation remains pending.
+**Current application baseline:** `v0.7.0` — replaces independent observed-depth vertex nudges with a confidence-weighted one-ring mesh-graph solve. Direct depth constraints still require front-facing, camera-visible existing vertices and nearby validated measurements. Corrections are regularized only over short existing triangle edges with compatible normals; the immediate unsupported neighbor ring can move by at most 0.3 source voxels, and no second-ring propagation is allowed. Disconnected components and sharp normal transitions are not joined. The v0.6.5 local triangle-preservation guard and the v0.6.4 first-visible free-space rule / two-map vote / 45% cap / watertight rollback remain active; the v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. This is local connected-mesh fitting, not global TSDF completion or a learned shape prior. Maintained-character visual validation remains pending.
+
+## Implemented — v0.7.0 template-guided component-profile prototype (visual validation pending)
+
+- [x] Add an opt-in reconstruction method selector; keep the directional visual hull as the default stable path.
+- [x] Register genuine photos to a robust mid-body centerline and measure normalized horizontal silhouette sections.
+- [x] Fit shared width/depth radii from front, back, side, and diagonal observations in one height-normalized scale.
+- [x] Generate separate closed component lofts for head/hair envelope, neck, torso, lower garment/hips, arms, and legs rather than one global ellipse.
+- [x] Project source-photo colors onto the generated proxy using the strongest available visible-facing camera sample.
+- [x] Add deterministic profile-fit, component-count, color-array, and closed-shell regression coverage.
+- [ ] Compare the proxy against the maintained character from front, diagonal, side, and rear angles; do not mark its proportions visually accepted from synthetic tests alone.
+- [ ] Replace the procedural proxy with a properly licensed, deformable anime/humanoid base mesh when an appropriate asset is available and verified.
+- [ ] Add a real skeletal rig and component-aware joint deformation; v0.7.0 does not contain bones or skin weights.
+- [ ] Add part-aware contour/landmark fitting and reject overlapping component shells where source views do not support their connection.
 
 ## Implemented — v0.6.6 graph-regularized observed-depth fitting (synthetic validation passed; maintained-character review pending)
 
@@ -203,7 +216,7 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Add deterministic tests for local Lab sampling, strong color mismatch rejection, appearance-region grouping, exact three-view point recovery, reprojection residuals, five-view/diagonal support, pair-only-match rejection, the existing dense/sparse cardinal cases, and local Delaunay patches.
 - [ ] Run the full GitHub Actions audit and review a fresh browser reconstruction of the maintained character across front, diagonal, side, and rear rotations. Do not mark the output visually improved until it is demonstrably no longer a one-sided/ghosted model.
 
-## Next major target — globally regularized, part-aware 3D surface reconstruction
+## Next major target — licensed deformable template, part-aware fitting, and global surface optimization
 
 - [ ] Build persistent shared 3D feature tracks and refine both camera parameters and 3D points with robust global bundle adjustment. The v0.5.9 known-angle point fit is not camera-pose bundle adjustment.
 - [ ] Track multiple foreground runs vertically and across cameras so hair, face, shoulders, arms, hands, torso, clothing, and legs receive distinct but connected geometric constraints.
@@ -213,7 +226,7 @@ This document records implementation status. Move an item to **Completed** only 
 - [ ] Replace isolated pair-local depth patches with globally regularized, connected surfaces and evaluate TSDF fusion, adaptive resolution, and dual contouring against the existing topology tests.
 - [ ] Verify every geometry change on the maintained character at multiple azimuths. Watertightness and synthetic tests alone are not visual acceptance criteria.
 
-## Deferred — v0.7.0 textures and richer asset support
+## Deferred — v0.8.0 textures and richer asset support
 
 - [ ] Camera-aware photo projection and color blending.
 - [ ] UV unwrapping and texture atlas generation.

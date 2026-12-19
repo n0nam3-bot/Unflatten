@@ -173,3 +173,13 @@ h2, p { margin-top: 0; }
 
 .depth-diagnostics { flex: 0 0 auto; margin: 6px 0 0; padding: 7px 9px; border: 1px solid #303949; border-radius: 7px; background: #111722; color: #9ca8ba; font-size: 9px; line-height: 1.45; overflow-wrap: anywhere; }
 .depth-diagnostics[data-active="true"] { border-color: #586d35; color: #c9e89b; }
+
+
+/* Optional experimental template-guided reconstruction selector. */
+.mode-panel { margin: 3px 0 9px; padding: 9px; border: 1px solid #394456; border-radius: 8px; background: #101722; }
+.mode-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.mode-heading label { color: var(--text); font-size: 10px; font-weight: 800; }
+.mode-tag { color: #d4bd76; font-family: 'DM Mono', ui-monospace, monospace; font-size: 8px; letter-spacing: .7px; }
+.mode-select { width: 100%; min-height: 32px; padding: 5px 8px; border: 1px solid #3d4859; border-radius: 6px; background: #171e2a; color: var(--text); font-size: 10px; }
+.mode-select:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+.mode-panel p { margin: 6px 0 0; color: var(--quiet); font-size: 8px; line-height: 1.45; }

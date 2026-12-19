@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.6.6';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.6.6';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.6.6';
-import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.6.6';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.7.0';
+import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.7.0';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.7.0';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.7.0';
+import { createBufferGeometry, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.7.0';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -17,7 +18,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.6.6';
+} from '../utils/photo-collection.js?v=0.7.0';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -28,6 +29,7 @@ const SUPPORTS_COMPRESSED_GLB = SUPPORTS_COMPRESSED_OBJ;
 
 const elements = {
   picker: document.querySelector('#photo-picker'),
+  reconstructionMode: document.querySelector('#reconstruction-mode'),
   fileList: document.querySelector('#file-list'),
   maskEditor: document.querySelector('#mask-editor'),
   maskPhotoName: document.querySelector('#mask-photo-name'),
@@ -154,9 +156,21 @@ function showMesh(mesh) {
         + '° maximum correction; first genuine camera anchored.'
       : ' Global turntable yaw calibration withheld · ' + (calibration.reason || 'insufficient independent angle evidence');
   }
+  if (mesh.templateFit?.active) {
+    elements.modelState.textContent = 'TEMPLATE-FITTED PROXY';
+    elements.modelState.title = mesh.templateFit.warning;
+    if (elements.depthDiagnostics) {
+      elements.depthDiagnostics.dataset.active = 'true';
+      elements.depthDiagnostics.textContent = 'Experimental component-profile fit · '
+        + mesh.templateFit.realViewCount + ' genuine views · '
+        + mesh.templateFit.profileSamples + ' vertical profile sections · '
+        + mesh.templateFit.componentNames.join(', ')
+        + '. This is a procedural proxy, not a rigged or UV-textured character.';
+    }
+  }
   elements.modelState.classList.add('ready');
 
-  if (elements.depthDiagnostics && mesh.surfaceDiagnostics) {
+  if (elements.depthDiagnostics && mesh.surfaceDiagnostics && !mesh.templateFit?.active) {
     const visibility = mesh.surfaceDiagnostics;
     elements.depthDiagnostics.textContent += ' Visible-surface projection · '
       + (visibility.visibilityBufferViewCount || 0) + ' / ' + (mesh.effectiveViewCount || mesh.viewCount || 0)
@@ -556,8 +570,15 @@ async function runReconstruction() {
       await ensurePhotoMask(photo, false, decoded[index]);
     }
     const preparedViews = activePhotos.map((photo) => photo.maskData);
+    const templateMode = elements.reconstructionMode?.value === 'template-guided';
+    const stageLabels = templateMode
+      ? { segment: 'Remove background', carve: 'Fit profiles', mesh: 'Build components' }
+      : { segment: 'Remove background', carve: 'Carve', mesh: 'Smooth mesh' };
+    elements.stages.forEach((item) => { item.textContent = stageLabels[item.dataset.stage] || item.textContent; });
     let cameraGeometry = null;
-    try {
+    if (templateMode) {
+      setStatus('Template-guided mode uses silhouette profiles; skipping camera-pose feature matching.');
+    } else try {
       setStatus('Matching foreground features and estimating relative camera geometry…');
       cameraGeometry = await analyzeMultiViewGeometry(
         preparedViews.map((view, index) => ({
@@ -581,19 +602,32 @@ async function runReconstruction() {
     const mirroredSide = getMissingSideMirror(activePhotos);
     const mirroredViews = mirroredSide ? [mirroredSide] : [];
     const { resolution } = getQualitySettings();
-    const reconstructedMesh = await reconstructFromImages(decoded, {
-      resolution,
-      backgroundThreshold,
-      viewAngles,
-      preparedViews,
-      mirroredViews,
-      cameraGeometry,
-      onProgress: ({ stage, overall, message }) => {
-        setProgress(overall);
-        setStatus(message);
-        updateStageState(stage, overall);
-      }
-    });
+    const onReconstructionProgress = ({ stage, overall, message }) => {
+      setProgress(overall);
+      setStatus(message);
+      updateStageState(stage, overall);
+    };
+    const templateViews = preparedViews.map((view, index) => ({
+      ...view,
+      angleDegrees: viewAngles[index],
+      direction: directions[index],
+      mirrored: false
+    }));
+    const reconstructedMesh = templateMode
+      ? await reconstructTemplateGuidedMesh(templateViews, {
+        resolution,
+        targetHeight: 1.8,
+        onProgress: onReconstructionProgress
+      })
+      : await reconstructFromImages(decoded, {
+        resolution,
+        backgroundThreshold,
+        viewAngles,
+        preparedViews,
+        mirroredViews,
+        cameraGeometry,
+        onProgress: onReconstructionProgress
+      });
     setStatus('Preparing a compact, topology-checked mesh for preview and export…');
     const mesh = optimizeMeshForExport(reconstructedMesh);
     showMesh(mesh);
@@ -639,6 +673,12 @@ async function runReconstruction() {
       ? ` Ignored ${duplicateScan.duplicates.length} byte-identical duplicate photo${duplicateScan.duplicates.length === 1 ? '' : 's'}: ${duplicateScan.duplicates.map(({ index, duplicateOf }) => `${selectedPhotos[index].file.name} duplicates ${selectedPhotos[duplicateOf].file.name}`).join('; ')}. A copied image does not create a new camera angle; use genuine diagonal photographs for additional shape coverage.`
       : '';
     setStatus(`Model ready from ${mesh.effectiveViewCount} unique directional silhouettes. Drag to inspect and export.${duplicateMessage}${mirrorMessage}${geometryMessage}${graphError}${cameraCoverageWarning}${surfaceMessage}${negativeSpaceMessage}${profileFusionMessage}${depthFusionMessage}${yawCalibrationMessage}${faceCoverageMessage}${optimizationMessage} Unobserved regions remain silhouette-hull estimates.`);
+    if (templateMode && mesh.templateFit?.active) {
+      setStatus('Template-guided proxy ready · '
+        + mesh.templateFit.componentNames.length + ' separate closed component shells · '
+        + mesh.vertexCount.toLocaleString() + ' vertices. Inspect front, diagonal, side, and rear views. '
+        + 'This experimental mode does not claim a skeletal rig, semantic anatomy, or UV textures.');
+    }
   } catch (error) {
     elements.modelState.textContent = 'RECONSTRUCTION FAILED';
     elements.meshStats.textContent = 'No mesh';

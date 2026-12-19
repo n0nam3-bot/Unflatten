@@ -1,4 +1,20 @@
-# Unflatten reconstruction pipeline — v0.6.6
+# Unflatten reconstruction pipeline — v0.7.0
+## v0.7.0: template-guided component-profile proxy (experimental)
+
+The optional template path starts from a procedural component template rather than carving a single volume from the silhouettes. Each genuine photo is registered to a robust mid-body centerline. At evenly spaced normalized vertical positions, the fitter measures the central foreground run and the outer foreground extent. For each section, the horizontal half-width observed at azimuth theta is modeled as:
+
+\[
+r(\theta)^2 = r_x^2\cos^2(\theta) + r_z^2\sin^2(\theta)
+\]
+
+A bounded least-squares solve estimates independent front-width and side-depth radii in the common target-height coordinate system. The measurements include diagonal views instead of assuming that front and side images are the only constraints. A short one-dimensional smoothing pass reduces scanline jitter but does not replace source observations with a global body profile.
+
+The profile is then used to generate separate closed loft shells for a head/hair envelope, neck, torso, lower-garment/hip envelope, left/right arms, and left/right legs. The arm/leg offsets and thicknesses are conservative procedural heuristics, not semantic detections. Source colors are projected from the strongest available camera-facing photo sample; the source photos remain in browser memory.
+
+This path is deliberately opt-in and outputs a low-complexity geometry proxy. It does not import a licensed pre-rigged mesh, create bones or skin weights, infer unseen anatomy, unwrap UVs, or guarantee that the overlapping component shells form a single watertight anatomical object. The existing v0.6.6 visual-hull/depth pipeline remains the default fallback. Synthetic regressions prove profile math and closed component shells only; maintained-character visual review is required before accepting proportions.
+
+---
+
 ## v0.6.6: confidence-weighted mesh-graph regularization
 
 v0.6.5 moved supported visible vertices independently. That made each accepted point-to-plane correction geometrically safe, but neighboring vertices near the edge of a sparse triangulated depth patch could still receive different displacements and form a visible kink. v0.6.6 keeps the same validated measurements and camera visibility checks, then solves for a smoother scalar displacement over the existing indexed mesh.
