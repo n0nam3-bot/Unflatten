@@ -867,6 +867,8 @@ function sampleMaskedBilinear(view, x, y) {
 export function sampleTemplateViewColor(views, position, normal, targetHeight) {
   if (!Array.isArray(views) || !views.length || !position || !normal
     || !Number.isFinite(targetHeight) || targetHeight <= 0) return null;
+  const horizontalNormalMagnitude = Math.hypot(normal[0], normal[2]);
+  const topBottomDominant = Math.abs(normal[1]) >= horizontalNormalMagnitude * 1.15;
   const candidates = [];
   let fallback = null;
   let fallbackScore = -Infinity;
@@ -896,17 +898,17 @@ export function sampleTemplateViewColor(views, position, normal, targetHeight) {
       viewIndex,
       direction
     };
-    if (facing > 0.025) candidates.push(candidate);
+    if (!topBottomDominant && facing > 0.025) candidates.push(candidate);
 
     // Horizontal cameras cannot fully observe top/bottom surfaces. Preserve
     // the established front/back fallback, but still require a nearby masked
     // source pixel and use the closest genuine axial photograph.
     const normalizedAngle = ((view.angleDegrees % 360) + 360) % 360;
-    const frontBackDistance = Math.min(
-      Math.abs(normalizedAngle), Math.abs(normalizedAngle - 180), Math.abs(normalizedAngle - 360)
-    );
-    if (frontBackDistance <= 2) {
-      const score = 1 - frontBackDistance / 180 - sample.distance * 0.08;
+    const preferredAngle = normal[2] >= 0 ? 0 : 180;
+    const angleDelta = Math.abs(normalizedAngle - preferredAngle);
+    const preferredDistance = Math.min(angleDelta, 360 - angleDelta);
+    if (preferredDistance <= 2) {
+      const score = 1 - preferredDistance / 180 - sample.distance * 0.08;
       if (score > fallbackScore) {
         fallback = candidate;
         fallbackScore = score;
@@ -1241,6 +1243,7 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
     (fallbackTile.tileY + cellSize * 0.5) / atlasHeight
   ];
   let texturedTriangleCount = 0;
+  let topBottomFallbackTriangleCount = 0;
   let depthRejectedSampleCount = 0;
   let depthMissingSampleCount = 0;
   let maskRejectedSampleCount = 0;
@@ -1261,6 +1264,10 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
     ];
     const normalLength = Math.hypot(...faceNormal);
     if (normalLength > 1e-12) for (let axis = 0; axis < 3; axis += 1) faceNormal[axis] /= normalLength;
+    const horizontalNormalLength = Math.hypot(faceNormal[0], faceNormal[2]);
+    const topBottomSurface = normalLength > 1e-12
+      && Math.abs(faceNormal[1]) >= horizontalNormalLength * 1.15;
+    if (topBottomSurface) topBottomFallbackTriangleCount += 1;
     const centroid = [
       (points[0][0] + points[1][0] + points[2][0]) / 3,
       (points[0][1] + points[1][1] + points[2][1]) / 3,
@@ -1273,7 +1280,7 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
       midpoint(points[2], points[0]), centroid
     ];
     const candidates = [];
-    if (normalLength > 1e-12) {
+    if (normalLength > 1e-12 && !topBottomSurface) {
       for (let viewIndex = 0; viewIndex < views.length; viewIndex += 1) {
         const view = views[viewIndex];
         const angle = view.angleDegrees * Math.PI / 180;
@@ -1361,10 +1368,11 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
         sourceWidth: views[index].width, sourceHeight: views[index].height
       })),
       depthRejectedSampleCount,
+      topBottomFallbackTriangleCount,
       depthMissingSampleCount,
       maskRejectedSampleCount,
       visibilitySamplesPerTriangle: 7,
-      projection: 'aspect-preserving-camera-depth-buffer-seven-point-foreground-and-bidirectional-frontmost-check'
+      projection: 'aspect-preserving-seven-point-depth-visibility-with-top-bottom-surface-fallback'
     }
   };
 }
@@ -1701,7 +1709,7 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
         const gradient = [
           ((values[1] - values[0]) + (values[3] - values[2])
             + (values[5] - values[4]) + (values[7] - values[6])) / (4 * dx),
-          ((values[2] - values[0]) + (values[3] - values[1])
+          -((values[2] - values[0]) + (values[3] - values[1])
             + (values[6] - values[4]) + (values[7] - values[5])) / (4 * dy),
           ((values[4] - values[0]) + (values[5] - values[1])
             + (values[6] - values[2]) + (values[7] - values[3])) / (4 * dz)
@@ -1918,6 +1926,9 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         boundaryCappedEdges: surface.boundaryCappedEdgeCount,
         colorProjection: 'foreground-edge-preserving-bilinear-linear-light-consensus',
         textureProjection: textureProjection.textureAtlasDiagnostics.projection,
+        topBottomSurfaceFallbackTriangles: textureProjection.textureAtlasDiagnostics.topBottomFallbackTriangleCount,
+        topBottomSurfaceFallback: 'axial-front-back-vertex-color',
+        gradientOrientation: 'world-x-right-y-up-z-forward',
         texturedTriangleCount: textureProjection.textureAtlasDiagnostics.texturedTriangleCount,
         texturedTriangleCoverage: textureProjection.textureAtlasDiagnostics.texturedTriangleCoverage,
         atlasDimensions: [textureProjection.textureAtlas.width, textureProjection.textureAtlas.height]

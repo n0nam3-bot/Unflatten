@@ -2,7 +2,7 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable directional mesh from reference photos locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current baseline: v0.8.3.** The stable directional visual-hull reconstruction remains the default. The opt-in template-guided proxy now maps genuine source photos into a per-triangle UV atlas, preserving face, hair, and garment detail beyond vertex-color resolution. The atlas is exported in standard and compact GLB; OBJ remains vertex-color-only. Geometry remains the existing procedural smooth-union proxy, not a rigged or semantically reconstructed character. The atlas is synthetic-tested, while maintained-character visual review is still pending.
+> **Current baseline: v0.8.4.** The stable directional visual-hull reconstruction remains the default. The opt-in template-guided proxy now maps genuine source photos into a per-triangle UV atlas, preserving face, hair, and garment detail beyond vertex-color resolution. The atlas is exported in standard and compact GLB; OBJ remains vertex-color-only. Geometry remains the existing procedural smooth-union proxy, not a rigged or semantically reconstructed character. The atlas is synthetic-tested, while maintained-character visual review is still pending.
 
 ## What it currently does
 
@@ -27,6 +27,12 @@
 - Processes photos in the browser; source images are never sent to a reconstruction server.
 
 ## v0.7.0 template-guided component profiles (experimental)
+
+### v0.8.4 world-space winding and top-bottom-surface fallback
+
+The v0.8.3 orbit review showed dark, torn-looking patches at the hair crown, shoulder joins, skirt underside, and legs even though the generated mesh passed the closed-edge topology check. The implicit grid's Y row index increases downward while world-space Y increases upward, but the finite-difference gradient used the row-index direction without flipping its sign. v0.8.4 corrects that world-space Y gradient before triangles are oriented, and adds tests that the upper and lower poles have outward normals.
+
+The same review showed that near-horizontal-facing surfaces were being assigned photos from grazing front/side cameras. v0.8.4 routes top/bottom-dominant atlas faces to the safe vertex-color fallback and selects the front or back axial sample by the face's Z direction. The atlas diagnostic reports the fallback count. This is a winding/appearance correction only: it does not supply semantic facial geometry, unseen hair/garment surfaces, a skeleton, or missing diagonal camera evidence.
 
 ### v0.8.3 portrait-correct depth and local UV occlusion guards
 

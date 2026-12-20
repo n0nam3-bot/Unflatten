@@ -14,7 +14,16 @@
 
 This document records implementation status. Move an item to **Completed** only after implementation is present, deterministic tests pass, and behavior is verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.8.3` — the stable directional visual-hull path remains the default. The opt-in template proxy now uses shared mid-body registration and a per-camera frontmost-depth test when assigning UV photo triangles. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. The procedural proxy remains non-semantic and unrigged; maintained-character browser review is pending.
+**Current application baseline:** `v0.8.4` — the stable directional visual-hull path remains the default. The opt-in template proxy now uses shared mid-body registration and a per-camera frontmost-depth test when assigning UV photo triangles. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. The procedural proxy remains non-semantic and unrigged; maintained-character browser review is pending.
+
+## Implemented — v0.8.4 world-space mesh winding and top-bottom-surface texture fallback (synthetic regressions added; maintained-character review pending)
+
+- [x] Correct the Y component of the SDF finite-difference gradient for the grid whose row index increases downward in world space.
+- [x] Keep upward/downward-dominant triangles off grazing horizontal-camera UV projection; preserve source vertex colors via the neutral atlas fallback.
+- [x] Select the front or back axial color source by the top/bottom surface normal's Z direction.
+- [x] Add regressions for outward top/bottom normals, top/bottom-facing color sampling, and top/bottom-dominant atlas fallback.
+- [ ] Re-export and inspect crown, shoulder/underarm joins, skirt underside, and lower legs from the maintained four-photo character; synthetic orientation tests are not visual acceptance.
+- [ ] Continue the larger geometry roadmap: semantic/part-aware fitting and a verified deformable humanoid template remain unresolved.
 
 ## Implemented — v0.8.3 portrait-aware depth visibility and triangle-edge protection (synthetic regressions passed; maintained-character review pending)
 

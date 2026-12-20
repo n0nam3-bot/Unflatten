@@ -213,6 +213,21 @@ export async function runTemplateFittingTests() {
     [(4 * 1.8) / edgeView.bounds.height,
       (0.5 - 66 / edgeView.bounds.height) * 1.8, 0], [0, 0, 1], 1.8);
   assert.equal(distantColor, null, 'color projection must reject pixels more than two pixels outside the mask');
+  const axialFallbackViews = views.map((view) => ({ ...view, templateCenterX: view.bounds.centerX }));
+  const topBottomFallbackColor = sampleTemplateViewColor(axialFallbackViews,
+    [(0.5 * 1.8) / views[0].bounds.height,
+      (0.5 - 66.5 / views[0].bounds.height) * 1.8, 0], [0.12, 0.985, 0], 1.8);
+  assert.ok(topBottomFallbackColor
+    && Math.abs(topBottomFallbackColor[0] - 220 / 255) < 0.02
+    && Math.abs(topBottomFallbackColor[1] - 150 / 255) < 0.02,
+  'top/bottom-facing surfaces must use the front/back axial fallback instead of a grazing side camera');
+  const backTopBottomFallbackColor = sampleTemplateViewColor(axialFallbackViews,
+    [(0.5 * 1.8) / views[4].bounds.height,
+      (0.5 - 66.5 / views[4].bounds.height) * 1.8, 0], [0.12, 0.985, -0.02], 1.8);
+  assert.ok(backTopBottomFallbackColor
+    && Math.abs(backTopBottomFallbackColor[0] - 205 / 255) < 0.02
+    && Math.abs(backTopBottomFallbackColor[1] - 145 / 255) < 0.02,
+  'back-facing top/bottom surfaces must use the rear axial photograph');
 
   // Keep crisp line art intact at a sharp source-photo boundary instead of
   // averaging dark outlines into grey halos. Smooth gradients must still use
@@ -435,6 +450,25 @@ export async function runTemplateFittingTests() {
       'source-photo colors should remain normalized sRGB values');
     assert.ok([...mesh.indices].every((index) => index < mesh.vertexCount), 'all triangle indices should be in range');
     assert.equal(mesh.surfaceDiagnostics.watertight, true, 'unified shell topology: ' + JSON.stringify(mesh.surfaceDiagnostics));
+    let maxY = -Infinity, minY = Infinity;
+    for (let vertex = 0; vertex < mesh.positions.length / 3; vertex += 1) {
+      const y = mesh.positions[vertex * 3 + 1];
+      maxY = Math.max(maxY, y); minY = Math.min(minY, y);
+    }
+    const poleBand = Math.max(0.008, mesh.dimensions.height * 0.012);
+    const topNormals = [], bottomNormals = [];
+    for (let vertex = 0; vertex < mesh.positions.length / 3; vertex += 1) {
+      const y = mesh.positions[vertex * 3 + 1];
+      const normalY = mesh.normals[vertex * 3 + 1];
+      if (y >= maxY - poleBand) topNormals.push(normalY);
+      if (y <= minY + poleBand) bottomNormals.push(normalY);
+    }
+    const average = (values) => values.reduce((sum, value) => sum + value, 0) / Math.max(1, values.length);
+    assert.ok(topNormals.length >= 3 && average(topNormals) > 0.45,
+      'top pole normals must point upward in world space');
+    assert.ok(bottomNormals.length >= 3 && average(bottomNormals) < -0.45,
+      'bottom pole normals must point downward in world space');
+    assert.equal(mesh.surfaceDiagnostics.implicitGrid.gradientOrientation, 'world-x-right-y-up-z-forward');
     assert.equal(mesh.templateFit.components.length, 1,
       'the component proxy must now export one blended surface instead of intersecting closed shells');
     assert.equal(mesh.templateFit.componentNames[0], 'unified-smooth-union-surface');

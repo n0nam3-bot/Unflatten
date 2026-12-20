@@ -98,6 +98,26 @@ export async function runTextureAtlasTests() {
     'photo-textured faces must not multiply the source image by old vertex colors');
   assert.equal(result.textureAtlas.pixels.length, result.textureAtlas.width * result.textureAtlas.height * 4);
   assert.equal(result.textureAtlasDiagnostics.texturedTriangleCoverage, 1);
+  const topBottomFace = {
+    // The XZ footprint is broad while Y changes only slightly, so its face
+    // normal is dominated by world Y despite retaining a small horizontal tilt.
+    positions: new Float32Array([
+      -0.02, 0.000, 0.000,
+       0.02, 0.000, 0.000,
+      -0.02, 0.005, 0.040
+    ]),
+    normals: new Float32Array([0, -0.992, 0.124, 0, -0.992, 0.124, 0, -0.992, 0.124]),
+    colors: new Float32Array(9).fill(0.42),
+    indices: new Uint32Array([0, 1, 2])
+  };
+  const topBottomFallback = buildTemplateTextureAtlas(topBottomFace, views, 1.8);
+  assert.equal(topBottomFallback.textureAtlasDiagnostics.topBottomFallbackTriangleCount, 1,
+    'top/bottom-facing geometry must be classified as a top/bottom-dominant surface');
+  assert.equal(topBottomFallback.textureAtlasDiagnostics.texturedTriangleCount, 0,
+    'a top/bottom-dominant face must not receive a grazing horizontal-camera photograph');
+  assert.equal(topBottomFallback.textureAtlasDiagnostics.fallbackTriangleCount, 1,
+    'top/bottom-dominant faces must retain the neutral atlas tile and vertex-color fallback');
+
 
   const unsupported = buildTemplateTextureAtlas(sourceMesh,
     views.map((view) => ({ ...view, mask: new Uint8Array(view.mask.length) })), 1.8);

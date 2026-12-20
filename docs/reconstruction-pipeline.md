@@ -1,7 +1,13 @@
-# Unflatten reconstruction pipeline — 0.8.3
+# Unflatten reconstruction pipeline — 0.8.4
 ## ZIP upload and audit persistence semantics
 
 The Upload job validates and extracts each direct-child ZIP into its isolated GitHub Actions workspace, then packages the expanded repository snapshot and manifest as a short-lived artifact. This is a temporary runner operation, not a commit to main. The Audit job restores that snapshot, applies release preparation, regenerates the file index, and runs the full test suite. Only after every audit check passes does the workflow remove processed ZIPs and commit the extracted/updated repository tree. Therefore, a successful Upload stage followed by a failed Audit stage leaves the ZIP in uploads/ and does not show its expanded source files in the repository. The correct recovery is to upload a repair ZIP or rerun the pipeline with all required source archives still present; do not assume runner-local extracted files persisted.
+
+## v0.8.4: world-space SDF winding and top/bottom-dominant texture fallback
+
+The template implicit grid samples world Y from top to bottom: its row index increases while physical Y decreases. Its finite-difference gradient must therefore negate the derivative along the row index to recover the world-space Y derivative. The previous sign oriented some extracted faces against their outward SDF gradient. This could create locally reversed normals/backface-culling artifacts without producing boundary or non-manifold edges. v0.8.4 corrects the sign and adds regressions that top-pole normals point upward and bottom-pole normals point downward.
+
+The template texture atlas now classifies triangles whose world-Y normal component dominates their horizontal component as top/bottom-dominant. Those faces do not borrow a front/side photo at a grazing angle; they use the neutral atlas tile with existing vertex-color data. The vertex-color sampler uses the closest axial front/back source according to the normal's Z direction. This reduces projection artifacts on crown/underside surfaces but does not infer missing geometry or replace genuine diagonal photos. The change is limited to the opt-in template path; all photo processing remains local and the directional visual-hull path remains the default.
 
 ## v0.8.3: portrait-correct depth sampling and triangle-edge visibility
 
