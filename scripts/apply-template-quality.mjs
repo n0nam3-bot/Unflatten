@@ -245,7 +245,7 @@ function updateHandoff() {
   source = source.replace(/(> \*\*Application baseline:\*\* v)\d+\.\d+\.\d+/, `$1${VERSION}`);
   source = source.replace(/- The v\d+\.\d+\.\d+ Template-guided components selector remains opt-in;/,
     `- The v${VERSION} Template-guided components selector remains opt-in;`);
-  const limitations = /- The v(\d+\.\d+\.\d+) proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas\. Maintain the stable visual-hull fallback until [^\n]+\./;
+  const limitations = /- The v(\d+\.\d+\.\d+) proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas\. Keep the older blocky visual-hull as an optional legacy fallback until [^\n]+\./;
   const limitationMatch = source.match(limitations);
   const atlasLimitationPattern = /^- The v(\d+\.\d+\.\d+) opt-in proxy includes [^\n]*$/m;
   const atlasLimitationMatch = source.match(atlasLimitationPattern);
@@ -255,7 +255,7 @@ function updateHandoff() {
   const limitationVersion = limitationMatch?.[1].split('.').map(Number);
   if (limitationVersion && limitationVersion[0] === 0 && limitationVersion[1] === 7 && limitationVersion[2] < 5) {
     source = source.replace(limitations,
-      '- The v0.7.5 proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas. Maintain the stable visual-hull fallback until maintained-character comparison verifies connected-side depth, shoulder placement, face envelope, and topology.');
+      '- The v0.7.5 proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas. Keep the older blocky visual-hull as an optional legacy fallback until maintained-character comparison verifies connected-side depth, shoulder placement, face envelope, and topology.');
   }
   const oldSideInvariant = '- For template arms, front/back photos determine canonical left/right X tracks and genuine 90°/270° side photos determine only shared anterior Z placement. Correct the horizontal sign for each side camera and clamp the fit toward the torso; do not assign side-view pixels to anatomical left/right arms.';
   const newSideInvariant = '- For template arms, front/back photos determine canonical left/right X tracks. Genuine 90°/270° side photos constrain only a bounded, unsigned silhouette half-depth; include the complete side foreground row when the sleeve touches the torso, and never require a detached side run. Do not infer anatomical left/right arms or front/back side sign from a profile image.';

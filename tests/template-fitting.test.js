@@ -525,12 +525,12 @@ export async function runTemplateFittingTests() {
     assert.ok(mesh.textureAtlas && mesh.uvs.length === mesh.positions.length / 3 * 2,
       'export geometry must carry one UV pair per seam-preserving vertex');
     const neutralContourMesh = await reconstructTemplateGuidedMesh(fourCardinalViews, {
-      resolution: 48, profileSamples: 36
+      resolution: 64, profileSamples: 36
     });
     const contourMesh = await reconstructTemplateGuidedMesh(fourCardinalViews, {
-      resolution: 48, profileSamples: 36,
-      shapeAdjustments: { headWidth: 8, headDepth: 6, shoulderWidth: 5, torsoWidth: 4,
-        torsoDepth: 7, armThickness: 8, skirtFlare: 12, legGap: 8, legThickness: 4, handSize: 10 }
+      resolution: 64, profileSamples: 36,
+      shapeAdjustments: { headWidth: 35, headDepth: 35, shoulderWidth: 35, torsoWidth: 35,
+        torsoDepth: 35, armThickness: 35, skirtFlare: 35, legGap: 35, legThickness: 35, handSize: 35 }
     });
     let maximumFitDisplacement = 0;
     for (let index = 0; index < Math.min(neutralContourMesh.positions.length, contourMesh.positions.length); index += 1) {
@@ -539,11 +539,38 @@ export async function runTemplateFittingTests() {
     }
     assert.ok(maximumFitDisplacement > 0.001,
       'non-zero Fit Studio values must actually deform the generated surface, not only update labels');
-    assert.equal(contourMesh.templateFit.shapeAdjustments.headWidth, 8,
-      'the exported template diagnostics must preserve the applied Fit Studio head-width correction');
-    assert.equal(contourMesh.templateFit.shapeAdjustments.skirtFlare, 12);
-    assert.equal(contourMesh.surfaceDiagnostics.implicitGrid.shapeAdjustments.legGap, 8,
+    assert.equal(contourMesh.templateFit.shapeAdjustments.headWidth, 35,
+      'the exported template diagnostics must preserve the applied maximum Fit Studio head-width correction');
+    assert.equal(contourMesh.templateFit.shapeAdjustments.skirtFlare, 35);
+    assert.equal(contourMesh.surfaceDiagnostics.implicitGrid.shapeAdjustments.legGap, 35,
       'the implicit surface diagnostics must record bounded bilateral leg spacing');
+    const photoRemap = contourMesh.surfaceDiagnostics.implicitGrid.photoCoordinateRemap;
+    assert.equal(photoRemap.coordinateSpace, 'pre-adjustment-measured-photo-space');
+    assert.equal(photoRemap.mappedVertexCount, contourMesh.textureAtlasDiagnostics.sourceVertexCount,
+      'every generated surface vertex must retain its original photo-space coordinate');
+    assert.equal(photoRemap.unmappedVertexCount, 0,
+      'all fitted surface regions must have a deterministic inverse photo-coordinate mapping');
+    assert.ok(photoRemap.maxDisplacement > 0.001,
+      'non-zero local shape adjustments must be inverted for photo projection');
+    assert.ok(photoRemap.componentCounts.core > 0 && photoRemap.componentCounts.arms > 0
+      && photoRemap.componentCounts.legs > 0,
+    'photo-coordinate mapping must identify torso/head, arms and legs independently');
+    const neutralSpacing = neutralContourMesh.surfaceDiagnostics.implicitGrid.gridSpacing;
+    const adjustedSpacing = contourMesh.surfaceDiagnostics.implicitGrid.gridSpacing;
+    assert.ok(neutralSpacing && adjustedSpacing
+      && Math.abs(neutralSpacing[0] - adjustedSpacing[0]) / neutralSpacing[0] < 0.035
+      && Math.abs(neutralSpacing[2] - adjustedSpacing[2]) / neutralSpacing[2] < 0.035,
+    'horizontal voxel spacing must stay consistent as the Fit Studio expands the sampling envelope');
+    assert.ok(contourMesh.surfaceDiagnostics.implicitGrid.dimensions[0]
+      >= neutralContourMesh.surfaceDiagnostics.implicitGrid.dimensions[0]
+      && contourMesh.surfaceDiagnostics.implicitGrid.dimensions[2]
+      >= neutralContourMesh.surfaceDiagnostics.implicitGrid.dimensions[2],
+    'larger fitted dimensions must add horizontal samples instead of coarsening the mesh');
+    assert.equal(contourMesh.surfaceDiagnostics.implicitGrid.projectionCoordinateSpace,
+      'pre-adjustment-measured-photo-space');
+    assert.equal(contourMesh.textureAtlasDiagnostics.projectionCoordinateSpace,
+      'pre-adjustment-measured-photo-space',
+      'the UV atlas must sample the original photo coordinates after geometry deformation');
     assert.ok(contourMesh.surfaceDiagnostics.implicitGrid.armDepthSamples >= 8, 'side-image depth measurements must reach generated geometry');
     assert.ok(contourMesh.surfaceDiagnostics.implicitGrid.legDepthSamples >= 8,
       'measured leg depth must reach the generated lower-limb geometry');

@@ -132,10 +132,32 @@ export function runReleasePreflightTests() {
       'Fit Studio lower-limb spacing must remain independently adjustable');
     assert.ok(templateTests.includes('non-zero Fit Studio values must actually deform the generated surface'),
       'Fit Studio regressions must check generated geometry, not just the stored slider values');
+    assert.ok(html.includes('Template-guided is the active browser development path')
+      && !html.includes('the stable visual hull stays the default'),
+      'the browser must identify Template-guided as the active path and never advertise the blocky hull as stable/default');
+    assert.ok(handoff.includes('Current development path:** Template-guided'),
+      'the engineering handoff must describe Template-guided as the current development path');
+    assert.ok(!readme.includes('default directional visual hull')
+      && !readme.includes('the directional visual-hull default is unchanged'),
+      'current README text must not describe the blocky visual hull as the default');
     assert.match(html, /<option value="template-guided" selected>/,
       'Template-guided must be the browser default while the model is under active development');
     assert.match(html, /Directional visual hull · blocky legacy fallback/,
       'the blocky visual-hull path must be labeled as a legacy fallback, not stable');
+    assert.ok(templateFitting.includes('photoProjectionPositions')
+      && templateFitting.includes('pre-adjustment-measured-photo-space'),
+      'Fit Studio releases must preserve inverse-mapped photo coordinates after shape changes');
+    assert.ok(templateFitting.includes('buildTemplateViewDepthBuffer(projectionMesh'),
+      'UV visibility must be tested in the same original camera coordinate space as the source image');
+    assert.ok(templateFitting.includes('Math.round(resolution * 0.90 * widthExpansion)')
+      && templateFitting.includes('Math.round(resolution * 0.66 * depthExpansion)'),
+      'horizontal grid counts must grow with the adjusted envelope to preserve voxel spacing');
+    assert.ok(templateFitting.includes('48, 156') && templateFitting.includes('32, 116'),
+      'grid caps must leave room for the full positive Fit Studio adjustment range on desktop');
+    assert.ok(templateFitting.includes('gridSpacing'),
+      'Fit Studio must report its actual world-space voxel spacing');
+    assert.ok(fs.readFileSync(path.join(temporaryRoot, 'tests/template-texture-atlas.test.js'), 'utf8').includes('original photo-space coordinates'),
+      'atlas regressions must check that deformation does not move texture sample coordinates');
     assert.ok(templateFitting.includes("const legDepth = buildFrontDepthTrack(views, 'leg', targetHeight, sampleCount)"),
       'release preparation must preserve the independent measured lower-limb depth track');
     assert.ok(templateFitting.includes('supportedLegDepthSamples'),
@@ -154,7 +176,7 @@ export function runReleasePreflightTests() {
       'template color regressions must protect crisp face and line-art boundaries');
     assert.ok(firstPrepare.includes('edge-preserving template color sampling applied')
       || secondPrepare.includes('edge-preserving template color sampling applied')
-      || (['0.8.0', '0.8.1', '0.8.2', '0.8.3', '0.8.4', '0.8.5'].includes(packageVersion) && templateFitting.includes('const maximumEdgeDistance = 0.22')),
+      || (['0.8.0', '0.8.1', '0.8.2', '0.8.3', '0.8.4', '0.8.5', '0.8.6'].includes(packageVersion) && templateFitting.includes('const maximumEdgeDistance = 0.22')),
     'release preparation must invoke or preserve the v0.7.9 edge-preserving color implementation');
     assert.ok(templateFitting.includes('const maximumEdgeDistance = 0.22'),
       'release preparation must preserve contrast-aware foreground color interpolation');
@@ -162,12 +184,13 @@ export function runReleasePreflightTests() {
       'template color regressions must protect crisp face and line-art boundaries');
     assert.ok(firstPrepare.includes('edge-preserving template color sampling applied')
       || secondPrepare.includes('edge-preserving template color sampling applied')
-      || (['0.8.0', '0.8.1', '0.8.2', '0.8.3', '0.8.4', '0.8.5'].includes(packageVersion) && templateFitting.includes('const maximumEdgeDistance = 0.22')),
+      || (['0.8.0', '0.8.1', '0.8.2', '0.8.3', '0.8.4', '0.8.5', '0.8.6'].includes(packageVersion) && templateFitting.includes('const maximumEdgeDistance = 0.22')),
     'release preparation must invoke or preserve the v0.7.9 edge-preserving color implementation');
     assert.ok(templateFitting.includes('buildTemplateTextureAtlas')
       && (templateFitting.includes('genuine-camera-facing-per-triangle-uv-with-two-pixel-foreground-guard')
         || templateFitting.includes('aspect-preserving-camera-depth-buffer-seven-point-foreground-and-bidirectional-frontmost-check')
-        || templateFitting.includes('aspect-preserving-seven-point-depth-visibility-with-top-bottom-surface-fallback')),
+        || templateFitting.includes('aspect-preserving-seven-point-depth-visibility-with-top-bottom-surface-fallback')
+        || templateFitting.includes('pre-adjustment-photo-space-seven-point-depth-visibility-after-fit-studio-deformation')),
 
     'the optional proxy must retain camera-facing, foreground- and depth-guarded per-triangle UV projection');
     assert.ok(templateFitting.includes('estimateSilhouetteCenterX')
@@ -186,7 +209,8 @@ export function runReleasePreflightTests() {
     assert.ok(templateFitting.includes("const thumbShapes = ['left', 'right']"),
       'release preparation must preserve fused thumb volume construction');
     assert.ok(templateFitting.includes('aspect-preserving-camera-depth-buffer-seven-point-foreground-and-bidirectional-frontmost-check')
-      || templateFitting.includes('aspect-preserving-seven-point-depth-visibility-with-top-bottom-surface-fallback'),
+      || templateFitting.includes('aspect-preserving-seven-point-depth-visibility-with-top-bottom-surface-fallback')
+      || templateFitting.includes('pre-adjustment-photo-space-seven-point-depth-visibility-after-fit-studio-deformation'),
       'release preparation must preserve aspect-correct, seven-sample, bidirectional UV visibility');
     assert.ok(templateFitting.includes('tolerancePerSourcePixel') && templateFitting.includes('maximumSourceDistance'),
       'UV visibility must use source-pixel-aware depth tolerances and bounded sample lookup');
@@ -198,11 +222,11 @@ export function runReleasePreflightTests() {
     'the compact GLB must embed the UV atlas image and TEXCOORD_0 accessor');
     assert.ok(firstPrepare.includes('per-triangle multi-view UV photo atlas applied')
       || secondPrepare.includes('per-triangle multi-view UV photo atlas applied')
-      || (['0.8.1', '0.8.2', '0.8.3', '0.8.4', '0.8.5'].includes(packageVersion) && templateFitting.includes('buildTemplateTextureAtlas')),
+      || (['0.8.1', '0.8.2', '0.8.3', '0.8.4', '0.8.5', '0.8.6'].includes(packageVersion) && templateFitting.includes('buildTemplateTextureAtlas')),
     'release preparation must invoke or preserve the v0.8.0 UV atlas implementation');
     assert.ok(firstPrepare.includes('v0.8.1 mirrored sleeve depth separation')
       || secondPrepare.includes('v0.8.1 mirrored sleeve depth separation')
-      || (['0.8.1', '0.8.2', '0.8.3', '0.8.4', '0.8.5'].includes(packageVersion) && templateFitting.includes('armDepthCenterSeparation')),
+      || (['0.8.1', '0.8.2', '0.8.3', '0.8.4', '0.8.5', '0.8.6'].includes(packageVersion) && templateFitting.includes('armDepthCenterSeparation')),
     'release preparation must invoke or preserve the v0.8.1 appendage geometry implementation');
     const atlasTests = fs.readFileSync(path.join(temporaryRoot, 'tests/template-texture-atlas.test.js'), 'utf8');
     assert.ok(atlasTests.includes('occluded triangles must use the neutral fallback tile'),

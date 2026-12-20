@@ -328,5 +328,6 @@ if (version === '0.8.1') {
 if (version === '0.8.3') await import('./apply-v083.mjs');
 if (version === '0.8.4') await import('./apply-v084.mjs');
 if (version === '0.8.5') await import('./apply-v085.mjs');
+if (version === '0.8.6') await import('./apply-v086.mjs');
 updateAuditExtractionDocumentation();
 console.log(`✓ Audit preflight prepared: dynamic v${JSON.parse(read('package.json')).version} cache checks; part-aware, visible-surface, free-space, unified-template, edge-preserving colors, multi-view UV photo atlas, mirrored sleeve-depth separation, palm/thumb geometry, connected-side silhouette depth, measured limb volume, world-space SDF gradient orientation, and vertical-surface atlas fallback preserved when required.`);

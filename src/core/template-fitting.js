@@ -1099,9 +1099,12 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
   if (!mesh?.positions || !mesh?.normals || !mesh?.colors || !mesh?.indices
     || mesh.positions.length % 3 !== 0 || mesh.normals.length !== mesh.positions.length
     || mesh.colors.length !== mesh.positions.length || mesh.indices.length % 3 !== 0
+    || (mesh.photoProjectionPositions && mesh.photoProjectionPositions.length !== mesh.positions.length)
     || !Number.isFinite(targetHeight) || targetHeight <= 0) {
     throw new TypeError('UV atlas generation requires matching position, normal, color, and indexed triangle arrays.');
   }
+  const projectionPositions = mesh.photoProjectionPositions || mesh.positions;
+  const projectionMesh = { positions: projectionPositions, indices: mesh.indices };
   const views = (Array.isArray(inputViews) ? inputViews : []).filter((view) =>
     validView(view) && (view.pixels instanceof Uint8ClampedArray || view.pixels instanceof Uint8Array)
       && view.pixels.length === view.width * view.height * 4
@@ -1226,7 +1229,7 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
   // Each source camera gets one bounded orthographic z-buffer; no source image
   // or mesh data leaves the browser.
   const requestedDepthBufferSize = clamp(Math.floor(Number(options.depthBufferSize) || 512), 64, 768);
-  const depthBuffers = views.map((view) => buildTemplateViewDepthBuffer(mesh, view, targetHeight, requestedDepthBufferSize));
+  const depthBuffers = views.map((view) => buildTemplateViewDepthBuffer(projectionMesh, view, targetHeight, requestedDepthBufferSize));
   const remaps = Array.from({ length: views.length + 1 }, () => {
     const mapping = new Int32Array(sourceVertexCount);
     mapping.fill(-1);
@@ -1255,6 +1258,9 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
     const points = vertexIds.map((vertex) => [
       mesh.positions[vertex * 3], mesh.positions[vertex * 3 + 1], mesh.positions[vertex * 3 + 2]
     ]);
+    const photoPoints = vertexIds.map((vertex) => [
+      projectionPositions[vertex * 3], projectionPositions[vertex * 3 + 1], projectionPositions[vertex * 3 + 2]
+    ]);
     const ab = [points[1][0] - points[0][0], points[1][1] - points[0][1], points[1][2] - points[0][2]];
     const ac = [points[2][0] - points[0][0], points[2][1] - points[0][1], points[2][2] - points[0][2]];
     const faceNormal = [
@@ -1269,15 +1275,15 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
       && Math.abs(faceNormal[1]) >= horizontalNormalLength * 1.15;
     if (topBottomSurface) topBottomFallbackTriangleCount += 1;
     const centroid = [
-      (points[0][0] + points[1][0] + points[2][0]) / 3,
-      (points[0][1] + points[1][1] + points[2][1]) / 3,
-      (points[0][2] + points[1][2] + points[2][2]) / 3
+      (photoPoints[0][0] + photoPoints[1][0] + photoPoints[2][0]) / 3,
+      (photoPoints[0][1] + photoPoints[1][1] + photoPoints[2][1]) / 3,
+      (photoPoints[0][2] + photoPoints[1][2] + photoPoints[2][2]) / 3
     ];
     const midpoint = (a, b) => [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5];
     const visibilitySamples = [
-      points[0], points[1], points[2],
-      midpoint(points[0], points[1]), midpoint(points[1], points[2]),
-      midpoint(points[2], points[0]), centroid
+      photoPoints[0], photoPoints[1], photoPoints[2],
+      midpoint(photoPoints[0], photoPoints[1]), midpoint(photoPoints[1], photoPoints[2]),
+      midpoint(photoPoints[2], photoPoints[0]), centroid
     ];
     const candidates = [];
     if (normalLength > 1e-12 && !topBottomSurface) {
@@ -1317,7 +1323,7 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
       }
       if (rejected) continue;
       selectedView = candidate.viewIndex;
-      selectedProjections = points.map((point) => project(view, point));
+      selectedProjections = photoPoints.map((point) => project(view, point));
       break;
     }
     const remapIndex = selectedView >= 0 ? selectedView : views.length;
@@ -1372,7 +1378,8 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
       depthMissingSampleCount,
       maskRejectedSampleCount,
       visibilitySamplesPerTriangle: 7,
-      projection: 'aspect-preserving-seven-point-depth-visibility-with-top-bottom-surface-fallback'
+      projection: 'pre-adjustment-photo-space-seven-point-depth-visibility-after-fit-studio-deformation',
+      projectionCoordinateSpace: mesh.photoProjectionPositions ? 'pre-adjustment-measured-photo-space' : 'geometry-world-space'
     }
   };
 }
@@ -1420,12 +1427,12 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     scale('torsoWidth'), scale('skirtFlare'), scale('armThickness'), scale('legThickness'), scale('handSize'));
   const depthExpansion = Math.max(1, scale('headDepth'), scale('torsoDepth'),
     scale('armThickness'), scale('legThickness'), scale('handSize'));
-  const halfX = Math.max(0.36, dimensions.width * 0.5 * widthExpansion + 0.105);
-  const halfZ = Math.max(0.23, dimensions.depth * 0.5 * depthExpansion + 0.09);
+  const halfX = Math.max(0.36, dimensions.width * 0.5 + 0.105) * widthExpansion;
+  const halfZ = Math.max(0.23, dimensions.depth * 0.5 + 0.09) * depthExpansion;
   const halfY = targetHeight * 0.515;
-  const nx = clamp(Math.round(resolution * 0.90), 48, 116);
+  const nx = clamp(Math.round(resolution * 0.90 * widthExpansion), 48, 156);
   const ny = clamp(Math.round(resolution * 2.00), 96, 264);
-  const nz = clamp(Math.round(resolution * 0.66), 32, 86);
+  const nz = clamp(Math.round(resolution * 0.66 * depthExpansion), 32, 116);
   const dx = (2 * halfX) / (nx - 1);
   const dy = (2 * halfY) / (ny - 1);
   const dz = (2 * halfZ) / (nz - 1);
@@ -1814,11 +1821,145 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     normals[offset] /= length; normals[offset + 1] /= length; normals[offset + 2] /= length;
   }
 
+  // Fit Studio changes the surface in world space, but the photos still
+  // describe the unadjusted measured profile. Invert the exact local scale
+  // belonging to the nearest SDF contributor so colors and UVs remain in the
+  // original camera coordinate system after a shape correction.
+  const photoProjectionPositions = new Float32Array(positions.length);
+  const photoProjectionComponents = { core: 0, face: 0, arms: 0, legs: 0, hands: 0, thumbs: 0, shoes: 0 };
+  let photoProjectionMaxDisplacement = 0;
+  let photoProjectionDisplacementSum = 0;
+  let unmappedPhotoProjectionVertexCount = 0;
+  const considerPhotoPart = (best, part, distance, payload = {}) => {
+    const score = Math.abs(distance);
+    return Number.isFinite(score) && score < best.score ? { part, score, ...payload } : best;
+  };
+  const inverseScalePoint = (value, center, factor) => center + (value - center) / Math.max(1e-6, factor);
+  const faceBaseCenterZ = faceProfile.depthCenter + Math.max(0.035, faceProfile.depth * 0.62);
+  for (let vertex = 0; vertex < positions.length / 3; vertex += 1) {
+    const offset = vertex * 3;
+    const x = positions[offset], y = positions[offset + 1], z = positions[offset + 2];
+    const rawT = 0.5 - y / targetHeight;
+    const t = clamp(rawT, 0, 1);
+    const profile = profileAt(profiles, t);
+    const coreCenterZ = profile.depthCenter * coreDepthScale(t);
+    const coreWidthFactor = correctedCoreWidth(t) / Math.max(1e-6, coreScale(t));
+    const coreDepthFactor = correctedCoreDepth(t) / Math.max(1e-6, coreDepthScale(t));
+    const coreDistance = cappedEllipticalDistance(x, z, 0, coreCenterZ,
+      profile.width * correctedCoreWidth(t), profile.depth * correctedCoreDepth(t),
+      rawT, coreSection.start, coreSection.end);
+    let best = { part: 'core', score: Math.abs(coreDistance) };
+
+    for (const side of ['left', 'right']) {
+      const armTrack = tracks.arms[side];
+      const armT = clamp(t, armTrack.start, armTrack.end);
+      const armDepth = armDepthAt(profile, armT, side);
+      const armCenterX = sampleContourTrack(armTrack, armT, 'centerX');
+      const armAttach = 0.68 + 0.32 * smoothStep(0.245, 0.335, t);
+      const armRadiusX = Math.max(0.012, sampleContourTrack(armTrack, armT, 'radiusX') * armAttach * armThicknessScale);
+      const armDistance = cappedEllipticalDistance(x, z, armCenterX, armDepth.centerZ,
+        armRadiusX, armDepth.radiusZ, rawT, 0.245, 0.64);
+      const baseArmRadiusZ = armDepth.radiusZ / Math.max(1e-6, armThicknessScale);
+      const baseArmStagger = Math.min(targetHeight * 0.018, baseArmRadiusZ * 0.42);
+      const baseArmCenterZ = armDepth.baseCenterZ + (side === 'left' ? -1 : 1) * baseArmStagger;
+      best = considerPhotoPart(best, 'arms', armDistance, {
+        side, centerX: armCenterX, centerZ: armDepth.centerZ,
+        baseCenterZ: baseArmCenterZ, scale: armThicknessScale
+      });
+
+      const legTrack = tracks.legs[side];
+      const legT = clamp(t, legTrack.start, legTrack.end);
+      const legCenterBaseX = sampleContourTrack(legTrack, legT, 'centerX');
+      const legCenterX = legCenterBaseX
+        + (side === 'left' ? -legGapOffset : legGapOffset) * smoothStep(0.585, 0.72, t);
+      const legAttach = 0.62 + 0.38 * smoothStep(0.555, 0.645, t);
+      const legRadiusX = Math.max(0.014, sampleContourTrack(legTrack, legT, 'radiusX') * legAttach * legThicknessScale);
+      const legDepthTrack = tracks.legDepth;
+      const legDepthT = clamp(t, legDepthTrack.start, legDepthTrack.end);
+      const legSupport = sampleContourTrack(legDepthTrack, legDepthT, 'support');
+      const measuredLegRadiusZ = sampleContourTrack(legDepthTrack, legDepthT, 'radiusZ');
+      const legBaseRadiusZ = Math.max(0.020, Math.min(0.078,
+        profile.depth * 0.30 * (1 - legSupport) + measuredLegRadiusZ * legSupport));
+      const legRadiusZ = legBaseRadiusZ * legThicknessScale;
+      const legCenterZ = (side === 'left' ? -1 : 1) * Math.max(0.018, profile.depth * 0.17);
+      const legDistance = cappedEllipticalDistance(x, z, legCenterX, legCenterZ,
+        legRadiusX, legRadiusZ, rawT, 0.555, 0.998);
+      best = considerPhotoPart(best, 'legs', legDistance, {
+        side, centerX: legCenterX, baseCenterX: legCenterBaseX,
+        centerZ: legCenterZ, gap: legCenterX - legCenterBaseX, scale: legThicknessScale
+      });
+    }
+
+    const faceDistanceValue = ellipsoidDistance(x, y, z, faceCenter, faceRadii);
+    best = considerPhotoPart(best, 'face', faceDistanceValue);
+    for (let sideIndex = 0; sideIndex < handShapes.length; sideIndex += 1) {
+      const side = sideIndex === 0 ? 'left' : 'right';
+      const shape = handShapes[sideIndex];
+      const armTrack = tracks.arms[side];
+      const handDepth = armDepthAt(profileAt(profiles, armTrack.end), armTrack.end, side);
+      const baseArmRadiusZ = handDepth.radiusZ / Math.max(1e-6, armThicknessScale);
+      const baseStagger = Math.min(targetHeight * 0.018, baseArmRadiusZ * 0.42);
+      const baseCenterZ = handDepth.baseCenterZ + (side === 'left' ? -1 : 1) * baseStagger;
+      const basePalmDepth = clamp(baseArmRadiusZ * 0.90, targetHeight * 0.018, targetHeight * 0.031);
+      best = considerPhotoPart(best, 'hands', ellipsoidDistance(x, y, z, shape.center, shape.radii), {
+        side, centerX: shape.center[0], centerZ: shape.center[2], baseCenterZ,
+        scaleX: handSizeScale, scaleZ: shape.radii[2] / Math.max(1e-6, basePalmDepth)
+      });
+      const thumb = thumbShapes[sideIndex];
+      const baseThumbDepth = Math.max(targetHeight * 0.014, baseArmRadiusZ * 0.58);
+      best = considerPhotoPart(best, 'thumbs', ellipsoidDistance(x, y, z, thumb.center, thumb.radii), {
+        side, centerX: thumb.center[0], centerZ: thumb.center[2], baseCenterZ,
+        scaleX: handSizeScale, scaleZ: thumb.radii[2] / Math.max(1e-6, baseThumbDepth)
+      });
+      const shoe = shoeShapes[sideIndex];
+      best = considerPhotoPart(best, 'shoes', ellipsoidDistance(x, y, z, shoe.center, shoe.radii), {});
+    }
+
+    let photoX = x, photoZ = z;
+    if (best.part === 'core') {
+      photoX = inverseScalePoint(x, 0, coreWidthFactor);
+      photoZ = inverseScalePoint(z, coreCenterZ, coreDepthFactor);
+    } else if (best.part === 'face') {
+      photoX = inverseScalePoint(x, 0, scale('headWidth'));
+      photoZ = faceBaseCenterZ + (z - faceCenter[2]) / Math.max(1e-6, scale('headDepth'));
+    } else if (best.part === 'arms') {
+      photoX = inverseScalePoint(x, best.centerX, best.scale);
+      photoZ = inverseScalePoint(z, best.baseCenterZ, best.scale);
+    } else if (best.part === 'legs') {
+      photoX = best.baseCenterX + (x - best.centerX) / Math.max(1e-6, best.scale);
+      photoZ = inverseScalePoint(z, best.centerZ, best.scale);
+    } else if (best.part === 'hands' || best.part === 'thumbs') {
+      photoX = inverseScalePoint(x, best.centerX, best.scaleX);
+      photoZ = inverseScalePoint(z, best.baseCenterZ, best.scaleZ);
+    } else if (best.part !== 'shoes') {
+      unmappedPhotoProjectionVertexCount += 1;
+    }
+
+    const mapped = [photoX, y, photoZ];
+    for (let axis = 0; axis < 3; axis += 1) photoProjectionPositions[offset + axis] = mapped[axis];
+    photoProjectionComponents[best.part] += 1;
+    const displacement = Math.hypot(photoX - x, photoZ - z);
+    photoProjectionDisplacementSum += displacement;
+    photoProjectionMaxDisplacement = Math.max(photoProjectionMaxDisplacement, displacement);
+  }
+  const photoProjectionDiagnostics = {
+    coordinateSpace: 'pre-adjustment-measured-photo-space',
+    mappedVertexCount: positions.length / 3,
+    unmappedVertexCount: unmappedPhotoProjectionVertexCount,
+    maxDisplacement: photoProjectionMaxDisplacement,
+    meanDisplacement: photoProjectionDisplacementSum / Math.max(1, positions.length / 3),
+    componentCounts: photoProjectionComponents,
+    gridResolutionFollowsAdjustedEnvelope: true
+  };
+
+
   const diagnosticProfile = profileAt(profiles, 0.46);
   const leftArmDepth = armDepthAt(diagnosticProfile, 0.46, 'left');
   const rightArmDepth = armDepthAt(diagnosticProfile, 0.46, 'right');
   return {
     positions: new Float32Array(positions),
+    photoProjectionPositions,
+    photoProjectionDiagnostics,
     normals,
     indices: new Uint32Array(indices),
     appendageDiagnostics: {
@@ -1831,6 +1972,7 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
       handWristOverlap: 0.014
     },
     gridDimensions: [nx, ny, nz],
+    gridSpacing: [dx, dy, dz],
     activeCellCount,
     gridSampleCount: grid.length,
     boundaryCappedLoopCount: repaired.cappedLoopCount,
@@ -1864,15 +2006,16 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
   const surface = await buildSmoothUnionSurface({
     profiles, tracks, targetHeight, resolution, dimensions, shapeAdjustments, onProgress: options.onProgress
   });
-  const { positions, normals, indices } = surface;
+  const { positions, photoProjectionPositions, normals, indices } = surface;
   const vertexCount = positions.length / 3;
   const colors = new Float32Array(positions.length);
   let sampledColorVertexCount = 0;
   for (let vertex = 0; vertex < vertexCount; vertex += 1) {
     const offset = vertex * 3;
     const position = [positions[offset], positions[offset + 1], positions[offset + 2]];
+    const photoPosition = [photoProjectionPositions[offset], photoProjectionPositions[offset + 1], photoProjectionPositions[offset + 2]];
     const normal = [normals[offset], normals[offset + 1], normals[offset + 2]];
-    const sampled = sampleViewColor(views, position, normal, targetHeight);
+    const sampled = sampleViewColor(views, photoPosition, normal, targetHeight);
     const color = sampled || [0.62, 0.66, 0.72];
     colors[offset] = color[0]; colors[offset + 1] = color[1]; colors[offset + 2] = color[2];
     if (sampled) sampledColorVertexCount += 1;
@@ -1888,7 +2031,7 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
   }
   const topology = topologyDiagnostics(positions, indices);
   const colorCoverage = vertexCount ? sampledColorVertexCount / vertexCount : 0;
-  const textureProjection = buildTemplateTextureAtlas({ positions, normals, colors, indices }, views, targetHeight, {
+  const textureProjection = buildTemplateTextureAtlas({ positions, photoProjectionPositions, normals, colors, indices }, views, targetHeight, {
     depthBufferSize: resolution >= 112 ? 640 : 512
   });
   const exportPositions = textureProjection.positions;
@@ -1969,6 +2112,10 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         topBottomSurfaceFallbackTriangles: textureProjection.textureAtlasDiagnostics.topBottomFallbackTriangleCount,
         topBottomSurfaceFallback: 'axial-front-back-vertex-color',
         gradientOrientation: 'world-x-right-y-up-z-forward',
+        photoCoordinateRemap: surface.photoProjectionDiagnostics,
+        projectionCoordinateSpace: 'pre-adjustment-measured-photo-space',
+        adjustedGridEnvelope: surface.bounds,
+        gridSpacing: surface.gridSpacing,
         texturedTriangleCount: textureProjection.textureAtlasDiagnostics.texturedTriangleCount,
         texturedTriangleCoverage: textureProjection.textureAtlasDiagnostics.texturedTriangleCoverage,
         atlasDimensions: [textureProjection.textureAtlas.width, textureProjection.textureAtlas.height],
@@ -1989,6 +2136,7 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
       sideProfileDiagnostics: fitted.sideProfileDiagnostics,
       appendageDiagnostics: surface.appendageDiagnostics,
       shapeAdjustments: { ...shapeAdjustments },
+      photoCoordinateRemap: surface.photoProjectionDiagnostics,
       contourDiagnostics: {
         genuineCardinalViews: tracks.genuineCardinalViews,
         supportedArmSamples: tracks.supportedArmSamples,

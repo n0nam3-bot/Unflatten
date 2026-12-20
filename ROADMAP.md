@@ -14,7 +14,17 @@
 
 This document records implementation status. Move an item to **Completed** only after implementation is present, deterministic tests pass, and behavior is verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.8.5` — Template-guided is the selected browser-based development path with local Fit Studio corrections. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
+**Current application baseline:** `v0.8.6` — Template-guided is the selected browser-based development path with local Fit Studio corrections. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
+
+## Implemented — v0.8.6 photo-space-preserving Fit Studio deformation (maintained-character visual review pending)
+
+- [x] Keep adjusted geometry positions/normals separate from inverse-mapped original photo coordinates.
+- [x] Invert the nearest SDF contributor's local deformation for the core, face, arms, legs, hands, thumbs and shoes.
+- [x] Use original photo coordinates consistently for vertex-color sampling, UV projection, foreground checks and camera depth buffers.
+- [x] Scale horizontal grid counts with the adjusted envelope, within mobile/desktop caps sized for the full +35% range, so slider changes do not coarsen horizontal voxel spacing.
+- [x] Add regressions for the inverse coordinate stream, atlas mapping after deformation and stable grid dimensions.
+- [ ] Compare the maintained character from front, both sides, back and diagonal orbit views; verify face features, hems, wrists and sleeves stay registered after large positive/negative adjustments.
+- [ ] Refine part-specific measurements from occluding side-view silhouettes; the current four photos cannot uniquely reveal hidden torso/arm depth.
 
 ## Implemented — v0.8.5 local Fit Studio (bounded proxy corrections; visual review pending)
 

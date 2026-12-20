@@ -98,6 +98,19 @@ export async function runTextureAtlasTests() {
     'photo-textured faces must not multiply the source image by old vertex colors');
   assert.equal(result.textureAtlas.pixels.length, result.textureAtlas.width * result.textureAtlas.height * 4);
   assert.equal(result.textureAtlasDiagnostics.texturedTriangleCoverage, 1);
+  const photoSpaceAdjustedMesh = {
+    ...sourceMesh,
+    positions: new Float32Array(sourceMesh.positions.map((value, index) =>
+      index % 3 === 0 ? value + 0.025 : value)),
+    photoProjectionPositions: sourceMesh.positions
+  };
+  const photoSpaceAtlas = buildTemplateTextureAtlas(photoSpaceAdjustedMesh, views, 1.8);
+  assert.equal(photoSpaceAtlas.textureAtlasDiagnostics.texturedTriangleCount, 3,
+    'deformed surfaces must still project using their original photo-space coordinates');
+  assert.equal(photoSpaceAtlas.textureAtlasDiagnostics.projectionCoordinateSpace,
+    'pre-adjustment-measured-photo-space');
+  assert.ok(Math.abs(photoSpaceAtlas.positions[0] - photoSpaceAdjustedMesh.positions[0]) < 1e-8,
+    'UV generation must preserve the adjusted world-space mesh positions');
   const topBottomFace = {
     // The XZ footprint is broad while Y changes only slightly, so its face
     // normal is dominated by world Y despite retaining a small horizontal tilt.

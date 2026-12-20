@@ -1,7 +1,11 @@
-# Unflatten reconstruction pipeline — 0.8.5
+# Unflatten reconstruction pipeline — 0.8.6
 ## ZIP upload and audit persistence semantics
 
 The Upload job validates and extracts each direct-child ZIP into its isolated GitHub Actions workspace, then packages the expanded repository snapshot and manifest as a short-lived artifact. This is a temporary runner operation, not a commit to main. The Audit job restores that snapshot, applies release preparation, regenerates the file index, and runs the full test suite. Only after every audit check passes does the workflow remove processed ZIPs and commit the extracted/updated repository tree. Therefore, a successful Upload stage followed by a failed Audit stage leaves the ZIP in uploads/ and does not show its expanded source files in the repository. The correct recovery is to upload a repair ZIP or rerun the pipeline with all required source archives still present; do not assume runner-local extracted files persisted.
+
+## v0.8.6: inverse-mapped photo coordinates for fitted geometry
+
+The v0.8.5 Fit Studio changes dimensions in the implicit field. Sampling a photo from the resulting adjusted world position is incorrect because the source photograph still depicts the pre-adjustment silhouette. Keep the final positions and normals in adjusted world space, but calculate a photo-space position by inverting the nearest SDF contributor's local scale/offset. Core, face, arm, leg, hand, thumb and shoe regions each have an explicit inverse. Use this second coordinate stream for vertex-color sampling, per-triangle UV coordinates, foreground checks and the camera depth buffer. Use final world-space normals to choose which camera faces the triangle. The UV atlas must retain final world-space positions; only its camera lookup uses the inverse-mapped photo coordinates. Horizontal grid counts scale with the adjusted bounds, within device caps sized for the full +35% range, so voxel spacing stays consistent as slider settings change. This fixes coordinate correspondence only. Side-view overlap, hidden anatomy and the quality of the procedural shape priors remain unresolved. All processing stays in the browser.
 
 ## v0.8.5: local template Fit Studio
 
@@ -39,7 +43,7 @@ Vertex colors store one sample per vertex, so even a dense proxy cannot preserve
 
 Triangle corners receive UVs in the selected camera tile. Vertices are duplicated only when neighboring faces use different cameras, preserving UV seams without moving the source surface. Original vertex colors remain available for OBJ and fallback faces. Textured faces use neutral-white vertex colors so the atlas is not multiplied by previous low-resolution samples. The viewport uses an sRGB CanvasTexture; standard GLB uses Three.js texture export; compact GLB embeds a PNG image bufferView, texture/material, and `TEXCOORD_0` accessor. UV meshes bypass spatial clustering because clustering would invalidate photo assignments. OBJ remains vertex-color-only.
 
-Only genuine, non-mirrored source photos contribute. This improves texture detail, not geometry: it does not recognize anatomy, infer hidden concavities, fix head/hand proportions, or add a rig/skin weights. The default directional visual-hull path remains unchanged. A maintained-character browser export is required before accepting the visual result.
+Only genuine, non-mirrored source photos contribute. This improves texture detail, not geometry: it does not recognize anatomy, infer hidden concavities, fix head/hand proportions, or add a rig/skin weights. The older blocky directional visual-hull remains an optional coarse fallback; Template-guided is the selected browser development path. A maintained-character browser export is required before accepting the visual result.
 
 ## v0.7.9: edge-preserving source-photo color sampling
 
@@ -97,7 +101,7 @@ The v0.7.1 browser capture showed that twelve individually closed lofts still in
 
 A bounded anisotropic grid follows the mobile/desktop quality preset. The field is sampled in height slices, sign-changing cells are extracted with a consistent six-tetrahedron cube decomposition, and a shared edge-vertex cache preserves adjacency. Near-coincident zero crossings are spatially welded at a fraction of one grid cell; the regression then checks one connected component, zero boundary edges, zero non-manifold edges, and no degenerate triangles. Normal accumulation and the existing strongest-facing source-photo color projection run on the extracted surface.
 
-The field is based on profile measurements and front/back detached-run tracks, not a semantic skeleton. Its topology is not evidence that hidden anatomy or accurate facial detail has been recovered. The path remains opt-in, the production visual hull remains default, and visual validation against the maintained photos is required.
+The field is based on profile measurements and front/back detached-run tracks, not a semantic skeleton. Its topology is not evidence that hidden anatomy or accurate facial detail has been recovered. Template-guided is the selected development path, and the former blocky visual-hull is retained only as a coarse fallback; Template-guided is the selected development path, and visual validation against the maintained photos is required.
 
 ---
 
@@ -115,7 +119,7 @@ This remains an image-contour proxy. The run tracker does not recognize named an
 
 ## v0.7.0: template-guided component-profile proxy (experimental)
 
-The optional template path starts from a procedural component template rather than carving a single volume from the silhouettes. Each genuine photo is registered to a robust mid-body centerline. At evenly spaced normalized vertical positions, the fitter measures the central foreground run and the outer foreground extent. For each section, the horizontal half-width observed at azimuth theta is modeled as:
+The Template-guided path started from a procedural component template rather than carving a single volume from the silhouettes. Each genuine photo is registered to a robust mid-body centerline. At evenly spaced normalized vertical positions, the fitter measures the central foreground run and the outer foreground extent. For each section, the horizontal half-width observed at azimuth theta is modeled as:
 
 \[
 r(\theta)^2 = r_x^2\cos^2(\theta) + r_z^2\sin^2(\theta)
@@ -125,7 +129,7 @@ A bounded least-squares solve estimates independent front-width and side-depth r
 
 The profile is then used to generate separate closed loft shells for a head/hair envelope, neck, torso, lower-garment/hip envelope, left/right arms, and left/right legs. The arm/leg offsets and thicknesses are conservative procedural heuristics, not semantic detections. Source colors are projected from the strongest available camera-facing photo sample; the source photos remain in browser memory.
 
-This path is deliberately opt-in and outputs a low-complexity geometry proxy. It does not import a licensed pre-rigged mesh, create bones or skin weights, infer unseen anatomy, unwrap UVs, or guarantee that the overlapping component shells form a single watertight anatomical object. The existing v0.6.6 visual-hull/depth pipeline remains the default fallback. Synthetic regressions prove profile math and closed component shells only; maintained-character visual review is required before accepting proportions.
+This path was originally introduced as an experimental option and outputs a low-complexity geometry proxy. It does not import a licensed pre-rigged mesh, create bones or skin weights, infer unseen anatomy, unwrap UVs, or guarantee that the overlapping component shells form a single watertight anatomical object. The former v0.6.6 visual-hull/depth pipeline remains an optional coarse fallback; Template-guided is the selected development path. Synthetic regressions prove profile math and closed component shells only; maintained-character visual review is required before accepting proportions.
 
 ---
 
