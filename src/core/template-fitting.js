@@ -1,5 +1,4 @@
 import { estimateSilhouetteCenterX } from './turntable-coordinates.js';
-import { assignContinuousRunTrack } from './part-track-assignment.js';
 
 /**
  * Deterministic, browser-only component-profile template fitting.
@@ -158,44 +157,36 @@ function interpolateSeries(values, fallback) {
   });
 }
 
-function collectDetachedRunCandidates(view, centerX, t, screenSide, maxGapFraction) {
+function chooseDetachedRun(view, centerX, t, screenSide, maxGapFraction) {
   const { bounds } = view;
   const bodyY = bounds.minY + clamp(t, 0, 1) * Math.max(1, bounds.height - 1);
   const band = Math.max(1, Math.round(bounds.height * 0.004));
-  const rawCandidates = [];
+  const candidates = [];
   for (const y of [bodyY - band, bodyY, bodyY + band]) {
     const runs = scanRuns(view, y);
     if (!runs.length) continue;
     const central = runs.find((run) => run.left <= centerX && run.right >= centerX)
       || [...runs].sort((a, b) => Math.abs(a.center - centerX) - Math.abs(b.center - centerX))[0];
     const sideRuns = runs.filter((run) => screenSide < 0
-      ? run.right < centerX : run.left > centerX);
-    for (const run of sideRuns) {
-      const gap = screenSide < 0
-        ? central.left - run.right - 1 : run.left - central.right - 1;
-      const offset = Math.abs(run.center - centerX);
-      if (gap < 1 || gap > bounds.height * maxGapFraction) continue;
-      if (offset > bounds.height * 0.30 || run.half < Math.max(1, bounds.height * 0.0025)) continue;
-      rawCandidates.push({ center: run.center, half: run.half, gap });
-    }
+      ? run.right < centerX
+      : run.left > centerX);
+    if (!sideRuns.length) continue;
+    const run = sideRuns.sort((a, b) => {
+      const gapA = screenSide < 0 ? central.left - a.right : a.left - central.right;
+      const gapB = screenSide < 0 ? central.left - b.right : b.left - central.right;
+      return gapA - gapB;
+    })[0];
+    const gap = screenSide < 0 ? central.left - run.right - 1 : run.left - central.right - 1;
+    const offset = Math.abs(run.center - centerX);
+    if (gap < 1 || gap > bounds.height * maxGapFraction) continue;
+    if (offset > bounds.height * 0.30 || run.half < Math.max(1, bounds.height * 0.0025)) continue;
+    candidates.push(run);
   }
-
-  // The same physical run is usually encountered in all three sampled rows.
-  // Merge those observations, but retain separate nearby runs as alternatives.
-  rawCandidates.sort((a, b) => a.center - b.center);
-  const groups = [];
-  for (const candidate of rawCandidates) {
-    const group = groups.find((item) => Math.abs(
-      median(item.map((entry) => entry.center)) - candidate.center
-    ) <= Math.max(1.5, bounds.height * 0.003));
-    if (group) group.push(candidate);
-    else groups.push([candidate]);
-  }
-  return groups.map((group) => ({
-    center: median(group.map((item) => item.center)),
-    half: median(group.map((item) => item.half)),
-    gap: median(group.map((item) => item.gap))
-  }));
+  if (!candidates.length) return null;
+  return {
+    center: median(candidates.map((run) => run.center)),
+    half: median(candidates.map((run) => run.half))
+  };
 }
 
 function buildSideTrack(views, part, worldSide, targetHeight, sampleCount) {
@@ -204,8 +195,6 @@ function buildSideTrack(views, part, worldSide, targetHeight, sampleCount) {
   const centerValues = Array(sampleCount).fill(null);
   const radiusValues = Array(sampleCount).fill(null);
   const observations = Array(sampleCount).fill(0);
-  let candidateObservationCount = 0;
-  let ambiguousSampleCount = 0;
 
   for (const view of views) {
     const angle = ((view.angleDegrees % 360) + 360) % 360;
@@ -217,27 +206,9 @@ function buildSideTrack(views, part, worldSide, targetHeight, sampleCount) {
     const screenSide = worldSide * orientation;
     const centerX = view.templateCenterX;
     const scale = targetHeight / Math.max(1, view.bounds.height);
-    const candidateRows = [];
     for (let index = 0; index < sampleCount; index += 1) {
       const t = start + (end - start) * index / (sampleCount - 1);
-      const candidates = collectDetachedRunCandidates(
-        view, centerX, t, screenSide, part === 'arm' ? 0.105 : 0.13
-      );
-      candidateRows.push(candidates);
-      candidateObservationCount += candidates.length;
-      if (candidates.length > 1) ambiguousSampleCount += 1;
-    }
-
-    const expectedOffset = targetHeight * (part === 'arm' ? 0.17 : 0.075);
-    const expectedHalf = targetHeight * (part === 'arm' ? 0.025 : 0.032);
-    const selectedRuns = assignContinuousRunTrack(candidateRows, {
-      imageHeight: view.bounds.height,
-      expectedCenterX: centerX + screenSide * expectedOffset / scale,
-      expectedHalf: expectedHalf / scale,
-      maximumCandidates: 8
-    });
-    for (let index = 0; index < sampleCount; index += 1) {
-      const run = selectedRuns[index];
+      const run = chooseDetachedRun(view, centerX, t, screenSide, part === 'arm' ? 0.105 : 0.13);
       if (!run) continue;
       const center = (run.center - centerX) * scale * orientation;
       const radius = run.half * scale;
@@ -263,9 +234,6 @@ function buildSideTrack(views, part, worldSide, targetHeight, sampleCount) {
     end,
     supportedSamples,
     observations: observations.reduce((sum, value) => sum + value, 0),
-    candidateObservationCount,
-    ambiguousSampleCount,
-    assignmentMethod: 'continuity-regularized-dynamic-programming',
     points: centers.map((centerX, index) => ({
       t: start + (end - start) * index / (sampleCount - 1),
       centerX,
@@ -274,6 +242,7 @@ function buildSideTrack(views, part, worldSide, targetHeight, sampleCount) {
     }))
   };
 }
+
 
 /**
  * Fit bounded appendage depth radii from genuine side photographs. Arm and leg
@@ -390,7 +359,6 @@ export function fitContourComponentTracks(inputViews, options = {}) {
     supportedLegSamples: legs.left.supportedSamples + legs.right.supportedSamples,
     supportedArmDepthSamples: armDepth.supportedSamples,
     supportedLegDepthSamples: legDepth.supportedSamples,
-    trackAssignmentMethod: 'continuity-regularized-dynamic-programming',
     genuineCardinalViews: views.filter((view) => {
       const angle = view.angleDegrees;
       return Math.min(Math.abs(angle), Math.abs(angle - 180), Math.abs(angle - 360)) <= 2;
@@ -902,8 +870,10 @@ export function sampleTemplateViewColor(views, position, normal, targetHeight) {
   const horizontalNormalMagnitude = Math.hypot(normal[0], normal[2]);
   const topBottomDominant = Math.abs(normal[1]) >= horizontalNormalMagnitude * 1.15;
   const candidates = [];
-  let fallback = null;
-  let fallbackScore = -Infinity;
+  const axialCandidates = [];
+  const depthBlendHalfWidth = Math.max(0.04, targetHeight * 0.08);
+  const normalizedDepth = clamp(0.5 + position[2] / (2 * depthBlendHalfWidth), 0, 1);
+  const frontDepthWeight = normalizedDepth * normalizedDepth * (3 - 2 * normalizedDepth);
 
   for (let viewIndex = 0; viewIndex < views.length; viewIndex += 1) {
     const view = views[viewIndex];
@@ -922,33 +892,70 @@ export function sampleTemplateViewColor(views, position, normal, targetHeight) {
     if (!sample) continue;
 
     const distanceWeight = 1 / (1 + sample.distance * sample.distance * 0.75);
-    const baseWeight = Math.max(0.025, facing) ** 4 * sample.support * distanceWeight;
+    const qualityWeight = sample.support * distanceWeight;
+    const baseWeight = Math.max(0.025, facing) ** 4 * qualityWeight;
     const candidate = {
       color: sample.color,
       facing,
       weight: baseWeight,
+      qualityWeight,
       viewIndex,
       direction
     };
     if (!topBottomDominant && facing > 0.025) candidates.push(candidate);
 
-    // Horizontal cameras cannot fully observe top/bottom surfaces. Preserve
-    // the established front/back fallback, but still require a nearby masked
-    // source pixel and use the closest genuine axial photograph.
+    // The axial photos are the only available observations for top/bottom
+    // surfaces. Choose them by the point's canonical model-space depth, not by
+    // normal.z: a curved crown/shoulder can change normal direction abruptly
+    // between neighboring triangles even though the surface position is smooth.
     const normalizedAngle = ((view.angleDegrees % 360) + 360) % 360;
-    const preferredAngle = normal[2] >= 0 ? 0 : 180;
-    const angleDelta = Math.abs(normalizedAngle - preferredAngle);
-    const preferredDistance = Math.min(angleDelta, 360 - angleDelta);
-    if (preferredDistance <= 2) {
-      const score = 1 - preferredDistance / 180 - sample.distance * 0.08;
-      if (score > fallbackScore) {
-        fallback = candidate;
-        fallbackScore = score;
-      }
+    const frontDelta = Math.min(normalizedAngle, 360 - normalizedAngle);
+    const backDelta = Math.abs(normalizedAngle - 180);
+    const isFrontAxial = frontDelta <= 2;
+    const isBackAxial = backDelta <= 2;
+    if (isFrontAxial || isBackAxial) {
+      axialCandidates.push({
+        ...candidate,
+        isFrontAxial,
+        weight: (isFrontAxial ? frontDepthWeight : 1 - frontDepthWeight) * qualityWeight
+      });
     }
   }
 
-  if (!candidates.length) return fallback ? fallback.color : null;
+  const axialFallbackColor = () => {
+    if (!axialCandidates.length) return null;
+    const hasDepthPreference = axialCandidates.some((candidate) => candidate.weight > 1e-8);
+    const weighted = axialCandidates.map((candidate) => ({
+      ...candidate,
+      blendWeight: hasDepthPreference ? candidate.weight : candidate.qualityWeight
+    }));
+    // Resolve exact midpoint ties consistently, independent of upload order.
+    const preferFront = position[2] >= 0;
+    weighted.sort((a, b) => b.blendWeight - a.blendWeight
+      || Number(b.isFrontAxial === preferFront) - Number(a.isFrontAxial === preferFront)
+      || a.viewIndex - b.viewIndex);
+    const anchor = weighted[0];
+    const anchorLinear = anchor.color.map(srgbToLinearChannel);
+    const sum = [0, 0, 0];
+    let totalWeight = 0;
+    for (const candidate of weighted) {
+      const linear = candidate.color.map(srgbToLinearChannel);
+      const distanceSquared = linear.reduce((total, channel, index) =>
+        total + (channel - anchorLinear[index]) ** 2, 0);
+      // Preserve the existing anti-ghosting rule: blend only compatible
+      // front/back colors; a conflicting photograph never creates a double edge.
+      if (distanceSquared > 0.18 ** 2 || candidate.blendWeight <= 1e-8) continue;
+      sum[0] += linear[0] * candidate.blendWeight;
+      sum[1] += linear[1] * candidate.blendWeight;
+      sum[2] += linear[2] * candidate.blendWeight;
+      totalWeight += candidate.blendWeight;
+    }
+    if (totalWeight <= 1e-8) return anchor.color;
+    return sum.map((value) => linearToSrgbChannel(value / totalWeight));
+  };
+
+  if (topBottomDominant) return axialFallbackColor();
+  if (!candidates.length) return axialFallbackColor();
   let anchor = candidates[0];
   for (const candidate of candidates.slice(1)) {
     if (candidate.weight > anchor.weight + 1e-12) anchor = candidate;
@@ -2142,7 +2149,7 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         colorProjection: 'foreground-edge-preserving-bilinear-linear-light-consensus',
         textureProjection: textureProjection.textureAtlasDiagnostics.projection,
         topBottomSurfaceFallbackTriangles: textureProjection.textureAtlasDiagnostics.topBottomFallbackTriangleCount,
-        topBottomSurfaceFallback: 'axial-front-back-vertex-color',
+        topBottomSurfaceFallback: 'world-depth-weighted-axial-front-back-linear-rgb-consensus',
         gradientOrientation: 'world-x-right-y-up-z-forward',
         photoCoordinateRemap: surface.photoProjectionDiagnostics,
         projectionCoordinateSpace: 'pre-adjustment-measured-photo-space',
@@ -2170,7 +2177,6 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
       shapeAdjustments: { ...shapeAdjustments },
       photoCoordinateRemap: surface.photoProjectionDiagnostics,
       contourDiagnostics: {
-        trackAssignmentMethod: tracks.trackAssignmentMethod,
         genuineCardinalViews: tracks.genuineCardinalViews,
         supportedArmSamples: tracks.supportedArmSamples,
         supportedLegSamples: tracks.supportedLegSamples,

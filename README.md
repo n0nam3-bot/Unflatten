@@ -2,7 +2,7 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable directional mesh from reference photos locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current baseline: v0.8.7.** Template-guided is the selected browser-based development path, with local Fit Studio corrections. The older directional visual-hull method remains available only as a coarse, potentially blocky fallback; it is not the target model quality. Reconstruction and editing stay entirely in the browser, with no backend, hosted AI or paid service.
+> **Current baseline: v0.8.8.** Template-guided is the selected browser-based development path, with local Fit Studio corrections. The older directional visual-hull method remains available only as a coarse, potentially blocky fallback; it is not the target model quality. Reconstruction and editing stay entirely in the browser, with no backend, hosted AI or paid service.
 
 ## What it currently does
 
@@ -23,6 +23,7 @@
 - Keeps the unsuccessful v0.5.5 global ellipse and v0.5.6 head-only superellipse experiments disabled. Their synthetic results did not translate into acceptable proportions on the maintained character.
 - Converts the occupied volume to a smoothed triangle surface with marching tetrahedra and reports topology diagnostics. Smoothing reduces voxel stair-stepping; it does not create unobserved geometry.
 - Uses strongest-facing photo samples for vertex color, rejects conflicting colors, and preserves source sRGB for OBJ while converting at the Three.js/GLB boundary.
+- Stabilizes top/bottom-facing surface colors by smoothly weighting the genuine front/back photos across model depth and blending only compatible samples in linear RGB; it avoids crown/shoulder camera switches caused by rapidly changing surface normals.
 - Exports OBJ, compressed OBJ, full-precision GLB, compact GLB, and compact GLB gzip archives. The compact GLB uses `KHR_mesh_quantization`; gzip archives must be decompressed before import into software that does not accept gzip-wrapped models.
 - Processes photos in the browser; source images are never sent to a reconstruction server.
 

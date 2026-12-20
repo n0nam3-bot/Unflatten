@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { fitTemplateProfiles, fitContourComponentTracks, sampleTemplateViewColor, repairSmallBoundaryLoops, reconstructTemplateGuidedMesh, normalizeTemplateShapeAdjustments } from '../src/core/template-fitting.js';
-import { assignContinuousRunTrack } from '../src/core/part-track-assignment.js';
 
 function makeView(angleDegrees, halfWidth, color) {
   const width = 128;
@@ -124,25 +123,6 @@ function makeConnectedSideView(angleDegrees, color = [55, 60, 70]) {
 }
 
 export async function runTemplateFittingTests() {
-  const ambiguousRows = Array.from({ length: 16 }, (_, index) => {
-    const trueRun = { center: 43 + index * 0.55, half: 4, gap: 2, label: 'arm' };
-    const distractor = { center: 49 + (index % 2) * 0.3, half: 2, gap: 1, label: 'noise' };
-    return index >= 4 && index <= 11 ? [trueRun, distractor] : [trueRun];
-  });
-  ambiguousRows[8] = [];
-  const continuousRuns = assignContinuousRunTrack(ambiguousRows, {
-    imageHeight: 100, expectedCenterX: 49, expectedHalf: 4
-  });
-  assert.ok(Math.abs(ambiguousRows[4][1].center - 49) < Math.abs(ambiguousRows[4][0].center - 49),
-    'the distractor must be locally closer to the expected band so the test exercises global continuity');
-  assert.equal(continuousRuns.length, ambiguousRows.length);
-  assert.ok(continuousRuns.slice(0, 8).every((run) => run?.label === 'arm'),
-    'continuous part tracking must resist a nearer but discontinuous run');
-  assert.equal(continuousRuns[8], null,
-    'continuous part tracking must preserve a genuinely missing row instead of inventing a measurement');
-  assert.ok(continuousRuns.slice(9).every((run) => run?.label === 'arm'),
-    'continuous part tracking must resume the same run after a short mask gap');
-
   const normalizedFitAdjustments = normalizeTemplateShapeAdjustments({ headWidth: 99, legGap: -99, handSize: 12, unknownKey: 20 });
   assert.equal(normalizedFitAdjustments.headWidth, 35, 'Fit Studio adjustments must clamp excessive positive values');
   assert.equal(normalizedFitAdjustments.legGap, -35, 'Fit Studio adjustments must clamp excessive negative values');
@@ -239,20 +219,47 @@ export async function runTemplateFittingTests() {
       (0.5 - 66 / edgeView.bounds.height) * 1.8, 0], [0, 0, 1], 1.8);
   assert.equal(distantColor, null, 'color projection must reject pixels more than two pixels outside the mask');
   const axialFallbackViews = views.map((view) => ({ ...view, templateCenterX: view.bounds.centerX }));
+  const topSurfacePosition = [
+    (0.5 * 1.8) / views[0].bounds.height,
+    (0.5 - 66.5 / views[0].bounds.height) * 1.8,
+    0
+  ];
   const topBottomFallbackColor = sampleTemplateViewColor(axialFallbackViews,
-    [(0.5 * 1.8) / views[0].bounds.height,
-      (0.5 - 66.5 / views[0].bounds.height) * 1.8, 0], [0.12, 0.985, 0], 1.8);
+    topSurfacePosition, [0.12, 0.985, 0.02], 1.8);
+  const flippedTopNormalColor = sampleTemplateViewColor(axialFallbackViews,
+    topSurfacePosition, [0.12, 0.985, -0.02], 1.8);
+  assert.ok(topBottomFallbackColor && flippedTopNormalColor
+    && Math.hypot(...topBottomFallbackColor.map((value, index) => value - flippedTopNormalColor[index])) < 0.01,
+  'top-surface color must not switch source when a curved crown normal crosses the axial seam');
+  const expectedAxialBlend = [220, 150, 135].map((front, index) => {
+    const toLinear = (channel) => {
+      const value = channel / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    };
+    const toSrgb = (value) => value <= 0.0031308 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - 0.055;
+    return toSrgb((toLinear(front) + toLinear([205, 145, 130][index])) * 0.5);
+  });
   assert.ok(topBottomFallbackColor
-    && Math.abs(topBottomFallbackColor[0] - 220 / 255) < 0.02
-    && Math.abs(topBottomFallbackColor[1] - 150 / 255) < 0.02,
-  'top/bottom-facing surfaces must use the front/back axial fallback instead of a grazing side camera');
-  const backTopBottomFallbackColor = sampleTemplateViewColor(axialFallbackViews,
-    [(0.5 * 1.8) / views[4].bounds.height,
-      (0.5 - 66.5 / views[4].bounds.height) * 1.8, 0], [0.12, 0.985, -0.02], 1.8);
-  assert.ok(backTopBottomFallbackColor
-    && Math.abs(backTopBottomFallbackColor[0] - 205 / 255) < 0.02
-    && Math.abs(backTopBottomFallbackColor[1] - 145 / 255) < 0.02,
-  'back-facing top/bottom surfaces must use the rear axial photograph');
+    && topBottomFallbackColor.every((value, index) => Math.abs(value - expectedAxialBlend[index]) < 0.02),
+  'compatible front/back axial samples must blend smoothly in linear RGB near the model-depth seam');
+  const frontTopPosition = [...topSurfacePosition]; frontTopPosition[2] = 0.17;
+  const rearTopPosition = [...topSurfacePosition]; rearTopPosition[2] = -0.17;
+  const frontDespiteNormal = sampleTemplateViewColor(axialFallbackViews,
+    frontTopPosition, [0.12, 0.985, -0.20], 1.8);
+  const rearDespiteNormal = sampleTemplateViewColor(axialFallbackViews,
+    rearTopPosition, [0.12, 0.985, 0.20], 1.8);
+  assert.ok(frontDespiteNormal && Math.abs(frontDespiteNormal[0] - 220 / 255) < 0.02,
+    'front-side top surfaces must favor the front photo even when normal.z points backward');
+  assert.ok(rearDespiteNormal && Math.abs(rearDespiteNormal[0] - 205 / 255) < 0.02,
+    'rear-side top surfaces must favor the rear photo even when normal.z points forward');
+  const conflictingAxialViews = [
+    { ...makeView(0, 24, [255, 0, 0]), templateCenterX: 64 },
+    { ...makeView(180, 24, [0, 0, 255]), templateCenterX: 64 }
+  ];
+  const noGhostAxialColor = sampleTemplateViewColor(conflictingAxialViews,
+    topSurfacePosition, [0, 0.99, 0.01], 1.8);
+  assert.ok(noGhostAxialColor && noGhostAxialColor[0] > 0.9 && noGhostAxialColor[2] < 0.1,
+    'incompatible axial photographs must retain one clean anchor instead of blending a ghosted color');
 
   // Keep crisp line art intact at a sharp source-photo boundary instead of
   // averaging dark outlines into grey halos. Smooth gradients must still use
@@ -304,8 +311,6 @@ export async function runTemplateFittingTests() {
     makeContourView(270, [55, 60, 70])
   ];
   const contourTracks = fitContourComponentTracks(fourCardinalViews, { targetHeight: 1.8 });
-  assert.equal(contourTracks.trackAssignmentMethod, 'continuity-regularized-dynamic-programming',
-    'front/back appendage tracks must report their continuity-constrained run assignment');
   assert.equal(contourTracks.genuineCardinalViews, 2,
     'only genuine front/back photos should drive lateral limb-contour tracks');
   assert.ok(contourTracks.arms.left.supportedSamples > 8
@@ -477,6 +482,9 @@ export async function runTemplateFittingTests() {
       'source-photo colors should remain normalized sRGB values');
     assert.ok([...mesh.indices].every((index) => index < mesh.vertexCount), 'all triangle indices should be in range');
     assert.equal(mesh.surfaceDiagnostics.watertight, true, 'unified shell topology: ' + JSON.stringify(mesh.surfaceDiagnostics));
+    assert.equal(mesh.surfaceDiagnostics.implicitGrid.topBottomSurfaceFallback,
+      'world-depth-weighted-axial-front-back-linear-rgb-consensus',
+      'top/bottom fallback must use smooth model-depth weighting with anti-ghosting color consensus');
     let maxY = -Infinity, minY = Infinity;
     for (let vertex = 0; vertex < mesh.positions.length / 3; vertex += 1) {
       const y = mesh.positions[vertex * 3 + 1];

@@ -14,13 +14,21 @@
 
 This document records implementation status. Move an item to **Completed** only after implementation is present, deterministic tests pass, and behavior is verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.8.7` — Template-guided is the selected browser-based development path with local Fit Studio corrections and continuity-regularized front/back limb contour assignment. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
+**Current application baseline:** `v0.8.8` — Template-guided is the selected browser-based development path with local Fit Studio corrections and continuity-regularized front/back limb contour assignment. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
 
-## In progress — v0.8.7 release-preflight forward compatibility
+## Completed — v0.8.7 release-preflight forward compatibility
 
 - [x] Confirmed both v0.8.7 archives were validated and extracted by the Upload job; the earlier failure occurred later in Audit, before repository commit.
 - [x] Replace hard-coded v0.8.6 feature-preservation whitelists with semantic minimum-version checks for edge-preserving colors, the UV atlas, and sleeve geometry.
-- [ ] Verify the combined pending ZIP batch completes the full repository audit, commit, Pages artifact creation, and deployment.
+- [x] Verified the consolidated ZIP batch completed the repository audit, source commit, Pages artifact creation, and deployment (GitHub Actions run #125).
+
+## Implemented — v0.8.8 depth-continuous axial color fallback (synthetic regression added; maintained-character review pending)
+
+- [x] Replace the top/bottom surface camera switch based on `normal.z` with a smooth weight derived from canonical model-space Z position.
+- [x] Blend compatible front/back axial samples in linear RGB across the depth transition; retain one strongest consistent sample when source colors conflict.
+- [x] Keep foreground-only sampling, source-pixel distance limits, ordinary camera-facing multi-view consensus, UV atlas visibility guards, and mobile grid limits unchanged.
+- [x] Add regressions proving that normal sign changes do not switch crown colors, front/rear depth chooses the matching axial view, compatible colors blend smoothly, and conflicting views do not ghost.
+- [ ] Re-export the maintained character and review crown, shoulder tops, and other top/bottom-facing surfaces from overhead and oblique angles.
 
 ## Implemented — v0.8.7 continuity-regularized limb contour assignment (synthetic regression added; maintained-character review pending)
 
@@ -54,7 +62,7 @@ This document records implementation status. Move an item to **Completed** only 
 
 - [x] Correct the Y component of the SDF finite-difference gradient for the grid whose row index increases downward in world space.
 - [x] Keep upward/downward-dominant triangles off grazing horizontal-camera UV projection; preserve source vertex colors via the neutral atlas fallback.
-- [x] Select the front or back axial color source by the top/bottom surface normal's Z direction.
+- [x] Route top/bottom faces to the axial vertex-color fallback; v0.8.8 supersedes normal-Z camera switching with a continuous model-depth blend.
 - [x] Add regressions for outward top/bottom normals, top/bottom-facing color sampling, and top/bottom-dominant atlas fallback.
 - [ ] Re-export and inspect crown, shoulder/underarm joins, skirt underside, and lower legs from the maintained four-photo character; synthetic orientation tests are not visual acceptance.
 - [ ] Continue the larger geometry roadmap: semantic/part-aware fitting and a verified deformable humanoid template remain unresolved.

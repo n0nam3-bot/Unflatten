@@ -230,6 +230,10 @@ export function runReleasePreflightTests() {
     assert.ok(templateFitting.includes('tolerancePerSourcePixel') && templateFitting.includes('maximumSourceDistance'),
       'UV visibility must use source-pixel-aware depth tolerances and bounded sample lookup');
 
+    assert.ok(templateFitting.includes('world-depth-weighted-axial-front-back-linear-rgb-consensus')
+      && templateTests.includes('top-surface color must not switch source when a curved crown normal crosses the axial seam'),
+    'release preparation must preserve depth-continuous axial color selection and its crown seam regression');
+
     const meshExporters = fs.readFileSync(path.join(temporaryRoot, 'src/utils/mesh-exporters.js'), 'utf8');
     assert.ok(meshExporters.includes('attributes.TEXCOORD_0 = 3')
       && meshExporters.includes('baseColorTexture = { index: 0, texCoord: 0 }')
