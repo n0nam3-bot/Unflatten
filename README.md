@@ -2,7 +2,7 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable directional mesh from reference photos locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current baseline: v0.8.1.** The stable directional visual-hull reconstruction remains the default. The opt-in template-guided proxy now maps genuine source photos into a per-triangle UV atlas, preserving face, hair, and garment detail beyond vertex-color resolution. The atlas is exported in standard and compact GLB; OBJ remains vertex-color-only. Geometry remains the existing procedural smooth-union proxy, not a rigged or semantically reconstructed character. The atlas is synthetic-tested, while maintained-character visual review is still pending.
+> **Current baseline: v0.8.2.** The stable directional visual-hull reconstruction remains the default. The opt-in template-guided proxy now maps genuine source photos into a per-triangle UV atlas, preserving face, hair, and garment detail beyond vertex-color resolution. The atlas is exported in standard and compact GLB; OBJ remains vertex-color-only. Geometry remains the existing procedural smooth-union proxy, not a rigged or semantically reconstructed character. The atlas is synthetic-tested, while maintained-character visual review is still pending.
 
 ## What it currently does
 
@@ -27,6 +27,12 @@
 - Processes photos in the browser; source images are never sent to a reconstruction server.
 
 ## v0.7.0 template-guided component profiles (experimental)
+
+### v0.8.2 side-view registration and visibility-tested photo projection
+
+The v0.8.1 maintained-character orbit capture exposed profile drift around the face and arm placement. Template views now use the same widest-mid-body-foreground-run centerline estimator as the production turntable coordinate system instead of a centerline seeded from the full foreground bounding box. The fit reports each genuine camera's registered center and its offset from the mask-box midpoint, making framing offsets observable rather than silently folding them into the model.
+
+The optional template UV atlas now rasterizes the generated mesh into a bounded orthographic depth buffer for each genuine source camera. A triangle receives photo UVs only when its centroid and all three corners pass both the existing foreground guard and the frontmost-surface check. Occluded layers use the neutral fallback tile and retain vertex-color fallback data. This is a conservative photo-visibility gate, not photogrammetry or hidden-anatomy inference. The directional visual-hull method remains the default; browser-local processing, mobile grid limits, and the no-API architecture remain unchanged. Maintained-character visual acceptance is still pending.
 
 ### v0.8.1
 

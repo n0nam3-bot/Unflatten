@@ -1,3 +1,5 @@
+import { estimateSilhouetteCenterX } from './turntable-coordinates.js';
+
 /**
  * Deterministic, browser-only component-profile template fitting.
  *
@@ -44,22 +46,17 @@ function scanRuns(view, y) {
   return runs;
 }
 
-/** Register each view to a robust mid-body centerline rather than bbox center. */
+/**
+ * Use the same robust widest-mid-body-run origin as the production turntable
+ * coordinate system. A full silhouette bounding-box midpoint can land on a
+ * detached hand/hair extension and incorrectly select that run as the camera
+ * origin, shifting profile fitting, arm tracks, and photo projection together.
+ */
 function estimateViewCenterline(view) {
-  const { bounds } = view;
-  const rows = [];
-  const first = bounds.minY + bounds.height * 0.30;
-  const last = bounds.minY + bounds.height * 0.72;
-  const step = Math.max(1, Math.floor(bounds.height / 48));
-  const bboxCenter = Number.isFinite(bounds.centerX) ? bounds.centerX : (bounds.minX + bounds.maxX) * 0.5;
-  for (let y = first; y <= last; y += step) {
-    const runs = scanRuns(view, y);
-    if (!runs.length) continue;
-    const central = runs.find((run) => run.left <= bboxCenter && run.right >= bboxCenter)
-      || [...runs].sort((a, b) => Math.abs(a.center - bboxCenter) - Math.abs(b.center - bboxCenter))[0];
-    rows.push(central.center);
-  }
-  return median(rows.length ? rows : [bboxCenter]);
+  const center = estimateSilhouetteCenterX(view.mask, view.width, view.height, view.bounds);
+  if (Number.isFinite(center)) return center;
+  return Number.isFinite(view.bounds?.centerX)
+    ? view.bounds.centerX : (view.bounds.minX + view.bounds.maxX) * 0.5;
 }
 
 function measureAt(view, centerX, t) {
@@ -540,9 +537,23 @@ export function fitTemplateProfiles(inputViews, options = {}) {
     profiles[index].depthCenter = clamp((frontZ + backZ) * 0.5, -centerLimit, centerLimit);
     profiles[index].outerDepth = Math.max(profiles[index].outerDepth, Math.abs(backZ), Math.abs(frontZ));
   }
+  const centerlineDiagnostics = {
+    method: 'shared-widest-mid-body-foreground-run',
+    views: registered.map((view) => {
+      const boundsCenterX = Number.isFinite(view.bounds.centerX)
+        ? view.bounds.centerX : (view.bounds.minX + view.bounds.maxX) * 0.5;
+      return {
+        angleDegrees: view.angleDegrees,
+        centerX: view.templateCenterX,
+        boundsCenterX,
+        offsetFromBoundsCenter: view.templateCenterX - boundsCenterX
+      };
+    })
+  };
   const sideProfileDiagnostics = {
     supportedSections: sideProfileFit.supportedSections,
-    contributingViewCount: sideProfileFit.contributingViewCount
+    contributingViewCount: sideProfileFit.contributingViewCount,
+    centerlineDiagnostics
   };
 
   return {
@@ -936,6 +947,118 @@ function sampleViewColor(views, position, normal, targetHeight) {
 }
 
 /**
+ * Build an orthographic mesh depth buffer for one genuine source camera. The
+ * greatest camera-space depth is the frontmost mesh surface at a pixel. This
+ * is used only to choose a safe UV photo for the optional template proxy; it
+ * does not alter geometry, infer missing anatomy, or affect the default hull.
+ */
+function buildTemplateViewDepthBuffer(mesh, view, targetHeight, maximumSize = 256) {
+  const width = Math.max(32, Math.min(maximumSize, view.width));
+  const height = Math.max(32, Math.min(maximumSize, view.height));
+  const scaleX = width / view.width;
+  const scaleY = height / view.height;
+  const angle = view.angleDegrees * Math.PI / 180;
+  const cosine = Math.cos(angle);
+  const sine = Math.sin(angle);
+  const sourceScale = view.bounds.height / targetHeight;
+  const vertexCount = mesh.positions.length / 3;
+  const projectedX = new Float32Array(vertexCount);
+  const projectedY = new Float32Array(vertexCount);
+  const cameraDepth = new Float32Array(vertexCount);
+
+  for (let vertex = 0; vertex < vertexCount; vertex += 1) {
+    const offset = vertex * 3;
+    const x = mesh.positions[offset];
+    const y = mesh.positions[offset + 1];
+    const z = mesh.positions[offset + 2];
+    const sourceX = view.templateCenterX + (x * cosine + z * sine) * sourceScale;
+    const sourceY = view.bounds.minY + (0.5 - y / targetHeight) * view.bounds.height;
+    projectedX[vertex] = (sourceX + 0.5) * scaleX;
+    projectedY[vertex] = (sourceY + 0.5) * scaleY;
+    cameraDepth[vertex] = x * sine + z * cosine;
+  }
+
+  const depth = new Float32Array(width * height);
+  depth.fill(-Infinity);
+  for (let index = 0; index < mesh.indices.length; index += 3) {
+    const ia = mesh.indices[index];
+    const ib = mesh.indices[index + 1];
+    const ic = mesh.indices[index + 2];
+    if (ia >= vertexCount || ib >= vertexCount || ic >= vertexCount) continue;
+    const x0 = projectedX[ia], y0 = projectedY[ia];
+    const x1 = projectedX[ib], y1 = projectedY[ib];
+    const x2 = projectedX[ic], y2 = projectedY[ic];
+    const denominator = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+    if (!Number.isFinite(denominator) || Math.abs(denominator) < 1e-8) continue;
+
+    const minX = Math.max(0, Math.ceil(Math.min(x0, x1, x2) - 0.5));
+    const maxX = Math.min(width - 1, Math.floor(Math.max(x0, x1, x2) - 0.5));
+    const minY = Math.max(0, Math.ceil(Math.min(y0, y1, y2) - 0.5));
+    const maxY = Math.min(height - 1, Math.floor(Math.max(y0, y1, y2) - 0.5));
+    if (minX > maxX || minY > maxY) continue;
+
+    const inverseDenominator = 1 / denominator;
+    const d0 = cameraDepth[ia], d1 = cameraDepth[ib], d2 = cameraDepth[ic];
+    for (let py = minY; py <= maxY; py += 1) {
+      const sampleY = py + 0.5;
+      const rowOffset = py * width;
+      for (let px = minX; px <= maxX; px += 1) {
+        const sampleX = px + 0.5;
+        const w0 = ((y1 - y2) * (sampleX - x2) + (x2 - x1) * (sampleY - y2)) * inverseDenominator;
+        if (w0 < -1e-5) continue;
+        const w1 = ((y2 - y0) * (sampleX - x2) + (x0 - x2) * (sampleY - y2)) * inverseDenominator;
+        const w2 = 1 - w0 - w1;
+        if (w1 < -1e-5 || w2 < -1e-5) continue;
+        const sampleDepth = w0 * d0 + w1 * d1 + w2 * d2;
+        const pixel = rowOffset + px;
+        if (sampleDepth > depth[pixel]) depth[pixel] = sampleDepth;
+      }
+    }
+  }
+
+  return {
+    depth, width, height, scaleX, scaleY, cosine, sine,
+    tolerance: Math.max(0.012, targetHeight / 96 * 1.5)
+  };
+}
+
+/** Require a mesh point to agree with the frontmost depth at its projection. */
+function isTemplatePointFrontmost(buffer, view, position, targetHeight) {
+  const angle = view.angleDegrees * Math.PI / 180;
+  const cosine = Math.cos(angle);
+  const sine = Math.sin(angle);
+  const sourceScale = view.bounds.height / targetHeight;
+  const sourceX = view.templateCenterX + (position[0] * cosine + position[2] * sine) * sourceScale;
+  const sourceY = view.bounds.minY + (0.5 - position[1] / targetHeight) * view.bounds.height;
+  const px = Math.floor((sourceX + 0.5) * buffer.scaleX);
+  const py = Math.floor((sourceY + 0.5) * buffer.scaleY);
+  if (px < 0 || py < 0 || px >= buffer.width || py >= buffer.height) return false;
+
+  let nearestDistance = Infinity;
+  let frontDepth = -Infinity;
+  for (let dy = -1; dy <= 1; dy += 1) {
+    const y = py + dy;
+    if (y < 0 || y >= buffer.height) continue;
+    for (let dx = -1; dx <= 1; dx += 1) {
+      const x = px + dx;
+      if (x < 0 || x >= buffer.width) continue;
+      const value = buffer.depth[y * buffer.width + x];
+      if (!Number.isFinite(value)) continue;
+      const distance = dx * dx + dy * dy;
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        frontDepth = value;
+      } else if (distance === nearestDistance) {
+        frontDepth = Math.max(frontDepth, value);
+      }
+    }
+  }
+  if (!Number.isFinite(frontDepth)) return false;
+  const pointDepth = position[0] * sine + position[2] * cosine;
+  return pointDepth >= frontDepth - buffer.tolerance;
+}
+
+/**
  * Build a mask-guarded, per-triangle UV atlas from genuine source cameras.
  * Each triangle uses the strongest camera-facing photograph whose projected
  * centroid and all three corners remain within the two-pixel foreground guard.
@@ -1069,6 +1192,10 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
       throw new RangeError('UV atlas generation found an out-of-range triangle index.');
     }
   }
+  // The atlas now checks actual mesh visibility as well as silhouette containment.
+  // Each source camera gets one bounded orthographic z-buffer; no source image
+  // or mesh data leaves the browser.
+  const depthBuffers = views.map((view) => buildTemplateViewDepthBuffer(mesh, view, targetHeight));
   const remaps = Array.from({ length: views.length + 1 }, () => {
     const mapping = new Int32Array(sourceVertexCount);
     mapping.fill(-1);
@@ -1116,7 +1243,8 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
         const facing = faceNormal[0] * direction[0] + faceNormal[2] * direction[2];
         if (facing <= 0.035) continue;
         const centerProjection = project(view, centroid);
-        if (!isInsideGuard(nearestMaps[viewIndex], view, centerProjection)) continue;
+        if (!isInsideGuard(nearestMaps[viewIndex], view, centerProjection)
+          || !isTemplatePointFrontmost(depthBuffers[viewIndex], view, centroid, targetHeight)) continue;
         candidates.push({ viewIndex, score: facing ** 4 });
       }
     }
@@ -1127,7 +1255,8 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
     for (const candidate of candidates) {
       const view = views[candidate.viewIndex];
       const projected = points.map((point) => project(view, point));
-      if (!projected.every((point) => isInsideGuard(nearestMaps[candidate.viewIndex], view, point))) continue;
+      if (!projected.every((point, corner) => isInsideGuard(nearestMaps[candidate.viewIndex], view, point)
+        && isTemplatePointFrontmost(depthBuffers[candidate.viewIndex], view, points[corner], targetHeight))) continue;
       selectedView = candidate.viewIndex;
       selectedProjections = projected;
       break;
@@ -1175,7 +1304,7 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
       atlasWidth,
       atlasHeight,
       maskGuardPixels: maximumMaskGuard,
-      projection: 'genuine-camera-facing-per-triangle-uv-with-two-pixel-foreground-guard'
+      projection: 'genuine-camera-facing-per-triangle-uv-with-two-pixel-foreground-guard-and-frontmost-depth-buffer'
     }
   };
 }

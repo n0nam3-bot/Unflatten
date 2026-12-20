@@ -120,16 +120,10 @@ function updateAuditCore() {
   if (!entryIndexes.length) {
     throw new Error('Template depth-fit patch could not find the template-fitting public export audit entry.');
   }
-
-  // Older template migrations already inserted this row twice. Normalize all
-  // legacy/current copies into one canonical entry instead of assuming one
-  // unique match. This also makes the patch repeatable on the preserved main
-  // branch after an earlier Audit stage failed.
   const firstIndex = entryIndexes[0];
   const indent = lines[firstIndex].match(/^\s*/)[0];
   lines[firstIndex] = `${indent}['src/core/template-fitting.js', ['fitTemplateProfiles', 'fitContourComponentTracks', 'sampleTemplateViewColor', 'repairSmallBoundaryLoops', 'reconstructTemplateGuidedMesh']],`;
   for (const index of entryIndexes.slice(1).reverse()) lines.splice(index, 1);
-
   const remaining = lines.filter((line) => /^\s*\['src\/core\/template-fitting\.js',\s*\[/.test(line));
   if (remaining.length !== 1 || !remaining[0].includes('sampleTemplateViewColor') || !remaining[0].includes('repairSmallBoundaryLoops')) {
     throw new Error('Template depth-fit patch could not normalize the template-fitting public export audit.');
@@ -172,7 +166,6 @@ This improves the geometric placement of appendages, but does not provide a skel
       searchFrom = firstV073 + v073Heading.length;
     }
   }
-
   const v074Heading = '### v0.7.4 side-fitted limb depth and tiny-hole repair';
   const v075Section = `### v0.7.5 connected side-silhouette fitting and compact face envelope
 
@@ -201,7 +194,7 @@ function updateRoadmap() {
 - [x] Add regressions for sub-pixel sampling, background-color exclusion, distant-mask rejection, and closed synthetic topology.
 - [ ] Verify crown/hairline detail, face readability, sleeves, skirt hem, side silhouette, and rear appearance on the maintained four-photo character capture.
 - [ ] Replace vertex colors with a real multi-view texture atlas and part-aware UV projection; no UV coordinates are created by this release.
-- [ ] Replace the procedural proxy with a verified licensed deformable base mesh and skeletal rig when one is available.
+- [ ] Replace the procedural proxy with a verified licensed base mesh and skeletal rig when one is available.
 
 `;
   if (!source.includes('## Implemented — v0.7.3 foreground-safe color projection')) {
@@ -223,7 +216,6 @@ function updateRoadmap() {
   if (!source.includes('## Implemented — v0.7.4 side-fitted limb depth')) {
     source = replaceOnce(source, v073Marker, `${v074}${v073Marker}`, 'ROADMAP v0.7.3 marker');
   }
-
   const v074Marker = '## Implemented — v0.7.4 side-fitted limb depth and conservative boundary repair (synthetic validation passed; maintained-character review pending)';
   const v075Section = `## Implemented — v0.7.5 connected-side depth fitting and contained face proxy (synthetic regression passed; maintained-photo review pending)
 
@@ -242,7 +234,7 @@ function updateRoadmap() {
   }
   source = source.replace(
     '- [x] Derive shared anterior arm-depth centerlines and widths from genuine 90° / 270° side silhouettes, with camera-sign correction and bounded scaling.',
-    '- [x] Prototype detached-sleeve side-depth fitting; the maintained v0.7.4 capture showed zero support because its sleeve masks were connected, so v0.7.5 replaces it with full-row silhouette depth.'
+    '- [x] Prototype detached-sleeve side-depth fitting; the maintained v0.7.4 capture showed zero support because its sleeve masks were connected, so v0.7.5 replaces this with full-row silhouette depth.'
   );
   write(file, source);
 }
@@ -274,11 +266,22 @@ function updateHandoff() {
   }
   const faceInvariant = '- Keep the template face core shallow and mostly inside the measured head envelope; do not use a large forward-projecting ellipsoid as a substitute for facial landmarks or texture detail.';
   if (!source.includes(faceInvariant)) source = replaceOnce(source, newSideInvariant, `${newSideInvariant}\n${faceInvariant}`, 'compact face-envelope invariant');
-  const oldMap = '- `src/core/template-fitting.js` — opt-in height-profile, front/back lateral contours, side-fitted anterior arm depth, staggered legs, foreground-safe color projection, and conservative tiny-boundary repair.';
-  const updatedMap = '- `src/core/template-fitting.js` — opt-in height profiles, connected silhouette/depth contours, compact face-core geometry, foreground-edge-aware sampling, genuine-view per-triangle UV atlas projection with mask guards, and smooth-union surface extraction.';
-  const mapLine = source.split(/\r?\n/).find((line) => line.startsWith('- `src/core/template-fitting.js`'));
-  if (!mapLine) throw new Error('Could not find the template-fitting repository map entry.');
-  if (mapLine !== updatedMap) source = source.replace(mapLine, updatedMap);
+  const oldAtlasInvariant = '- For the opt-in template proxy, keep per-triangle photo UV assignment camera-facing and foreground guarded: the triangle centroid and all three corners must project within a genuine source view or its two-pixel foreground dilation. Duplicate vertices by source-view UV seam only; retain the original surface positions and normals, keep unsupported faces on a white atlas tile with original vertex colors, and do not let spatial clustering rewrite UV seams. This is a photo-projection heuristic, not a geometric occlusion test or anatomy estimator.';
+  const newAtlasInvariant = '- For the v0.8.2 opt-in template proxy, keep per-triangle photo UV assignment camera-facing and foreground guarded: the triangle centroid and all three corners must project within a genuine source view or its two-pixel foreground dilation, and each point must pass that camera\'s bounded orthographic mesh z-buffer frontmost-surface check. Use the greatest camera-space depth as frontmost; missing depth coverage fails closed. Duplicate vertices by source-view UV seam only; retain original positions/normals, place unsupported or occluded faces on the neutral atlas tile with original vertex colors, and never let export clustering rewrite UV seams. This is a conservative visibility gate for photo projection, not photogrammetry or an anatomy estimator.';
+  source = replaceOnce(source, oldAtlasInvariant, newAtlasInvariant, 'Handoff UV visibility invariant');
+  const oldCenterRule = '- Use one shared physical scale for front width and side depth: express horizontal world coordinates in units of half character height and project pixels with each view\'s half-height scale. Never normalize a front landmark by the front image half-width and a side landmark by the side image half-width before intersecting their rays. Register horizontal origin to the robust median center of the widest foreground run across mid-body rows, not the full bounding-box center, so asymmetric hair and arms do not shift the torso axis.';
+  const newCenterRule = `${oldCenterRule}\n- For all optional template profiles, arm/leg contour tracks, asymmetric side-profile measurements, and template UV projections, use the same shared widest-mid-body foreground-run registration implemented by estimateSilhouetteCenterX from turntable-coordinates.js. Do not seed this centerline from the full foreground bounding-box midpoint or select an arbitrary detached arm/hair run. Report each genuine view's registered center and bbox-center offset in template diagnostics.`;
+  source = replaceOnce(source, oldCenterRule, newCenterRule, 'Handoff shared template centerline rule');
+  const proxyPattern = /^- The v0\.8\.1 opt-in proxy includes a genuine-view, foreground-guarded UV photo atlas[^\n]*$/m;
+  if (proxyPattern.test(source)) {
+    source = source.replace(proxyPattern,
+      '- The v0.8.2 opt-in proxy includes a genuine-view UV photo atlas with foreground guards and per-camera frontmost-surface depth checks, plus shared mid-body profile registration and bounded appendage geometry. It remains a procedural proxy without semantic anatomy recognition, a licensed rigged base mesh, skin weights, finger articulation, or hidden-anatomy inference; maintain the stable visual-hull fallback until maintained-character comparison verifies centering, side/rear geometry, and texture visibility.');
+  }
+  const templateMap = source.split(/\r?\n/).find((line) => line.startsWith('- `src/core/template-fitting.js`'));
+  if (templateMap) {
+    source = source.replace(templateMap,
+      '- `src/core/template-fitting.js` — opt-in height profiles, shared mid-body view registration, connected silhouette/depth contours, compact face core, foreground- and depth-guarded per-triangle UV atlas projection, and smooth-union surface extraction.');
+  }
   write(file, source);
 }
 
@@ -311,7 +314,6 @@ Marching tetrahedra can leave tiny closed boundary loops when several samples la
   if (!source.includes('## v0.7.4: side-fitted appendage depth')) {
     source = replaceOnce(source, v073Marker, `${v074}${v073Marker}`, 'pipeline v0.7.3 marker');
   }
-
   const v074Marker = '## v0.7.4: side-fitted appendage depth and tiny boundary-loop repair';
   const v075Section = `## v0.7.5: connected side-silhouette depth and compact face envelope
 
@@ -335,4 +337,5 @@ updateReadme();
 updateRoadmap();
 updateHandoff();
 updatePipeline();
+if (VERSION === '0.8.2') await import('./apply-v082.mjs');
 console.log('✓ v0.7.5 connected-side silhouette depth, compact face-core geometry, and smooth joint falloff applied.');

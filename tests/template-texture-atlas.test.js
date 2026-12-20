@@ -83,21 +83,24 @@ export async function runTextureAtlasTests() {
     indices: new Uint32Array([0, 1, 2, 0, 1, 3, 0, 4, 2])
   };
   const result = buildTemplateTextureAtlas(sourceMesh, views, 1.8);
-  assert.equal(result.textureAtlasDiagnostics.texturedTriangleCount, 3,
-    'all camera-facing faces should receive source-photo UVs');
-  assert.equal(result.textureAtlasDiagnostics.fallbackTriangleCount, 0);
+  assert.equal(result.textureAtlasDiagnostics.texturedTriangleCount, 2,
+    'only camera-facing triangles that are also frontmost may receive source-photo UVs');
+  assert.equal(result.textureAtlasDiagnostics.fallbackTriangleCount, 1,
+    'a triangle that overlaps a nearer surface in the right-camera projection must use the neutral fallback tile');
   assert.equal(result.textureAtlas.viewCount, 4);
   assert.equal(result.indices.length, 9);
-  assert.equal(result.positions.length / 3, 7,
-    'same-camera vertices should be reused while shared vertices duplicate at a front/right UV seam');
+  assert.equal(result.positions.length / 3, 9,
+    'visible camera faces and the neutral fallback tile must retain separate UV-seam vertex copies');
   assert.equal(result.uvs.length, result.positions.length / 3 * 2,
     'UV attribute must contain exactly one pair per exported vertex, not per triangle corner');
   assert.ok([...result.uvs].every((value) => Number.isFinite(value) && value >= 0 && value <= 1),
     'all UV coordinates must be finite and remain inside the packed atlas');
-  assert.ok([...result.textureColors].every((value) => value === 1),
-    'photo-textured faces must not multiply the source image by old vertex colors');
+  assert.ok([...result.textureColors].some((value) => value === 1)
+    && [...result.textureColors].some((value) => value !== 1),
+  'photo-textured faces must use white multipliers while hidden fallback faces retain original sRGB vertex colors');
   assert.equal(result.textureAtlas.pixels.length, result.textureAtlas.width * result.textureAtlas.height * 4);
-  assert.equal(result.textureAtlasDiagnostics.texturedTriangleCoverage, 1);
+  assert.ok(Math.abs(result.textureAtlasDiagnostics.texturedTriangleCoverage - 2 / 3) < 1e-6,
+    'the atlas coverage must report only the two genuinely frontmost camera-facing triangles');
 
   const unsupported = buildTemplateTextureAtlas(sourceMesh,
     views.map((view) => ({ ...view, mask: new Uint8Array(view.mask.length) })), 1.8);
@@ -105,6 +108,27 @@ export async function runTextureAtlasTests() {
   assert.equal(unsupported.textureAtlasDiagnostics.fallbackTriangleCount, 3);
   assert.ok([...unsupported.textureColors].every((value, index) => value === unsupported.colors[index]),
     'fallback faces must retain original sRGB vertex colors');
+
+  // Two camera-facing layers overlap at exactly the same image coordinates.
+  // Foreground-mask containment alone accepts both; the z-buffer must keep
+  // the nearer triangle textured and send the hidden triangle to the safe tile.
+  const overlappingLayers = {
+    positions: new Float32Array([
+      -0.035, 0.055, 0.18, 0.000, -0.055, 0.18, 0.035, 0.055, 0.18,
+      -0.035, 0.055, -0.18, 0.000, -0.055, -0.18, 0.035, 0.055, -0.18
+    ]),
+    normals: new Float32Array([
+      0, 0, 1, 0, 0, 1, 0, 0, 1,
+      0, 0, 1, 0, 0, 1, 0, 0, 1
+    ]),
+    colors: new Float32Array(18).fill(0.5),
+    indices: new Uint32Array([0, 1, 2, 3, 4, 5])
+  };
+  const visibilityResult = buildTemplateTextureAtlas(overlappingLayers, [views[0]], 1.8);
+  assert.equal(visibilityResult.textureAtlasDiagnostics.texturedTriangleCount, 1,
+    'only the frontmost camera-facing layer may receive photo UVs');
+  assert.equal(visibilityResult.textureAtlasDiagnostics.fallbackTriangleCount, 1,
+    'occluded triangles must use the neutral fallback tile');
 
   const geometry = createBufferGeometry(result, fakeThree());
   assert.ok(geometry.attributes.uv, 'Three.js preview geometry must receive UV coordinates');

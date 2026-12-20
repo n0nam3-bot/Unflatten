@@ -366,7 +366,8 @@ function patchDocumentation() {
   roadmap = roadmap.replace(/^(\*\*Current application baseline:\*\* `v)\d+\.\d+\.\d+(`)/m, `$1${version}$2`);
   roadmap = roadmap.replace('## Experiment — v0.5.10 side-to-front wrap preview', '## Withdrawn — v0.5.10 side-to-front wrap preview');
   roadmap = roadmap.replace('## Upcoming — v0.6.0: part-aware shape reconstruction and global alignment', '## Next major target — globally regularized, part-aware 3D surface reconstruction');
-  if (!roadmap.includes('## Implemented — v0.6.2 guarded pair-local depth')) {
+  const hasGuardedPairDepthSection = /^## Implemented — v\d+\.\d+\.\d+ guarded pair-local depth\b/m.test(roadmap);
+  if (!hasGuardedPairDepthSection) {
     const section = `## Implemented — v${version} guarded pair-local depth (synthetic validation passed; maintained character review pending)
 
 - [x] Preserve the strict 3+ genuine-view fitter for shared landmark tracks and cross-view part-region identity.

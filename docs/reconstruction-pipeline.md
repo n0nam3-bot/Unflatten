@@ -1,7 +1,15 @@
-# Unflatten reconstruction pipeline — 0.8.1
+# Unflatten reconstruction pipeline — 0.8.2
 ## ZIP upload and audit persistence semantics
 
 The Upload job validates and extracts each direct-child ZIP into its isolated GitHub Actions workspace, then packages the expanded repository snapshot and manifest as a short-lived artifact. This is a temporary runner operation, not a commit to main. The Audit job restores that snapshot, applies release preparation, regenerates the file index, and runs the full test suite. Only after every audit check passes does the workflow remove processed ZIPs and commit the extracted/updated repository tree. Therefore, a successful Upload stage followed by a failed Audit stage leaves the ZIP in uploads/ and does not show its expanded source files in the repository. The correct recovery is to upload a repair ZIP or rerun the pipeline with all required source archives still present; do not assume runner-local extracted files persisted.
+
+## v0.8.2: shared side registration and frontmost-surface UV visibility
+
+The v0.8.1 maintained-character orbit screenshots showed that profile views could shift the face and appendage fit even when the source photos were correctly assigned. The template fitter had its own centerline routine: it seeded from the full foreground bounding-box midpoint and then selected the run nearest that point. When a detached arm or asymmetric hair extension moved the box midpoint, the fitter could use that unrelated run as the side-camera origin. v0.8.2 replaces that routine with the shared widest-mid-body-foreground-run estimator from the production turntable coordinate system. The model diagnostics retain each genuine view's chosen centerline and its offset from the foreground bounding-box midpoint.
+
+The UV atlas previously treated silhouette containment as sufficient evidence that a camera could texture a triangle. A projected point could therefore land on a foreground pixel belonging to a different, nearer body part. v0.8.2 builds a bounded orthographic z-buffer from the template mesh for each genuine source view and selects the greatest camera-space depth as frontmost. A triangle receives photo UVs only when its centroid and all corners pass both the existing two-pixel foreground guard and the depth visibility check. Missing depth coverage fails closed and hidden faces use the neutral fallback tile with original vertex colors. The depth buffer affects template texture assignment only; it does not move geometry, infer hidden surfaces, or change the default visual-hull reconstruction.
+
+Synthetic regressions cover adversarial side framing where a bounding-box midpoint falls on a detached arm, plus overlapping front/back mesh layers that occupy the same source pixels. The maintained four-photo browser export still needs visual review before this change can be considered accepted. All processing remains local, no new API or external inference service is introduced, and mobile grid limits remain unchanged.
 
 ## v0.8.1: side-view sleeve separation and fuller hand transition
 

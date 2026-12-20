@@ -144,6 +144,37 @@ export async function runTemplateFittingTests() {
   assert.ok(fitted.dimensions.width > fitted.dimensions.depth, 'front width should exceed side depth for the test subject');
   assert.ok(fitted.profiles.every((item) => item.width > 0 && item.depth > 0));
 
+  // A tall hair extension shifts the full mask bounding-box midpoint onto a
+  // detached narrow arm run. Registration must still select the widest
+  // mid-body foreground run (the torso), exactly as the production hull does.
+  const offsetSideView = makeView(90, 24, [150, 160, 175]);
+  offsetSideView.mask.fill(0);
+  const addFixtureRun = (y, left, right) => {
+    for (let x = left; x <= right; x += 1) offsetSideView.mask[y * offsetSideView.width + x] = 1;
+  };
+  for (let y = 14; y <= 45; y += 1) addFixtureRun(y, 80, 119);
+  for (let y = 46; y <= 115; y += 1) {
+    addFixtureRun(y, 50, 80);
+    addFixtureRun(y, 82, 90);
+  }
+  for (let y = 116; y <= 145; y += 1) addFixtureRun(y, 54, 74);
+  offsetSideView.bounds = {
+    minX: 50, maxX: 119, minY: 14, maxY: 145,
+    width: 70, height: 132, centerX: 84.5, centerY: 79.5,
+    halfWidth: 34.5, halfHeight: 65.5
+  };
+  const offsetFit = fitTemplateProfiles([
+    makeView(0, 24, [220, 150, 135]), offsetSideView,
+    makeView(180, 24, [205, 145, 130])
+  ], { targetHeight: 1.8, profileSamples: 36 });
+  const sideRegistration = offsetFit.sideProfileDiagnostics.centerlineDiagnostics;
+  const registeredSide = sideRegistration.views.find((view) => view.angleDegrees === 90);
+  assert.equal(sideRegistration.method, 'shared-widest-mid-body-foreground-run');
+  assert.ok(Math.abs(registeredSide.centerX - 65) < 0.6,
+    'side registration must use the torso run instead of the bbox-centred detached arm');
+  assert.ok(Math.abs(registeredSide.offsetFromBoundsCenter) > 15,
+    'the registered torso origin must remain distinct from an intentionally biased mask bounding-box midpoint');
+
   // Foreground-only sub-pixel projection should interpolate colors smoothly
   // without importing transparent/background taps at a silhouette boundary.
   const gradientView = { ...views[0], templateCenterX: 64,

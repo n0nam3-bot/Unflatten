@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.8.1';
-import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.8.1';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.8.1';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.8.1';
-import { createBufferGeometry, createTextureAtlasTexture, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.8.1';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.8.2';
+import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.8.2';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.8.2';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.8.2';
+import { createBufferGeometry, createTextureAtlasTexture, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.8.2';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -18,7 +18,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.8.1';
+} from '../utils/photo-collection.js?v=0.8.2';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -167,6 +167,10 @@ function showMesh(mesh) {
       const topology = mesh.surfaceDiagnostics || {};
       const colorCoverage = Math.round((topology.colorCoverage || 0) * 100);
       const atlasCoverage = Math.round((mesh.textureAtlasDiagnostics?.texturedTriangleCoverage || 0) * 100);
+      const registration = mesh.templateFit.sideProfileDiagnostics?.centerlineDiagnostics;
+      const registrationText = registration?.views?.map((view) =>
+        Math.round(view.angleDegrees) + '° x' + view.centerX.toFixed(1) + ' Δ' + view.offsetFromBoundsCenter.toFixed(1)
+      ).join(' / ') || 'unavailable';
       const topologyText = topology.watertight
         ? 'watertight manifold'
         : (topology.boundaryEdgeCount || 0) + ' open / '
@@ -184,6 +188,7 @@ function showMesh(mesh) {
         + (mesh.templateFit.isUnifiedSurface ? 'one connected component' : 'multiple components') + ' · '
         + topologyText + ' · capped tiny loops ' + repairedLoops + ' · '
         + 'color coverage ' + colorCoverage + '% · UV photo atlas ' + atlasCoverage + '% faces · '
+        + 'mid-body centers ' + registrationText + ' · frontmost texture visibility · '
         + mesh.vertexCount.toLocaleString() + ' vertices';
     }
   }
