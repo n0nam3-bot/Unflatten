@@ -1,4 +1,8 @@
-# Unflatten reconstruction pipeline — 0.8.6
+# Unflatten reconstruction pipeline — 0.8.7
+## v0.8.7: continuity-regularized part contour assignment
+
+Front/back limb measurements can contain multiple detached foreground runs at the same height. Selecting the nearest run independently at every row can switch between a sleeve, hand, stray hair, or another nearby fragment. v0.8.7 keeps the plausible candidates and uses a bounded dynamic-programming path to favor a consistent centerline, thickness, and gap from the central torso run. Short missing rows remain missing and are interpolated only after path selection. The method improves geometric track consistency but does not label pixels semantically or guarantee anatomical identity. Genuine side views still contribute unsigned depth magnitude only; they do not determine named near/far limbs. The unified SDF, Fit Studio inverse photo coordinates, foreground masks, multi-view UV visibility checks, mobile grid limits, and zero-API browser processing remain unchanged.
+
 ## ZIP upload and audit persistence semantics
 
 The Upload job validates and extracts each direct-child ZIP into its isolated GitHub Actions workspace, then packages the expanded repository snapshot and manifest as a short-lived artifact. This is a temporary runner operation, not a commit to main. The Audit job restores that snapshot, applies release preparation, regenerates the file index, and runs the full test suite. Only after every audit check passes does the workflow remove processed ZIPs and commit the extracted/updated repository tree. Therefore, a successful Upload stage followed by a failed Audit stage leaves the ZIP in uploads/ and does not show its expanded source files in the repository. The correct recovery is to upload a repair ZIP or rerun the pipeline with all required source archives still present; do not assume runner-local extracted files persisted.

@@ -27,7 +27,7 @@ function updateSelector() {
   source = source.replace(panels, (panel) => {
     count += 1;
     if (count > 1) return '';
-    const copy = '<p>Template mode fits a procedural unified surface and projects genuine-view photos into a UV atlas. It remains experimental; the stable visual hull stays the default. The atlas does not infer hidden anatomy or create a rig.</p>';
+    const copy = '<p>Template-guided is the active browser development path. The older blocky visual-hull remains available only as a coarse fallback, not the target model quality. This procedural surface and its photo atlas are still experimental; they do not infer hidden anatomy or create a rig.</p>';
     if (panel.includes(copy)) return panel;
     const updated = panel.replace(/<p>[\s\S]*?<\/p>/, copy);
     if (updated === panel) throw new Error('Reconstruction selector is missing its guidance paragraph.');

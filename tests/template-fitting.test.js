@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { fitTemplateProfiles, fitContourComponentTracks, sampleTemplateViewColor, repairSmallBoundaryLoops, reconstructTemplateGuidedMesh, normalizeTemplateShapeAdjustments } from '../src/core/template-fitting.js';
+import { assignContinuousRunTrack } from '../src/core/part-track-assignment.js';
 
 function makeView(angleDegrees, halfWidth, color) {
   const width = 128;
@@ -123,6 +124,25 @@ function makeConnectedSideView(angleDegrees, color = [55, 60, 70]) {
 }
 
 export async function runTemplateFittingTests() {
+  const ambiguousRows = Array.from({ length: 16 }, (_, index) => {
+    const trueRun = { center: 43 + index * 0.55, half: 4, gap: 2, label: 'arm' };
+    const distractor = { center: 49 + (index % 2) * 0.3, half: 2, gap: 1, label: 'noise' };
+    return index >= 4 && index <= 11 ? [trueRun, distractor] : [trueRun];
+  });
+  ambiguousRows[8] = [];
+  const continuousRuns = assignContinuousRunTrack(ambiguousRows, {
+    imageHeight: 100, expectedCenterX: 49, expectedHalf: 4
+  });
+  assert.ok(Math.abs(ambiguousRows[4][1].center - 49) < Math.abs(ambiguousRows[4][0].center - 49),
+    'the distractor must be locally closer to the expected band so the test exercises global continuity');
+  assert.equal(continuousRuns.length, ambiguousRows.length);
+  assert.ok(continuousRuns.slice(0, 8).every((run) => run?.label === 'arm'),
+    'continuous part tracking must resist a nearer but discontinuous run');
+  assert.equal(continuousRuns[8], null,
+    'continuous part tracking must preserve a genuinely missing row instead of inventing a measurement');
+  assert.ok(continuousRuns.slice(9).every((run) => run?.label === 'arm'),
+    'continuous part tracking must resume the same run after a short mask gap');
+
   const normalizedFitAdjustments = normalizeTemplateShapeAdjustments({ headWidth: 99, legGap: -99, handSize: 12, unknownKey: 20 });
   assert.equal(normalizedFitAdjustments.headWidth, 35, 'Fit Studio adjustments must clamp excessive positive values');
   assert.equal(normalizedFitAdjustments.legGap, -35, 'Fit Studio adjustments must clamp excessive negative values');
@@ -284,6 +304,8 @@ export async function runTemplateFittingTests() {
     makeContourView(270, [55, 60, 70])
   ];
   const contourTracks = fitContourComponentTracks(fourCardinalViews, { targetHeight: 1.8 });
+  assert.equal(contourTracks.trackAssignmentMethod, 'continuity-regularized-dynamic-programming',
+    'front/back appendage tracks must report their continuity-constrained run assignment');
   assert.equal(contourTracks.genuineCardinalViews, 2,
     'only genuine front/back photos should drive lateral limb-contour tracks');
   assert.ok(contourTracks.arms.left.supportedSamples > 8

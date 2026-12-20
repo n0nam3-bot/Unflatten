@@ -14,7 +14,22 @@
 
 This document records implementation status. Move an item to **Completed** only after implementation is present, deterministic tests pass, and behavior is verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.8.6` — Template-guided is the selected browser-based development path with local Fit Studio corrections. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
+**Current application baseline:** `v0.8.7` — Template-guided is the selected browser-based development path with local Fit Studio corrections and continuity-regularized front/back limb contour assignment. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
+
+## In progress — v0.8.7 release-preflight forward compatibility
+
+- [x] Confirmed both v0.8.7 archives were validated and extracted by the Upload job; the earlier failure occurred later in Audit, before repository commit.
+- [x] Replace hard-coded v0.8.6 feature-preservation whitelists with semantic minimum-version checks for edge-preserving colors, the UV atlas, and sleeve geometry.
+- [ ] Verify the combined pending ZIP batch completes the full repository audit, commit, Pages artifact creation, and deployment.
+
+## Implemented — v0.8.7 continuity-regularized limb contour assignment (synthetic regression added; maintained-character review pending)
+
+- [x] Retain all plausible detached front/back silhouette runs at each sampled height instead of greedily taking the nearest run independently.
+- [x] Assign each arm and leg contour through a bounded dynamic-programming path that penalizes abrupt center, thickness, and torso-gap changes.
+- [x] Allow missing mask rows without forcing a switch to an unrelated foreground fragment; interpolate only after the selected observations are collected.
+- [x] Keep front/back views as the only source of bilateral limb identity; side views continue to constrain unsigned depth only.
+- [x] Add regressions for competing nearby runs, a short missing-row gap, and integration into the template contour fitter.
+- [ ] Re-export the maintained character and inspect arm/sleeve paths, wrists, hands, legs, and skirt transitions from front, back, and diagonal views. Synthetic tracking tests do not prove the selected runs correspond to anatomy in every illustration.
 
 ## Implemented — v0.8.6 photo-space-preserving Fit Studio deformation (maintained-character visual review pending)
 

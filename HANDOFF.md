@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.8.6 · **Current development path:** Template-guided unified surface with local Fit Studio, inverse-mapped photo coordinates, and guarded multi-view UV projection. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The older blocky visual-hull is only a coarse optional fallback and is not the target output.
+> **Application baseline:** v0.8.7 · **Current development path:** Template-guided unified surface with local Fit Studio, inverse-mapped photo coordinates, guarded multi-view UV projection, and continuity-regularized front/back limb contour tracks. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The older blocky visual-hull is only a coarse optional fallback and is not the target output.
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages.
 
 ## Required reading order
@@ -16,10 +16,12 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - The v0.8.4 template mesher must convert the downward-increasing voxel-row derivative into a world-space upward Y gradient before orienting triangles. UV photo assignment is limited to horizon-facing faces; top/bottom-dominant surfaces use the front/back axial vertex-color fallback. These changes address visible winding and texture-projection artifacts, not semantic anatomy, missing-camera geometry, or unobserved detail.
 - v0.8.5 adds a local Fit Studio to the opt-in proxy with bounded head, shoulder, torso, sleeve, skirt, hand and leg corrections. Each slider applies a smooth height-localized deformation and rebuilds the same implicit surface before photo color/UV projection; values are included in mesh diagnostics. The editor is deterministic and user-directed, not AI or semantic anatomy recovery. The older blocky directional visual-hull remains available as a coarse legacy fallback, not the target model quality.
 - v0.8.6 Fit Studio deformations must retain two coordinate streams: adjusted world positions/normals for the exported mesh, and inverse-mapped pre-adjustment measured photo positions for vertex colors, UV coordinates, foreground guards and camera depth buffers. Choose the inverse using the nearest contributing SDF region (core, face, arms, legs, hands, thumbs or shoes). The implicit grid reserves the complete ±35% adjustment envelope so its voxel spacing does not vary when a control moves. Never project an adjusted world position directly into the unchanged source photo. This preserves texture correspondence; it does not solve occlusion ambiguity, semantic anatomy, or missing views.
+- v0.8.7 front/back limb contour fitting gathers all plausible detached runs at each height and assigns one height-continuous path with bounded center, thickness, and torso-gap changes. This reduces run switching when nearby foreground fragments compete; it is geometric trajectory regularization, not semantic body-part recognition. Side views still constrain unsigned depth only.
 - Photos and masks remain in memory in the browser and are never transmitted by the reconstruction pipeline. Preserve mobile controls, accessible errors/progress, and device-aware CPU/memory use.
 - Preserve GitHub Pages compatibility: native HTML/CSS/JavaScript ES modules, no build tool or required local installation. Three.js is a pinned ESM dependency used for display/export, not reconstruction.
 - The 96³ mobile / 128³ desktop volume and 480 / 512 image-mask presets are bounded performance settings. Do not increase mobile memory without testing.
 - The maintainer-owned `/temp/` evidence folder is excluded from the source index and app audit. Never ship its screenshots or marked comparisons as runtime app assets.
+- Release-preflight feature-preservation checks must compare `package.json` versions against the version where each capability was introduced; do not maintain fixed patch-version allowlists that reject later releases carrying the same audited feature.
 
 ## View registration and reconstruction rules
 
@@ -49,20 +51,21 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 
 - `src/core/reconstructor.js` — legacy blocky directional visual-hull fallback and guarded observed-depth reconstruction.
 - `src/core/template-fitting.js` — opt-in height profiles, shared mid-body view registration, connected silhouette/depth contours, compact face core, foreground- and depth-guarded per-triangle UV atlas projection, and smooth-union surface extraction.
+- `src/core/part-track-assignment.js` — dynamic-programming assignment of competing foreground runs to continuous limb tracks.
 - `src/core/turntable-coordinates.js` — shared height-normalized projection and mid-body centerline estimator.
 - `src/core/turntable-depth.js`, `src/core/surface-refinement.js` — validated sparse depth and local graph-regularized surface fitting.
 - `src/utils/image-processing.js` — automatic edge-connected foreground extraction and editable mask handling.
 - `src/utils/mesh-exporters.js` — OBJ/GLB, compact quantized GLB, atlas embedding, and safe export optimization.
 - `tests/` — deterministic geometry, registration, texture, export, topology, and release-preflight regressions.
-- `scripts/prepare-audit.mjs`, `scripts/apply-v048.mjs`, `scripts/apply-template-quality.mjs`, `scripts/apply-v082.mjs`, `scripts/apply-v083.mjs`, `scripts/apply-v084.mjs`, `scripts/apply-v085.mjs` — repeatable audit preparation and versioned migrations.
+- `scripts/prepare-audit.mjs`, `scripts/apply-v048.mjs`, `scripts/apply-template-quality.mjs`, `scripts/apply-v082.mjs`, `scripts/apply-v083.mjs`, `scripts/apply-v084.mjs`, `scripts/apply-v085.mjs`, `scripts/apply-v087.mjs` — repeatable audit preparation and versioned migrations.
 
 ## ZIP-only delivery protocol
 
-The maintainer uses GitHub Mobile/Web rather than a local code editor or terminal. Deliver one ZIP containing only new/modified files, with exact repository-relative paths at the archive root and no enclosing folder. Use a URL-safe versioned filename such as `v0.8.3-portrait-uv-visibility.zip`. Upload it directly to `/uploads/` on `main`. The four-job pipeline validates/extracts it, audits and commits the source, builds the Pages artifact, then deploys it. Never ask the maintainer to paste source or manually edit code.
+The maintainer uses GitHub Mobile/Web rather than a local code editor or terminal. Deliver one ZIP containing only new/modified files, with exact repository-relative paths at the archive root and no enclosing folder. Use a URL-safe versioned filename such as `v0.8.7-continuous-part-tracks.zip`. Upload it directly to `/uploads/` on `main`. The four-job pipeline validates/extracts it, audits and commits the source, builds the Pages artifact, then deploys it. Never ask the maintainer to paste source or manually edit code.
 
 ## FILES TO DELETE
 
-- None in v0.8.6. Retired experiments remain isolated because their files/tests are still referenced by the audit; no path is safe to delete in this release.
+- None in v0.8.7. Retired experiments remain isolated because their files/tests are still referenced by the audit; no path is safe to delete in this release.
 
 ## Required close-out
 

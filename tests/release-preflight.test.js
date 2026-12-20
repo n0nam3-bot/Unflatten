@@ -7,6 +7,21 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+function isVersionAtLeast(current, minimum) {
+  const parse = (value) => {
+    const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(value));
+    return match ? match.slice(1).map((part) => Number(part)) : null;
+  };
+  const currentParts = parse(current);
+  const minimumParts = parse(minimum);
+  if (!currentParts || !minimumParts
+    || [...currentParts, ...minimumParts].some((part) => !Number.isSafeInteger(part) || part < 0)) return false;
+  for (let index = 0; index < 3; index += 1) {
+    if (currentParts[index] !== minimumParts[index]) return currentParts[index] > minimumParts[index];
+  }
+  return true;
+}
+
 function runNode(projectRoot, relativeScript) {
   const result = spawnSync(process.execPath, [relativeScript], {
     cwd: projectRoot,
@@ -176,7 +191,7 @@ export function runReleasePreflightTests() {
       'template color regressions must protect crisp face and line-art boundaries');
     assert.ok(firstPrepare.includes('edge-preserving template color sampling applied')
       || secondPrepare.includes('edge-preserving template color sampling applied')
-      || (['0.8.0', '0.8.1', '0.8.2', '0.8.3', '0.8.4', '0.8.5', '0.8.6'].includes(packageVersion) && templateFitting.includes('const maximumEdgeDistance = 0.22')),
+      || (isVersionAtLeast(packageVersion, '0.8.0') && templateFitting.includes('const maximumEdgeDistance = 0.22')),
     'release preparation must invoke or preserve the v0.7.9 edge-preserving color implementation');
     assert.ok(templateFitting.includes('const maximumEdgeDistance = 0.22'),
       'release preparation must preserve contrast-aware foreground color interpolation');
@@ -184,7 +199,7 @@ export function runReleasePreflightTests() {
       'template color regressions must protect crisp face and line-art boundaries');
     assert.ok(firstPrepare.includes('edge-preserving template color sampling applied')
       || secondPrepare.includes('edge-preserving template color sampling applied')
-      || (['0.8.0', '0.8.1', '0.8.2', '0.8.3', '0.8.4', '0.8.5', '0.8.6'].includes(packageVersion) && templateFitting.includes('const maximumEdgeDistance = 0.22')),
+      || (isVersionAtLeast(packageVersion, '0.8.0') && templateFitting.includes('const maximumEdgeDistance = 0.22')),
     'release preparation must invoke or preserve the v0.7.9 edge-preserving color implementation');
     assert.ok(templateFitting.includes('buildTemplateTextureAtlas')
       && (templateFitting.includes('genuine-camera-facing-per-triangle-uv-with-two-pixel-foreground-guard')
@@ -222,11 +237,11 @@ export function runReleasePreflightTests() {
     'the compact GLB must embed the UV atlas image and TEXCOORD_0 accessor');
     assert.ok(firstPrepare.includes('per-triangle multi-view UV photo atlas applied')
       || secondPrepare.includes('per-triangle multi-view UV photo atlas applied')
-      || (['0.8.1', '0.8.2', '0.8.3', '0.8.4', '0.8.5', '0.8.6'].includes(packageVersion) && templateFitting.includes('buildTemplateTextureAtlas')),
+      || (isVersionAtLeast(packageVersion, '0.8.1') && templateFitting.includes('buildTemplateTextureAtlas')),
     'release preparation must invoke or preserve the v0.8.0 UV atlas implementation');
     assert.ok(firstPrepare.includes('v0.8.1 mirrored sleeve depth separation')
       || secondPrepare.includes('v0.8.1 mirrored sleeve depth separation')
-      || (['0.8.1', '0.8.2', '0.8.3', '0.8.4', '0.8.5', '0.8.6'].includes(packageVersion) && templateFitting.includes('armDepthCenterSeparation')),
+      || (isVersionAtLeast(packageVersion, '0.8.1') && templateFitting.includes('armDepthCenterSeparation')),
     'release preparation must invoke or preserve the v0.8.1 appendage geometry implementation');
     const atlasTests = fs.readFileSync(path.join(temporaryRoot, 'tests/template-texture-atlas.test.js'), 'utf8');
     assert.ok(atlasTests.includes('occluded triangles must use the neutral fallback tile'),
