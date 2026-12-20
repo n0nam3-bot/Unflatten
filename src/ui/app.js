@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.8.4';
-import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.8.4';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.8.4';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.8.4';
-import { createBufferGeometry, createTextureAtlasTexture, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.8.4';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.8.5';
+import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.8.5';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.8.5';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.8.5';
+import { createBufferGeometry, createTextureAtlasTexture, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.8.5';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -18,7 +18,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.8.4';
+} from '../utils/photo-collection.js?v=0.8.5';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -30,6 +30,11 @@ const SUPPORTS_COMPRESSED_GLB = SUPPORTS_COMPRESSED_OBJ;
 const elements = {
   picker: document.querySelector('#photo-picker'),
   reconstructionMode: document.querySelector('#reconstruction-mode'),
+  fitStudio: document.querySelector('#fit-studio'),
+  fitSliders: [...document.querySelectorAll('[data-fit-adjustment]')],
+  fitApply: document.querySelector('#fit-apply'),
+  fitReset: document.querySelector('#fit-reset'),
+  fitNote: document.querySelector('#fit-note'),
   fileList: document.querySelector('#file-list'),
   maskEditor: document.querySelector('#mask-editor'),
   maskPhotoName: document.querySelector('#mask-photo-name'),
@@ -68,6 +73,8 @@ let maskPaintMode = 'erase';
 let maskPointerDown = false;
 let lastMaskPoint = null;
 let currentMesh = null;
+let templateViewsForRefit = null;
+let templateResolutionForRefit = null;
 let modelObject = null;
 let renderer = null;
 let scene = null;
@@ -120,7 +127,7 @@ function fitCamera() {
   controls.update();
 }
 
-function showMesh(mesh) {
+function showMesh(mesh, refitCamera = true) {
   clearModel();
   const geometry = createBufferGeometry(mesh, THREE);
   const texture = createTextureAtlasTexture(mesh, THREE);
@@ -184,7 +191,6 @@ function showMesh(mesh) {
         + (mesh.templateFit.isUnifiedSurface ? 'one connected component' : 'multiple components') + ' · '
         + topologyText + ' · capped tiny loops ' + repairedLoops + ' · '
         + 'color coverage ' + colorCoverage + '% · UV photo atlas ' + atlasCoverage + '% faces · '
-        + 'top/bottom fallback ' + (mesh.textureAtlasDiagnostics?.topBottomFallbackTriangleCount || 0) + ' faces · '
         + mesh.vertexCount.toLocaleString() + ' vertices';
     }
   }
@@ -238,7 +244,7 @@ function showMesh(mesh) {
   elements.exportGLBGzip.title = SUPPORTS_COMPRESSED_GLB
     ? 'Download a gzip archive of the compact quantized GLB for GitHub. Decompress it before importing.'
     : 'This browser does not support built-in gzip compression. Use a current version of Chrome, Edge, Firefox, or Safari.';
-  fitCamera();
+  if (refitCamera) fitCamera();
 }
 
 function initializeViewer() {
@@ -298,6 +304,8 @@ function initializeViewer() {
 function invalidateModelForPhotoChange() {
   selectedPhotos.forEach((photo) => { delete photo.duplicateOfName; });
   currentMesh = null;
+  templateViewsForRefit = null;
+  templateResolutionForRefit = null;
   clearModel();
   elements.placeholder.hidden = false;
   elements.modelState.textContent = 'PHOTOS UPDATED';
@@ -311,6 +319,95 @@ function invalidateModelForPhotoChange() {
   elements.exportGLBGzip.disabled = true;
   setProgress(0);
   updateStageState('segment', 0);
+}
+
+
+function readTemplateFitAdjustments() {
+  return Object.fromEntries(elements.fitSliders.map((slider) => [
+    slider.dataset.fitAdjustment, Number(slider.value) || 0
+  ]));
+}
+
+function updateFitSliderOutputs() {
+  elements.fitSliders.forEach((slider) => {
+    const output = document.getElementById(slider.id + '-value');
+    if (output) output.value = (Number(slider.value) > 0 ? '+' : '') + slider.value + '%';
+  });
+}
+
+function syncFitStudioState() {
+  if (!elements.fitStudio) return;
+  const selected = elements.reconstructionMode?.value === 'template-guided';
+  elements.fitStudio.hidden = !selected;
+  const available = selected && !!templateViewsForRefit && !!currentMesh?.templateFit?.active;
+  const disabled = !available || isProcessing;
+  elements.fitSliders.forEach((slider) => { slider.disabled = disabled; });
+  if (elements.fitApply) elements.fitApply.disabled = disabled;
+  if (elements.fitReset) elements.fitReset.disabled = disabled;
+  if (elements.fitNote) {
+    elements.fitNote.textContent = available
+      ? 'Values are percentage offsets from the measured proxy. Apply rebuilds the template surface and keeps your source photos local.'
+      : 'Reconstruct using Template-guided mode to enable these controls.';
+  }
+}
+
+async function applyTemplateFitAdjustments() {
+  if (isProcessing || !templateViewsForRefit || !renderer) return;
+  const adjustments = readTemplateFitAdjustments();
+  const resolution = templateResolutionForRefit || getQualitySettings().resolution;
+  const cameraPosition = camera?.position.clone();
+  const cameraTarget = controls?.target.clone();
+  isProcessing = true;
+  elements.picker.disabled = true;
+  elements.reconstruct.disabled = true;
+  elements.exportOBJ.disabled = true;
+  elements.exportOBJGzip.disabled = true;
+  elements.exportGLB.disabled = true;
+  elements.exportGLBCompact.disabled = true;
+  elements.exportGLBGzip.disabled = true;
+  syncFitStudioState();
+  setProgress(0);
+  updateStageState('carve', 0);
+  setStatus('Refitting the local template surface with your Fit Studio corrections…');
+  try {
+    const reconstructed = await reconstructTemplateGuidedMesh(templateViewsForRefit, {
+      resolution,
+      targetHeight: 1.8,
+      shapeAdjustments: adjustments,
+      onProgress: ({ stage, overall, message }) => {
+        setProgress(overall);
+        setStatus(message);
+        updateStageState(stage, overall);
+      }
+    });
+    const mesh = optimizeMeshForExport(reconstructed);
+    showMesh(mesh, false);
+    if (cameraPosition && camera && cameraTarget && controls) {
+      camera.position.copy(cameraPosition);
+      controls.target.copy(cameraTarget);
+      controls.update();
+    }
+    setProgress(100);
+    updateStageState('complete', 100);
+    const changed = Object.entries(adjustments).filter(([, value]) => value !== 0).length;
+    setStatus('Fit Studio applied ' + changed + ' non-zero shape correction' + (changed === 1 ? '' : 's')
+      + ' · ' + mesh.vertexCount.toLocaleString() + ' vertices · topology '
+      + (mesh.surfaceDiagnostics?.watertight ? 'closed' : 'needs review')
+      + '. Inspect the full orbit before exporting.');
+  } catch (error) {
+    setProgress(0);
+    updateStageState('error', 0);
+    setStatus('Fit Studio could not rebuild the surface: ' + (error.message || 'unknown error'));
+    elements.exportOBJ.disabled = !currentMesh;
+    elements.exportOBJGzip.disabled = !currentMesh || !SUPPORTS_COMPRESSED_OBJ;
+    elements.exportGLB.disabled = !currentMesh;
+    elements.exportGLBCompact.disabled = !currentMesh;
+    elements.exportGLBGzip.disabled = !currentMesh || !SUPPORTS_COMPRESSED_GLB;
+  } finally {
+    isProcessing = false;
+    renderFileList();
+    syncFitStudioState();
+  }
 }
 
 function getQualitySettings() {
@@ -637,10 +734,13 @@ async function runReconstruction() {
       direction: directions[index],
       mirrored: false
     }));
+    templateViewsForRefit = templateMode ? templateViews : null;
+    templateResolutionForRefit = templateMode ? resolution : null;
     const reconstructedMesh = templateMode
       ? await reconstructTemplateGuidedMesh(templateViews, {
         resolution,
         targetHeight: 1.8,
+        shapeAdjustments: readTemplateFitAdjustments(),
         onProgress: onReconstructionProgress
       })
       : await reconstructFromImages(decoded, {
@@ -655,6 +755,7 @@ async function runReconstruction() {
     setStatus('Preparing a compact, topology-checked mesh for preview and export…');
     const mesh = optimizeMeshForExport(reconstructedMesh);
     showMesh(mesh);
+    syncFitStudioState();
     setProgress(100);
     updateStageState('complete', 100);
     const mirrorMessage = mirroredSide
@@ -801,6 +902,16 @@ const stopMaskPaint = () => {
 elements.maskCanvas.addEventListener('pointerup', stopMaskPaint);
 elements.maskCanvas.addEventListener('pointercancel', stopMaskPaint);
 elements.reconstruct.addEventListener('click', runReconstruction);
+elements.reconstructionMode.addEventListener('change', syncFitStudioState);
+elements.fitSliders.forEach((slider) => slider.addEventListener('input', updateFitSliderOutputs));
+elements.fitApply.addEventListener('click', applyTemplateFitAdjustments);
+elements.fitReset.addEventListener('click', () => {
+  elements.fitSliders.forEach((slider) => { slider.value = '0'; });
+  updateFitSliderOutputs();
+  setStatus('Fit Studio values reset to neutral. Apply corrections to rebuild the neutral template surface.');
+});
+updateFitSliderOutputs();
+syncFitStudioState();
 elements.exportOBJ.addEventListener('click', () => {
   if (!currentMesh) return;
   try {

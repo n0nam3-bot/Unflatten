@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.8.4 · **Current production path:** corrected directional visual hull, guarded local depth, constrained yaw calibration, and graph-regularized observed-depth surface fitting. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. The opt-in template path now shares the production mid-body registration rule and uses bounded per-camera frontmost-depth checks for UV assignment. Maintained-character visual validation remains mandatory.
+> **Application baseline:** v0.8.5 · **Current production path:** corrected directional visual hull, guarded local depth, constrained yaw calibration, and graph-regularized observed-depth surface fitting. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. The opt-in template path now shares the production mid-body registration rule and uses bounded per-camera frontmost-depth checks for UV assignment. Maintained-character visual validation remains mandatory.
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages.
 
 ## Required reading order
@@ -10,10 +10,11 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 ## Architecture invariants
 
 - Reconstruction is free and local in the visitor's browser. Never add hosted image upload, paid inference, AI generation service, API key, required account, backend, or external persistence.
-- The directional visual-hull path remains the default. Template-guided reconstruction is opt-in and remains an experimental procedural proxy, not a licensed or rigged humanoid.
+- Template-guided is the selected browser-based development path and remains an experimental procedural proxy, not a licensed or rigged humanoid. The older blocky directional visual-hull method remains available only as a coarse legacy fallback; it is not the target model quality.
 - ZIP extraction is runner-local: the Upload job expands direct-child `/uploads/*.zip` archives into its temporary workspace and passes an extracted snapshot to Audit. The ZIP itself remains on `main` until the complete Audit passes; extracted source files become visible on `main` only after the Audit commit. A successful Upload job alone does not publish or commit extracted files.
-- The v0.8.3 opt-in proxy includes a genuine-view, foreground- and depth-guarded UV photo atlas with aspect-preserving camera buffers and seven-point triangle visibility checks. It remains a procedural proxy without semantic anatomy recognition, a licensed rigged base mesh, skin weights, finger articulation, or hidden-anatomy inference; maintain the stable visual-hull fallback until maintained-character comparison verifies centering, side/rear geometry, and texture visibility.
+- The v0.8.3 opt-in proxy includes a genuine-view, foreground- and depth-guarded UV photo atlas with aspect-preserving camera buffers and seven-point triangle visibility checks. It remains a procedural proxy without semantic anatomy recognition, a licensed rigged base mesh, skin weights, finger articulation, or hidden-anatomy inference; keep the older blocky visual-hull only as an optional legacy fallback until maintained-character comparison verifies centering, side/rear geometry, and texture visibility.
 - The v0.8.4 template mesher must convert the downward-increasing voxel-row derivative into a world-space upward Y gradient before orienting triangles. UV photo assignment is limited to horizon-facing faces; top/bottom-dominant surfaces use the front/back axial vertex-color fallback. These changes address visible winding and texture-projection artifacts, not semantic anatomy, missing-camera geometry, or unobserved detail.
+- v0.8.5 adds a local Fit Studio to the opt-in proxy with bounded head, shoulder, torso, sleeve, skirt, hand and leg corrections. Each slider applies a smooth height-localized deformation and rebuilds the same implicit surface before photo color/UV projection; values are included in mesh diagnostics. The editor is deterministic and user-directed, not AI or semantic anatomy recovery. The older blocky directional visual-hull remains available as a coarse legacy fallback, not the target model quality.
 - Photos and masks remain in memory in the browser and are never transmitted by the reconstruction pipeline. Preserve mobile controls, accessible errors/progress, and device-aware CPU/memory use.
 - Preserve GitHub Pages compatibility: native HTML/CSS/JavaScript ES modules, no build tool or required local installation. Three.js is a pinned ESM dependency used for display/export, not reconstruction.
 - The 96³ mobile / 128³ desktop volume and 480 / 512 image-mask presets are bounded performance settings. Do not increase mobile memory without testing.
@@ -52,7 +53,7 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - `src/utils/image-processing.js` — automatic edge-connected foreground extraction and editable mask handling.
 - `src/utils/mesh-exporters.js` — OBJ/GLB, compact quantized GLB, atlas embedding, and safe export optimization.
 - `tests/` — deterministic geometry, registration, texture, export, topology, and release-preflight regressions.
-- `scripts/prepare-audit.mjs`, `scripts/apply-v048.mjs`, `scripts/apply-template-quality.mjs`, `scripts/apply-v082.mjs`, `scripts/apply-v083.mjs`, `scripts/apply-v084.mjs` — repeatable audit preparation and versioned migrations.
+- `scripts/prepare-audit.mjs`, `scripts/apply-v048.mjs`, `scripts/apply-template-quality.mjs`, `scripts/apply-v082.mjs`, `scripts/apply-v083.mjs`, `scripts/apply-v084.mjs`, `scripts/apply-v085.mjs` — repeatable audit preparation and versioned migrations.
 
 ## ZIP-only delivery protocol
 
@@ -60,7 +61,7 @@ The maintainer uses GitHub Mobile/Web rather than a local code editor or termina
 
 ## FILES TO DELETE
 
-- None in v0.8.3. Retired experiments remain isolated because their files/tests are still referenced by the audit; no path is safe to delete in this release.
+- None in v0.8.5. Retired experiments remain isolated because their files/tests are still referenced by the audit; no path is safe to delete in this release.
 
 ## Required close-out
 

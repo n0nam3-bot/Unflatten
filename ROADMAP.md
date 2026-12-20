@@ -14,7 +14,16 @@
 
 This document records implementation status. Move an item to **Completed** only after implementation is present, deterministic tests pass, and behavior is verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.8.4` — the stable directional visual-hull path remains the default. The opt-in template proxy now uses shared mid-body registration and a per-camera frontmost-depth test when assigning UV photo triangles. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. The procedural proxy remains non-semantic and unrigged; maintained-character browser review is pending.
+**Current application baseline:** `v0.8.5` — Template-guided is the selected browser-based development path with local Fit Studio corrections. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
+
+## Implemented — v0.8.5 local Fit Studio (bounded proxy corrections; visual review pending)
+
+- [x] Add a mobile-friendly local editor panel to the experimental template-guided mode while making Template-guided the browser's default development path; the older blocky visual hull remains an optional fallback.
+- [x] Expose bounded head width/depth, shoulder width, torso width/depth, sleeve thickness, hand size, skirt flare, leg spacing and leg thickness controls.
+- [x] Apply corrections through smooth height-localized SDF dimensions and bilateral leg offsets before isosurface extraction, texture projection and UV assignment.
+- [x] Keep source photos in memory, preserve the current orbit on a correction rebuild, and record applied values in mesh diagnostics.
+- [x] Add regressions for adjustment bounds, geometry-path integration and diagnostics.
+- [ ] Use the maintained character to tune the corrections and review silhouette, face, sleeves, skirt hem, hands and rear transitions. The controls are an editing aid, not an automatic anatomy solver.
 
 ## Implemented — v0.8.4 world-space mesh winding and top-bottom-surface texture fallback (synthetic regressions added; maintained-character review pending)
 
@@ -42,7 +51,7 @@ This document records implementation status. Move an item to **Completed** only 
 - [x] Add a bounded orthographic mesh z-buffer per genuine camera for template UV assignment.
 - [x] Require triangle centroid and corners to pass both the foreground-mask guard and frontmost-surface depth check; send occluded faces to the neutral fallback tile.
 - [x] Add regressions for a side-view bbox offset selecting a detached arm, and for overlapping camera-facing mesh layers.
-- [x] Keep the directional visual hull as the default, and preserve local-only processing, mobile grid limits, and the no-API architecture.
+- [x] keep the older blocky directional visual hull as an optional fallback, and preserve local-only processing, mobile grid limits, and the no-API architecture.
 - [ ] Re-export the maintained four-photo character and verify that both side views center the torso consistently, arms remain attached and distinct, and face/hair texture no longer spills across hidden surfaces.
 
 ## Implemented — v0.8.1 side-view limb separation and hand volume (synthetic regression passed; maintained-character review pending)
@@ -127,7 +136,7 @@ This document records implementation status. Move an item to **Completed** only 
 
 ## Implemented — v0.7.0 template-guided component-profile prototype
 
-- [x] Add an opt-in template selector; keep visual hull as default.
+- [x] Add an opt-in template selector; retain the older blocky visual-hull as an optional fallback.
 - [x] Fit shared height-normalized profiles from genuine views and construct separate component-aware proxy volumes.
 - [ ] Replace proxy with a properly licensed deformable humanoid base mesh, real skeleton, skin weights, and validated part-aware fitting when an appropriate asset is verified.
 

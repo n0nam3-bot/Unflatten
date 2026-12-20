@@ -135,7 +135,7 @@ function makeTemplateQualityHandoffInvariantVersionAgnostic() {
   if (start < 0 || end < 0) {
     throw new Error('Could not uniquely locate the template-quality Handoff proxy-version guard.');
   }
-  const replacement = String.raw`  const limitations = /- The v(\d+\.\d+\.\d+) proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas\. Maintain the stable visual-hull fallback until [^\n]+\./;
+  const replacement = String.raw`  const limitations = /- The v(\d+\.\d+\.\d+) proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas\. Keep the older blocky visual-hull as an optional legacy fallback until [^\n]+\./;
   const limitationMatch = source.match(limitations);
   const atlasLimitationPattern = /^- The v(\d+\.\d+\.\d+) opt-in proxy includes [^\n]*$/m;
   const atlasLimitationMatch = source.match(atlasLimitationPattern);
@@ -145,7 +145,7 @@ function makeTemplateQualityHandoffInvariantVersionAgnostic() {
   const limitationVersion = limitationMatch?.[1].split('.').map(Number);
   if (limitationVersion && limitationVersion[0] === 0 && limitationVersion[1] === 7 && limitationVersion[2] < 5) {
     source = source.replace(limitations,
-      '- The v0.7.5 proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas. Maintain the stable visual-hull fallback until maintained-character comparison verifies connected-side depth, shoulder placement, face envelope, and topology.');
+      '- The v0.7.5 proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas. Keep the older blocky visual-hull as an optional legacy fallback until maintained-character comparison verifies connected-side depth, shoulder placement, face envelope, and topology.');
   }
 `;
   source = source.slice(0, start) + replacement + source.slice(end);
@@ -327,5 +327,6 @@ if (version === '0.8.1') {
 }
 if (version === '0.8.3') await import('./apply-v083.mjs');
 if (version === '0.8.4') await import('./apply-v084.mjs');
+if (version === '0.8.5') await import('./apply-v085.mjs');
 updateAuditExtractionDocumentation();
 console.log(`✓ Audit preflight prepared: dynamic v${JSON.parse(read('package.json')).version} cache checks; part-aware, visible-surface, free-space, unified-template, edge-preserving colors, multi-view UV photo atlas, mirrored sleeve-depth separation, palm/thumb geometry, connected-side silhouette depth, measured limb volume, world-space SDF gradient orientation, and vertical-surface atlas fallback preserved when required.`);

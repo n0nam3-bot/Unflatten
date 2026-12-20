@@ -183,3 +183,24 @@ h2, p { margin-top: 0; }
 .mode-select { width: 100%; min-height: 32px; padding: 5px 8px; border: 1px solid #3d4859; border-radius: 6px; background: #171e2a; color: var(--text); font-size: 10px; }
 .mode-select:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
 .mode-panel p { margin: 6px 0 0; color: var(--quiet); font-size: 8px; line-height: 1.45; }
+
+
+/* Bounded local Fit Studio controls for the opt-in template surface. */
+.fit-studio { margin: 3px 0 9px; padding: 10px; border: 1px solid #50613d; border-radius: 9px; background: #111923; }
+.fit-studio[hidden] { display: none; }
+.fit-studio-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fit-studio-heading .eyebrow { margin: 0 0 3px; }
+.fit-studio-heading strong { font-size: 11px; }
+.fit-local-tag { color: var(--accent); font: 8px 'DM Mono', ui-monospace, monospace; letter-spacing: .8px; }
+.fit-studio-intro, .fit-note { margin: 6px 0 8px; color: var(--quiet); font-size: 8px; line-height: 1.45; }
+.fit-group { margin-top: 6px; border: 1px solid #303b4b; border-radius: 7px; background: #151d28; }
+.fit-group summary { padding: 8px 9px; color: #cbd3df; font-size: 9px; font-weight: 800; cursor: pointer; }
+.fit-group[open] summary { border-bottom: 1px solid #303b4b; }
+.fit-control { padding: 7px 9px 1px; }
+.fit-control label { display: flex; justify-content: space-between; gap: 8px; color: #d6dce5; font-size: 9px; font-weight: 700; }
+.fit-control output { color: var(--accent); font: 9px 'DM Mono', ui-monospace, monospace; }
+.fit-control .range-control { margin: 7px 0 5px; }
+.fit-studio-actions { display: grid; grid-template-columns: 1fr 1.35fr; gap: 7px; margin-top: 9px; }
+.fit-studio-actions .primary-button, .fit-studio-actions .secondary-button { min-height: 36px; margin: 0; justify-content: center; font-size: 9px; }
+.fit-studio-actions .secondary-button { border: 1px solid #3b4658; background: #1b2430; color: var(--text); }
+.fit-studio-actions button:disabled, .fit-control input:disabled { opacity: .38; cursor: not-allowed; }

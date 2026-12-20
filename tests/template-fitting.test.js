@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { fitTemplateProfiles, fitContourComponentTracks, sampleTemplateViewColor, repairSmallBoundaryLoops, reconstructTemplateGuidedMesh } from '../src/core/template-fitting.js';
+import { fitTemplateProfiles, fitContourComponentTracks, sampleTemplateViewColor, repairSmallBoundaryLoops, reconstructTemplateGuidedMesh, normalizeTemplateShapeAdjustments } from '../src/core/template-fitting.js';
 
 function makeView(angleDegrees, halfWidth, color) {
   const width = 128;
@@ -123,6 +123,11 @@ function makeConnectedSideView(angleDegrees, color = [55, 60, 70]) {
 }
 
 export async function runTemplateFittingTests() {
+  const normalizedFitAdjustments = normalizeTemplateShapeAdjustments({ headWidth: 99, legGap: -99, handSize: 12, unknownKey: 20 });
+  assert.equal(normalizedFitAdjustments.headWidth, 35, 'Fit Studio adjustments must clamp excessive positive values');
+  assert.equal(normalizedFitAdjustments.legGap, -35, 'Fit Studio adjustments must clamp excessive negative values');
+  assert.equal(normalizedFitAdjustments.handSize, 12);
+  assert.equal(Object.hasOwn(normalizedFitAdjustments, 'unknownKey'), false, 'Fit Studio must ignore unknown adjustment fields');
   const horizontalRadius = 24;
   const depthRadius = 14;
   const angles = [0, 45, 90, 135, 180, 225, 270, 315];
@@ -519,9 +524,26 @@ export async function runTemplateFittingTests() {
     assert.equal(mesh.templateFit.hasTextureAtlas, true, 'the optional proxy must return a packed source-photo atlas');
     assert.ok(mesh.textureAtlas && mesh.uvs.length === mesh.positions.length / 3 * 2,
       'export geometry must carry one UV pair per seam-preserving vertex');
-    const contourMesh = await reconstructTemplateGuidedMesh(fourCardinalViews, {
-      resolution: 96, profileSamples: 36
+    const neutralContourMesh = await reconstructTemplateGuidedMesh(fourCardinalViews, {
+      resolution: 48, profileSamples: 36
     });
+    const contourMesh = await reconstructTemplateGuidedMesh(fourCardinalViews, {
+      resolution: 48, profileSamples: 36,
+      shapeAdjustments: { headWidth: 8, headDepth: 6, shoulderWidth: 5, torsoWidth: 4,
+        torsoDepth: 7, armThickness: 8, skirtFlare: 12, legGap: 8, legThickness: 4, handSize: 10 }
+    });
+    let maximumFitDisplacement = 0;
+    for (let index = 0; index < Math.min(neutralContourMesh.positions.length, contourMesh.positions.length); index += 1) {
+      maximumFitDisplacement = Math.max(maximumFitDisplacement,
+        Math.abs(neutralContourMesh.positions[index] - contourMesh.positions[index]));
+    }
+    assert.ok(maximumFitDisplacement > 0.001,
+      'non-zero Fit Studio values must actually deform the generated surface, not only update labels');
+    assert.equal(contourMesh.templateFit.shapeAdjustments.headWidth, 8,
+      'the exported template diagnostics must preserve the applied Fit Studio head-width correction');
+    assert.equal(contourMesh.templateFit.shapeAdjustments.skirtFlare, 12);
+    assert.equal(contourMesh.surfaceDiagnostics.implicitGrid.shapeAdjustments.legGap, 8,
+      'the implicit surface diagnostics must record bounded bilateral leg spacing');
     assert.ok(contourMesh.surfaceDiagnostics.implicitGrid.armDepthSamples >= 8, 'side-image depth measurements must reach generated geometry');
     assert.ok(contourMesh.surfaceDiagnostics.implicitGrid.legDepthSamples >= 8,
       'measured leg depth must reach the generated lower-limb geometry');

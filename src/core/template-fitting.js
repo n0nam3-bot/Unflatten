@@ -1384,6 +1384,20 @@ function smoothMinimum(a, b, radius) {
   return b * (1 - blend) + a * blend - radius * blend * (1 - blend);
 }
 
+const TEMPLATE_SHAPE_ADJUSTMENT_KEYS = [
+  'headWidth', 'headDepth', 'shoulderWidth', 'torsoWidth', 'torsoDepth',
+  'armThickness', 'skirtFlare', 'legGap', 'legThickness', 'handSize'
+];
+
+/** Normalize user-directed Fit Studio controls to small, bounded percentages. */
+export function normalizeTemplateShapeAdjustments(input = {}) {
+  const values = input && typeof input === 'object' ? input : {};
+  return Object.fromEntries(TEMPLATE_SHAPE_ADJUSTMENT_KEYS.map((key) => {
+    const value = Number(values[key]);
+    return [key, clamp(Number.isFinite(value) ? value : 0, -35, 35)];
+  }));
+}
+
 function smoothStep(edge0, edge1, value) {
   const t = clamp((value - edge0) / Math.max(1e-8, edge1 - edge0), 0, 1);
   return t * t * (3 - 2 * t);
@@ -1400,9 +1414,14 @@ function ellipsoidDistance(x, y, z, center, radii) {
   return k1 > 1e-8 ? k0 * (k0 - 1) / k1 : -Math.min(...radii);
 }
 
-async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolution, dimensions, onProgress }) {
-  const halfX = Math.max(0.36, dimensions.width * 0.5 + 0.105);
-  const halfZ = Math.max(0.23, dimensions.depth * 0.5 + 0.09);
+async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolution, dimensions, shapeAdjustments, onProgress }) {
+  const scale = (key) => 1 + (shapeAdjustments[key] || 0) / 100;
+  const widthExpansion = Math.max(1, scale('headWidth'), scale('shoulderWidth'),
+    scale('torsoWidth'), scale('skirtFlare'), scale('armThickness'), scale('legThickness'), scale('handSize'));
+  const depthExpansion = Math.max(1, scale('headDepth'), scale('torsoDepth'),
+    scale('armThickness'), scale('legThickness'), scale('handSize'));
+  const halfX = Math.max(0.36, dimensions.width * 0.5 * widthExpansion + 0.105);
+  const halfZ = Math.max(0.23, dimensions.depth * 0.5 * depthExpansion + 0.09);
   const halfY = targetHeight * 0.515;
   const nx = clamp(Math.round(resolution * 0.90), 48, 116);
   const ny = clamp(Math.round(resolution * 2.00), 96, 264);
@@ -1429,10 +1448,28 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     const neckOut = smoothStep(0.245, 0.345, t);
     return 0.95 - 0.28 * neckIn + 0.29 * neckOut + 0.09 * bodyTransition(t);
   };
+  // Height-localized correction weights keep each control focused on one
+  // broad body region and fade smoothly into its neighbors.
+  const headInfluence = (t) => 1 - smoothStep(0.19, 0.29, t);
+  const shoulderInfluence = (t) => smoothStep(0.245, 0.325, t) * (1 - smoothStep(0.405, 0.485, t));
+  const torsoInfluence = (t) => smoothStep(0.31, 0.40, t) * (1 - smoothStep(0.545, 0.625, t));
+  const skirtInfluence = (t) => smoothStep(0.435, 0.515, t) * (1 - smoothStep(0.685, 0.775, t));
+  const correctedCoreWidth = (t) => coreScale(t) * (1
+    + (scale('headWidth') - 1) * headInfluence(t)
+    + (scale('shoulderWidth') - 1) * shoulderInfluence(t)
+    + (scale('torsoWidth') - 1) * torsoInfluence(t)
+    + (scale('skirtFlare') - 1) * skirtInfluence(t));
+  const correctedCoreDepth = (t) => coreDepthScale(t) * (1
+    + (scale('headDepth') - 1) * headInfluence(t)
+    + (scale('torsoDepth') - 1) * torsoInfluence(t));
+  const armThicknessScale = scale('armThickness');
+  const legThicknessScale = scale('legThickness');
+  const handSizeScale = scale('handSize');
+  const legGapOffset = targetHeight * 0.06 * (shapeAdjustments.legGap || 0) / 100;
   const coreSection = {
     profiles, height: targetHeight, start: 0.015, end: 0.60,
-    rx: (p, t) => p.width * coreScale(t),
-    rz: (p, t) => p.depth * coreDepthScale(t)
+    rx: (p, t) => p.width * correctedCoreWidth(t),
+    rz: (p, t) => p.depth * correctedCoreDepth(t)
   };
 
   // The two arms share only an unsigned depth magnitude from profile views.
@@ -1446,7 +1483,7 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     const measuredRadius = sampleContourTrack(depthTrack, sampleT, 'radiusZ');
     const measuredCenter = sampleContourTrack(depthTrack, sampleT, 'centerZ');
     const priorRadius = profile.depth * 0.22;
-    const radiusZ = Math.max(0.014, Math.min(0.075, priorRadius * (1 - support) + measuredRadius * support));
+    const radiusZ = Math.max(0.014, Math.min(0.075, priorRadius * (1 - support) + measuredRadius * support)) * armThicknessScale;
     const priorCenter = profile.depth * 0.72;
     const baseCenterZ = priorCenter * (1 - support) + measuredCenter * support;
     const stagger = Math.min(targetHeight * 0.018, radiusZ * 0.42);
@@ -1461,7 +1498,7 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
       rx: (p, t) => {
         const measured = sampleContourTrack(track, clamp(t, track.start, track.end), 'radiusX');
         const attach = 0.68 + 0.32 * smoothStep(0.245, 0.335, t);
-        return Math.max(0.012, measured * attach);
+        return Math.max(0.012, measured * attach * armThicknessScale);
       },
       rz: (p, t) => armDepthAt(p, t, side).radiusZ,
       cx: (p, t) => sampleContourTrack(track, clamp(t, track.start, track.end), 'centerX'),
@@ -1475,7 +1512,7 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
       rx: (p, t) => {
         const measured = sampleContourTrack(track, clamp(t, track.start, track.end), 'radiusX');
         const attach = 0.62 + 0.38 * smoothStep(0.555, 0.645, t);
-        return Math.max(0.014, measured * attach);
+        return Math.max(0.014, measured * attach * legThicknessScale);
       },
       rz: (p, t) => {
         const depthTrack = tracks.legDepth;
@@ -1483,9 +1520,10 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
         const support = sampleContourTrack(depthTrack, clampedT, 'support');
         const measured = sampleContourTrack(depthTrack, clampedT, 'radiusZ');
         const prior = p.depth * 0.30;
-        return Math.max(0.020, Math.min(0.078, prior * (1 - support) + measured * support));
+        return Math.max(0.020, Math.min(0.078, prior * (1 - support) + measured * support)) * legThicknessScale;
       },
-      cx: (p, t) => sampleContourTrack(track, clamp(t, track.start, track.end), 'centerX'),
+      cx: (p, t) => sampleContourTrack(track, clamp(t, track.start, track.end), 'centerX')
+        + (side === 'left' ? -legGapOffset : legGapOffset) * smoothStep(0.585, 0.72, t),
       cz: (p) => (side === 'left' ? -1 : 1) * Math.max(0.018, p.depth * 0.17)
     };
   });
@@ -1494,15 +1532,15 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
   const faceCenter = [
     0,
     (0.5 - 0.155) * targetHeight,
-    faceProfile.depthCenter + Math.max(0.035, faceProfile.depth * 0.62)
+    faceProfile.depthCenter + Math.max(0.035, faceProfile.depth * 0.62) * (1 + (scale('headDepth') - 1) * 0.5)
   ];
   // Keep the face volume mostly inside the head envelope. The prior 0.67 +
   // 0.56 depth ratio projected a large ellipsoid well beyond the hair/head
   // surface, which read as a second protruding mask in oblique preview angles.
   const faceRadii = [
-    Math.max(0.045, faceProfile.width * 0.60),
+    Math.max(0.045, faceProfile.width * 0.60 * scale('headWidth')),
     targetHeight * 0.052,
-    Math.max(0.030, faceProfile.depth * 0.40)
+    Math.max(0.030, faceProfile.depth * 0.40 * scale('headDepth'))
   ];
   const handShapes = ['left', 'right'].map((side) => {
     const track = tracks.arms[side];
@@ -1513,7 +1551,7 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     const palmDepth = clamp(depth.radiusZ * 0.90, targetHeight * 0.018, targetHeight * 0.031);
     return {
       center: [handX, (0.5 - 0.619) * targetHeight, depth.centerZ],
-      radii: [targetHeight * 0.022, targetHeight * 0.033, palmDepth]
+      radii: [targetHeight * 0.022 * handSizeScale, targetHeight * 0.033 * handSizeScale, palmDepth * handSizeScale]
     };
   });
   // A small outward thumb volume gives the palm a readable hand silhouette
@@ -1527,7 +1565,7 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     const depth = armDepthAt(profileAt(profiles, handT), handT, side);
     return {
       center: [handX + sign * targetHeight * 0.018, (0.5 - 0.607) * targetHeight, depth.centerZ],
-      radii: [targetHeight * 0.012, targetHeight * 0.019, Math.max(targetHeight * 0.014, depth.radiusZ * 0.58)]
+      radii: [targetHeight * 0.012 * handSizeScale, targetHeight * 0.019 * handSizeScale, Math.max(targetHeight * 0.014, depth.radiusZ * 0.58) * handSizeScale]
     };
   });
   const shoeShapes = ['left', 'right'].map((side) => {
@@ -1546,8 +1584,8 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     sliceSections[iy] = {
       t,
       core: {
-        rx: Math.max(0.006, p.width * coreScale(sampleT)),
-        rz: Math.max(0.006, p.depth * coreDepthScale(sampleT)),
+        rx: Math.max(0.006, p.width * correctedCoreWidth(sampleT)),
+        rz: Math.max(0.006, p.depth * correctedCoreDepth(sampleT)),
         cz: p.depthCenter * coreDepthScale(sampleT),
         insideY: t >= coreSection.start && t <= coreSection.end
       },
@@ -1798,6 +1836,7 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     boundaryCappedLoopCount: repaired.cappedLoopCount,
     boundaryCappedEdgeCount: repaired.cappedEdgeCount,
     faceCore: { center: faceCenter, radii: faceRadii },
+    shapeAdjustments: { ...shapeAdjustments },
     bounds: { halfX, halfY, halfZ }
   };
 }
@@ -1814,6 +1853,7 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
   await new Promise((resolve) => setTimeout(resolve, 0));
   const fitted = fitTemplateProfiles(inputViews, options);
   const { profiles, views, targetHeight, dimensions } = fitted;
+  const shapeAdjustments = normalizeTemplateShapeAdjustments(options.shapeAdjustments);
   if (typeof options.onProgress === 'function') {
     options.onProgress({ stage: 'carve', stageProgress: 0.78, overall: 66,
       message: `Fitting ${fitted.sampleCount} shared height sections across ${fitted.realViewCount} genuine views…` });
@@ -1822,7 +1862,7 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
   const resolution = clamp(Math.floor(Number(options.resolution) || 96), 40, 128);
   const tracks = fitted.contourTracks;
   const surface = await buildSmoothUnionSurface({
-    profiles, tracks, targetHeight, resolution, dimensions, onProgress: options.onProgress
+    profiles, tracks, targetHeight, resolution, dimensions, shapeAdjustments, onProgress: options.onProgress
   });
   const { positions, normals, indices } = surface;
   const vertexCount = positions.length / 3;
@@ -1931,7 +1971,8 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         gradientOrientation: 'world-x-right-y-up-z-forward',
         texturedTriangleCount: textureProjection.textureAtlasDiagnostics.texturedTriangleCount,
         texturedTriangleCoverage: textureProjection.textureAtlasDiagnostics.texturedTriangleCoverage,
-        atlasDimensions: [textureProjection.textureAtlas.width, textureProjection.textureAtlas.height]
+        atlasDimensions: [textureProjection.textureAtlas.width, textureProjection.textureAtlas.height],
+        shapeAdjustments: { ...shapeAdjustments }
       }
     },
     templateFit: {
@@ -1947,6 +1988,7 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
       conditionedSections: fitted.conditionedSections,
       sideProfileDiagnostics: fitted.sideProfileDiagnostics,
       appendageDiagnostics: surface.appendageDiagnostics,
+      shapeAdjustments: { ...shapeAdjustments },
       contourDiagnostics: {
         genuineCardinalViews: tracks.genuineCardinalViews,
         supportedArmSamples: tracks.supportedArmSamples,

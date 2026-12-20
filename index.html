@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0b0d12">
   <meta name="description" content="Build a multi-angle 3D visual hull from up to eight photos, entirely in your browser.">
   <title>Unflatten — Photo to 3D</title>
-  <link rel="stylesheet" href="styles.css?v=0.8.4">
+  <link rel="stylesheet" href="styles.css?v=0.8.5">
   <style>
     .file-chip { grid-template-columns: minmax(0, 1fr) 56px 112px 25px; }
     .file-direction { width: 112px; }
@@ -23,7 +23,7 @@
       }
     }
   </script>
-  <script type="module" src="src/ui/app.js?v=0.8.4"></script>
+  <script type="module" src="src/ui/app.js?v=0.8.5"></script>
 </head>
 <body>
   <main class="app-shell">
@@ -33,7 +33,7 @@
         <span>unflatten</span>
       </a>
       <div class="topbar-meta">
-        <span class="version-tag">BROWSER PREVIEW · v0.8.4</span>
+        <span class="version-tag">BROWSER PREVIEW · v0.8.5</span>
         <a class="source-link" href="https://github.com/n0nam3-bot/Unflatten" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
       </div>
     </header>
@@ -64,10 +64,42 @@
             <span class="mode-tag">EXPERIMENTAL</span>
           </div>
           <select id="reconstruction-mode" class="mode-select">
-            <option value="visual-hull" selected>Directional visual hull · stable</option>
-            <option value="template-guided">Template-guided unified surface · experimental</option>
+            <option value="visual-hull">Directional visual hull · blocky legacy fallback</option>
+            <option value="template-guided" selected>Template-guided unified surface · experimental</option>
           </select>
-          <p>Template mode fits a procedural unified surface and projects genuine-view photos into a UV atlas. It remains experimental; the stable visual hull stays the default. The atlas does not infer hidden anatomy or create a rig.</p>
+          <p>Template-guided is the current browser-based development path and includes the local Fit Studio. The older visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. Template-guided is still experimental and does not infer hidden anatomy or create a rig.</p>
+        </section>
+
+        <section id="fit-studio" class="fit-studio" hidden aria-label="Model Fit Studio">
+          <div class="fit-studio-heading">
+            <div><p class="eyebrow">MODEL FIT STUDIO</p><strong>Refine proportions</strong></div>
+            <span class="fit-local-tag">LOCAL</span>
+          </div>
+          <p class="fit-studio-intro">Adjust the experimental surface by region. Small changes work best; these controls reshape the proxy but do not invent hidden anatomy.</p>
+          <details class="fit-group" open>
+            <summary>Head and upper body</summary>
+            <div class="fit-control"><label for="fit-head-width">Head width <output id="fit-head-width-value">0%</output></label><input id="fit-head-width" data-fit-adjustment="headWidth" class="range-control" type="range" min="-35" max="35" value="0" step="1"></div>
+            <div class="fit-control"><label for="fit-head-depth">Head depth <output id="fit-head-depth-value">0%</output></label><input id="fit-head-depth" data-fit-adjustment="headDepth" class="range-control" type="range" min="-35" max="35" value="0" step="1"></div>
+            <div class="fit-control"><label for="fit-shoulder-width">Shoulder width <output id="fit-shoulder-width-value">0%</output></label><input id="fit-shoulder-width" data-fit-adjustment="shoulderWidth" class="range-control" type="range" min="-35" max="35" value="0" step="1"></div>
+            <div class="fit-control"><label for="fit-torso-width">Torso width <output id="fit-torso-width-value">0%</output></label><input id="fit-torso-width" data-fit-adjustment="torsoWidth" class="range-control" type="range" min="-35" max="35" value="0" step="1"></div>
+            <div class="fit-control"><label for="fit-torso-depth">Torso depth <output id="fit-torso-depth-value">0%</output></label><input id="fit-torso-depth" data-fit-adjustment="torsoDepth" class="range-control" type="range" min="-35" max="35" value="0" step="1"></div>
+          </details>
+          <details class="fit-group">
+            <summary>Arms, hands and legs</summary>
+            <div class="fit-control"><label for="fit-arm-thickness">Sleeve thickness <output id="fit-arm-thickness-value">0%</output></label><input id="fit-arm-thickness" data-fit-adjustment="armThickness" class="range-control" type="range" min="-35" max="35" value="0" step="1"></div>
+            <div class="fit-control"><label for="fit-hand-size">Hand size <output id="fit-hand-size-value">0%</output></label><input id="fit-hand-size" data-fit-adjustment="handSize" class="range-control" type="range" min="-35" max="35" value="0" step="1"></div>
+            <div class="fit-control"><label for="fit-leg-gap">Leg spacing <output id="fit-leg-gap-value">0%</output></label><input id="fit-leg-gap" data-fit-adjustment="legGap" class="range-control" type="range" min="-35" max="35" value="0" step="1"></div>
+            <div class="fit-control"><label for="fit-leg-thickness">Leg thickness <output id="fit-leg-thickness-value">0%</output></label><input id="fit-leg-thickness" data-fit-adjustment="legThickness" class="range-control" type="range" min="-35" max="35" value="0" step="1"></div>
+          </details>
+          <details class="fit-group">
+            <summary>Clothing silhouette</summary>
+            <div class="fit-control"><label for="fit-skirt-flare">Skirt flare <output id="fit-skirt-flare-value">0%</output></label><input id="fit-skirt-flare" data-fit-adjustment="skirtFlare" class="range-control" type="range" min="-35" max="35" value="0" step="1"></div>
+          </details>
+          <div class="fit-studio-actions">
+            <button id="fit-reset" class="secondary-button" type="button" disabled>Reset values</button>
+            <button id="fit-apply" class="primary-button" type="button" disabled>Apply corrections</button>
+          </div>
+          <p id="fit-note" class="fit-note" aria-live="polite">Reconstruct using Template-guided mode to enable these controls.</p>
         </section>
 
         <div class="setting-row" hidden style="display:none">
