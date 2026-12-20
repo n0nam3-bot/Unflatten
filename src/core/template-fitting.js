@@ -952,9 +952,16 @@ function sampleViewColor(views, position, normal, targetHeight) {
  * is used only to choose a safe UV photo for the optional template proxy; it
  * does not alter geometry, infer missing anatomy, or affect the default hull.
  */
-function buildTemplateViewDepthBuffer(mesh, view, targetHeight, maximumSize = 256) {
-  const width = Math.max(32, Math.min(maximumSize, view.width));
-  const height = Math.max(32, Math.min(maximumSize, view.height));
+/**
+ * Rasterize each genuine portrait/landscape camera without distorting its
+ * aspect ratio. The longest dimension is bounded, so portrait views retain
+ * balanced horizontal/vertical pixel footprints at mobile-safe memory cost.
+ */
+function buildTemplateViewDepthBuffer(mesh, view, targetHeight, maximumSize = 512) {
+  const sourceLongest = Math.max(view.width, view.height);
+  const uniformScale = Math.min(1, maximumSize / sourceLongest);
+  const width = Math.max(1, Math.round(view.width * uniformScale));
+  const height = Math.max(1, Math.round(view.height * uniformScale));
   const scaleX = width / view.width;
   const scaleY = height / view.height;
   const angle = view.angleDegrees * Math.PI / 180;
@@ -1018,44 +1025,65 @@ function buildTemplateViewDepthBuffer(mesh, view, targetHeight, maximumSize = 25
 
   return {
     depth, width, height, scaleX, scaleY, cosine, sine,
-    tolerance: Math.max(0.012, targetHeight / 96 * 1.5)
+    // A source pixel is approximately targetHeight / foregroundHeight world
+    // units. Keep a sub-two-pixel interpolation allowance, not the old 1.5-voxel
+    // tolerance that could accept a different depth layer.
+    tolerancePerSourcePixel: Math.max(0.006, targetHeight / Math.max(1, view.bounds.height) * 0.72),
+    maximumSourceDistance: 2.1
   };
 }
 
-/** Require a mesh point to agree with the frontmost depth at its projection. */
-function isTemplatePointFrontmost(buffer, view, position, targetHeight) {
+/**
+ * Compare a projected surface point against the nearest rasterized depth using
+ * source-image pixel distances. Missing coverage and both front/behind depth
+ * mismatches fail closed; being merely in front of a sparse buffer is not proof
+ * that this triangle owns the photograph pixel.
+ */
+function templatePointVisibilityStatus(buffer, view, position, targetHeight) {
   const angle = view.angleDegrees * Math.PI / 180;
   const cosine = Math.cos(angle);
   const sine = Math.sin(angle);
   const sourceScale = view.bounds.height / targetHeight;
   const sourceX = view.templateCenterX + (position[0] * cosine + position[2] * sine) * sourceScale;
   const sourceY = view.bounds.minY + (0.5 - position[1] / targetHeight) * view.bounds.height;
-  const px = Math.floor((sourceX + 0.5) * buffer.scaleX);
-  const py = Math.floor((sourceY + 0.5) * buffer.scaleY);
-  if (px < 0 || py < 0 || px >= buffer.width || py >= buffer.height) return false;
+  const queryX = (sourceX + 0.5) * buffer.scaleX - 0.5;
+  const queryY = (sourceY + 0.5) * buffer.scaleY - 0.5;
+  if (!Number.isFinite(queryX) || !Number.isFinite(queryY)
+    || queryX < -0.5 || queryY < -0.5
+    || queryX >= buffer.width - 0.5 || queryY >= buffer.height - 0.5) return 'outside-buffer';
 
+  const baseX = Math.floor(queryX);
+  const baseY = Math.floor(queryY);
   let nearestDistance = Infinity;
   let frontDepth = -Infinity;
-  for (let dy = -1; dy <= 1; dy += 1) {
-    const y = py + dy;
+  for (let dy = -2; dy <= 2; dy += 1) {
+    const y = baseY + dy;
     if (y < 0 || y >= buffer.height) continue;
-    for (let dx = -1; dx <= 1; dx += 1) {
-      const x = px + dx;
+    for (let dx = -2; dx <= 2; dx += 1) {
+      const x = baseX + dx;
       if (x < 0 || x >= buffer.width) continue;
       const value = buffer.depth[y * buffer.width + x];
       if (!Number.isFinite(value)) continue;
-      const distance = dx * dx + dy * dy;
-      if (distance < nearestDistance) {
+      // Buffer pixels can have slightly different scale factors after integer
+      // rounding. Measure proximity in the original source-photo pixel space.
+      const distance = Math.hypot((x - queryX) / buffer.scaleX, (y - queryY) / buffer.scaleY);
+      if (distance < nearestDistance - 1e-6) {
         nearestDistance = distance;
         frontDepth = value;
-      } else if (distance === nearestDistance) {
+      } else if (Math.abs(distance - nearestDistance) <= 1e-6) {
         frontDepth = Math.max(frontDepth, value);
       }
     }
   }
-  if (!Number.isFinite(frontDepth)) return false;
+  if (!Number.isFinite(frontDepth) || nearestDistance > buffer.maximumSourceDistance) return 'no-depth';
+
   const pointDepth = position[0] * sine + position[2] * cosine;
-  return pointDepth >= frontDepth - buffer.tolerance;
+  const tolerance = buffer.tolerancePerSourcePixel * (0.8 + nearestDistance * 0.65);
+  return Math.abs(pointDepth - frontDepth) <= tolerance ? 'visible' : 'depth-mismatch';
+}
+
+function isTemplatePointFrontmost(buffer, view, position, targetHeight) {
+  return templatePointVisibilityStatus(buffer, view, position, targetHeight) === 'visible';
 }
 
 /**
@@ -1195,7 +1223,8 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
   // The atlas now checks actual mesh visibility as well as silhouette containment.
   // Each source camera gets one bounded orthographic z-buffer; no source image
   // or mesh data leaves the browser.
-  const depthBuffers = views.map((view) => buildTemplateViewDepthBuffer(mesh, view, targetHeight));
+  const requestedDepthBufferSize = clamp(Math.floor(Number(options.depthBufferSize) || 512), 64, 768);
+  const depthBuffers = views.map((view) => buildTemplateViewDepthBuffer(mesh, view, targetHeight, requestedDepthBufferSize));
   const remaps = Array.from({ length: views.length + 1 }, () => {
     const mapping = new Int32Array(sourceVertexCount);
     mapping.fill(-1);
@@ -1212,6 +1241,9 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
     (fallbackTile.tileY + cellSize * 0.5) / atlasHeight
   ];
   let texturedTriangleCount = 0;
+  let depthRejectedSampleCount = 0;
+  let depthMissingSampleCount = 0;
+  let maskRejectedSampleCount = 0;
   const triangleCount = mesh.indices.length / 3;
 
   for (let triangle = 0; triangle < triangleCount; triangle += 1) {
@@ -1234,6 +1266,12 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
       (points[0][1] + points[1][1] + points[2][1]) / 3,
       (points[0][2] + points[1][2] + points[2][2]) / 3
     ];
+    const midpoint = (a, b) => [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5];
+    const visibilitySamples = [
+      points[0], points[1], points[2],
+      midpoint(points[0], points[1]), midpoint(points[1], points[2]),
+      midpoint(points[2], points[0]), centroid
+    ];
     const candidates = [];
     if (normalLength > 1e-12) {
       for (let viewIndex = 0; viewIndex < views.length; viewIndex += 1) {
@@ -1242,9 +1280,6 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
         const direction = [Math.sin(angle), 0, Math.cos(angle)];
         const facing = faceNormal[0] * direction[0] + faceNormal[2] * direction[2];
         if (facing <= 0.035) continue;
-        const centerProjection = project(view, centroid);
-        if (!isInsideGuard(nearestMaps[viewIndex], view, centerProjection)
-          || !isTemplatePointFrontmost(depthBuffers[viewIndex], view, centroid, targetHeight)) continue;
         candidates.push({ viewIndex, score: facing ** 4 });
       }
     }
@@ -1254,11 +1289,28 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
     let selectedProjections = null;
     for (const candidate of candidates) {
       const view = views[candidate.viewIndex];
-      const projected = points.map((point) => project(view, point));
-      if (!projected.every((point, corner) => isInsideGuard(nearestMaps[candidate.viewIndex], view, point)
-        && isTemplatePointFrontmost(depthBuffers[candidate.viewIndex], view, points[corner], targetHeight))) continue;
+      const sampleProjections = visibilitySamples.map((point) => project(view, point));
+      let rejected = false;
+      for (let sampleIndex = 0; sampleIndex < sampleProjections.length; sampleIndex += 1) {
+        const projectedSample = sampleProjections[sampleIndex];
+        if (!isInsideGuard(nearestMaps[candidate.viewIndex], view, projectedSample)) {
+          maskRejectedSampleCount += 1;
+          rejected = true;
+          break;
+        }
+        const visibility = templatePointVisibilityStatus(
+          depthBuffers[candidate.viewIndex], view, visibilitySamples[sampleIndex], targetHeight
+        );
+        if (visibility !== 'visible') {
+          if (visibility === 'no-depth' || visibility === 'outside-buffer') depthMissingSampleCount += 1;
+          else depthRejectedSampleCount += 1;
+          rejected = true;
+          break;
+        }
+      }
+      if (rejected) continue;
       selectedView = candidate.viewIndex;
-      selectedProjections = projected;
+      selectedProjections = points.map((point) => project(view, point));
       break;
     }
     const remapIndex = selectedView >= 0 ? selectedView : views.length;
@@ -1304,7 +1356,15 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
       atlasWidth,
       atlasHeight,
       maskGuardPixels: maximumMaskGuard,
-      projection: 'genuine-camera-facing-per-triangle-uv-with-two-pixel-foreground-guard-and-frontmost-depth-buffer'
+      depthBufferSizes: depthBuffers.map((buffer, index) => ({
+        width: buffer.width, height: buffer.height,
+        sourceWidth: views[index].width, sourceHeight: views[index].height
+      })),
+      depthRejectedSampleCount,
+      depthMissingSampleCount,
+      maskRejectedSampleCount,
+      visibilitySamplesPerTriangle: 7,
+      projection: 'aspect-preserving-camera-depth-buffer-seven-point-foreground-and-bidirectional-frontmost-check'
     }
   };
 }
@@ -1780,7 +1840,9 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
   }
   const topology = topologyDiagnostics(positions, indices);
   const colorCoverage = vertexCount ? sampledColorVertexCount / vertexCount : 0;
-  const textureProjection = buildTemplateTextureAtlas({ positions, normals, colors, indices }, views, targetHeight);
+  const textureProjection = buildTemplateTextureAtlas({ positions, normals, colors, indices }, views, targetHeight, {
+    depthBufferSize: resolution >= 112 ? 640 : 512
+  });
   const exportPositions = textureProjection.positions;
   const exportVertexCount = exportPositions.length / 3;
   const bounds = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };

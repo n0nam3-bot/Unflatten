@@ -1,7 +1,13 @@
-# Unflatten reconstruction pipeline — 0.8.2
+# Unflatten reconstruction pipeline — 0.8.3
 ## ZIP upload and audit persistence semantics
 
 The Upload job validates and extracts each direct-child ZIP into its isolated GitHub Actions workspace, then packages the expanded repository snapshot and manifest as a short-lived artifact. This is a temporary runner operation, not a commit to main. The Audit job restores that snapshot, applies release preparation, regenerates the file index, and runs the full test suite. Only after every audit check passes does the workflow remove processed ZIPs and commit the extracted/updated repository tree. Therefore, a successful Upload stage followed by a failed Audit stage leaves the ZIP in uploads/ and does not show its expanded source files in the repository. The correct recovery is to upload a repair ZIP or rerun the pipeline with all required source archives still present; do not assume runner-local extracted files persisted.
+
+## v0.8.3: portrait-correct depth sampling and triangle-edge visibility
+
+The maintained v0.8.2 orbit showed that the atlas's camera-space depth buffer capped width and height independently at 256 pixels. Portrait references therefore used a distorted sampling grid: one depth pixel represented a different source-image distance horizontally and vertically. v0.8.3 uses a uniform scale bounded by the longest image dimension, then computes depth-neighbour distances in the original source-photo coordinate system. The frontmost check now requires a bounded two-sided depth agreement; missing raster coverage and depth mismatches fail closed.
+
+A single visibility sample at triangle centroid/corners can miss a narrow overlap across an edge. The atlas now checks seven barycentric positions: all three corners, all three edge midpoints, and the centroid. A camera is assigned only when every sample passes both the source foreground guard and the per-camera depth test. Otherwise the triangle remains on the neutral atlas tile and retains its original vertex-color fallback. Diagnostics report buffer sizes and mask/depth rejection counts. No geometry is changed by this release; real-photo inspection remains necessary because the template still has no semantic face/hair/garment separation or rig.
 
 ## v0.8.2: shared side registration and frontmost-surface UV visibility
 

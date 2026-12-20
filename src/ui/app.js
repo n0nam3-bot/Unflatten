@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.8.2';
-import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.8.2';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.8.2';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.8.2';
-import { createBufferGeometry, createTextureAtlasTexture, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.8.2';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.8.3';
+import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.8.3';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.8.3';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.8.3';
+import { createBufferGeometry, createTextureAtlasTexture, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.8.3';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -18,7 +18,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.8.2';
+} from '../utils/photo-collection.js?v=0.8.3';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -188,7 +188,10 @@ function showMesh(mesh) {
         + (mesh.templateFit.isUnifiedSurface ? 'one connected component' : 'multiple components') + ' · '
         + topologyText + ' · capped tiny loops ' + repairedLoops + ' · '
         + 'color coverage ' + colorCoverage + '% · UV photo atlas ' + atlasCoverage + '% faces · '
-        + 'mid-body centers ' + registrationText + ' · frontmost texture visibility · '
+        + 'mid-body centers ' + registrationText + ' · UV visibility rejects '
+        + (mesh.textureAtlasDiagnostics?.depthRejectedSampleCount || 0) + ' depth / '
+        + (mesh.textureAtlasDiagnostics?.depthMissingSampleCount || 0) + ' missing / '
+        + (mesh.textureAtlasDiagnostics?.maskRejectedSampleCount || 0) + ' mask · '
         + mesh.vertexCount.toLocaleString() + ' vertices';
     }
   }

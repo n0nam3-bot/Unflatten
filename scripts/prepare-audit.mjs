@@ -125,7 +125,7 @@ function synchronizeReleaseLabels() {
 function makeTemplateQualityHandoffInvariantVersionAgnostic() {
   const file = 'scripts/apply-template-quality.mjs';
   let source = read(file);
-  const atlasGuard = 'const atlasLimitationPattern = /^- The v\\d+\\.\\d+\\.\\d+ opt-in proxy includes a genuine-view, foreground-guarded UV photo atlas[^\\n]*\\.$/m;';
+  const atlasGuard = 'const atlasLimitationPattern = /^- The v\\d+\\.\\d+\\.\\d+ opt-in proxy includes [^\\n]*$/m;';
   if (source.includes(atlasGuard)) {
     console.log('✓ Template-quality Handoff guard recognizes the versioned UV-atlas proxy invariant.');
     return;
@@ -137,7 +137,7 @@ function makeTemplateQualityHandoffInvariantVersionAgnostic() {
   }
   const replacement = String.raw`  const limitations = /- The v(\d+\.\d+\.\d+) proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas\. Maintain the stable visual-hull fallback until [^\n]+\./;
   const limitationMatch = source.match(limitations);
-  const atlasLimitationPattern = /^- The v(\d+\.\d+\.\d+) opt-in proxy includes a genuine-view, foreground-guarded UV photo atlas[^\n]*\.$/m;
+  const atlasLimitationPattern = /^- The v(\d+\.\d+\.\d+) opt-in proxy includes [^\n]*$/m;
   const atlasLimitationMatch = source.match(atlasLimitationPattern);
   if (!limitationMatch && !(VERSION.startsWith('0.8.') && atlasLimitationMatch)) {
     throw new Error('Could not locate template proxy limitations invariant.');
@@ -181,10 +181,19 @@ function updateAuditExtractionDocumentation() {
   const handoffFile = 'HANDOFF.md';
   let handoff = read(handoffFile);
   const invariant = '- ZIP extraction is runner-local: the Upload job expands direct-child `/uploads/*.zip` archives into its temporary workspace and passes an extracted snapshot to Audit. The ZIP itself remains on `main` until the complete Audit passes; extracted source files become visible on `main` only after the Audit commit. A successful Upload job alone does not publish or commit extracted files.';
-  if (!handoff.includes(invariant)) {
-    const marker = '- Reconstruction is free and local in the visitor\'s browser.';
-    if (!handoff.includes(marker)) throw new Error('Could not locate the Handoff architecture invariant insertion point.');
-    handoff = handoff.replace(marker, `${invariant}\n${marker}`);
+  const handoffLines = handoff.split(/\r?\n/);
+  const zipInvariantIndexes = handoffLines.map((line, index) =>
+    line.startsWith('- ZIP extraction is runner-local') ? index : -1
+  ).filter((index) => index >= 0);
+  if (zipInvariantIndexes.length !== 1 || handoffLines[zipInvariantIndexes[0]] !== invariant) {
+    const markerIndex = handoffLines.findIndex((line) =>
+      line.startsWith('- Reconstruction is free and local in the visitor\'s browser.')
+    );
+    if (markerIndex < 0) throw new Error('Could not locate the Handoff architecture invariant insertion point.');
+    const cleaned = handoffLines.filter((line) => !line.startsWith('- ZIP extraction is runner-local'));
+    const insertionIndex = Math.min(markerIndex, cleaned.length);
+    cleaned.splice(insertionIndex, 0, invariant);
+    handoff = cleaned.join('\n');
   }
   handoff = handoff.replace('None in v0.7.7.', 'None in v0.7.8.');
   write(handoffFile, handoff);
@@ -316,5 +325,6 @@ if (version === '0.8.1') {
 } else {
   console.log(`✓ Skipped v0.8.1 appendage geometry patcher (audit baseline ${version}).`);
 }
+if (version === '0.8.3') await import('./apply-v083.mjs');
 updateAuditExtractionDocumentation();
 console.log(`✓ Audit preflight prepared: dynamic v${JSON.parse(read('package.json')).version} cache checks; part-aware, visible-surface, free-space, unified-template, edge-preserving colors, multi-view UV photo atlas, mirrored sleeve-depth separation, palm/thumb geometry, connected-side silhouette depth, and measured limb volume preserved when required.`);

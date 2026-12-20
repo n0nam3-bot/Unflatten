@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.8.2 · **Current production path:** corrected directional visual hull, guarded local depth, constrained yaw calibration, and graph-regularized observed-depth surface fitting. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. The opt-in template path now shares the production mid-body registration rule and uses bounded per-camera frontmost-depth checks for UV assignment. Maintained-character visual validation remains mandatory.
+> **Application baseline:** v0.8.3 · **Current production path:** corrected directional visual hull, guarded local depth, constrained yaw calibration, and graph-regularized observed-depth surface fitting. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. The opt-in template path now shares the production mid-body registration rule and uses bounded per-camera frontmost-depth checks for UV assignment. Maintained-character visual validation remains mandatory.
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages.
 
 ## Required reading order
@@ -9,10 +9,10 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 
 ## Architecture invariants
 
-- ZIP extraction is runner-local: the Upload job expands direct-child `/uploads/*.zip` archives into its temporary workspace and passes an extracted snapshot to Audit. The ZIP itself remains on `main` until the complete Audit passes; extracted source files become visible on `main` only after the Audit commit. A successful Upload job alone does not publish or commit extracted files.
 - Reconstruction is free and local in the visitor's browser. Never add hosted image upload, paid inference, AI generation service, API key, required account, backend, or external persistence.
 - The directional visual-hull path remains the default. Template-guided reconstruction is opt-in and remains an experimental procedural proxy, not a licensed or rigged humanoid.
-- The v0.8.2 opt-in proxy includes a genuine-view, foreground-guarded UV photo atlas with per-camera frontmost-surface depth checks, shared mid-body profile registration, and bounded appendage geometry. It remains a procedural proxy without semantic anatomy recognition, a licensed rigged base mesh, skin weights, finger articulation, or hidden-anatomy inference; maintain the stable visual-hull fallback until maintained-character comparison verifies centering, side/rear geometry, and texture visibility.
+- ZIP extraction is runner-local: the Upload job expands direct-child `/uploads/*.zip` archives into its temporary workspace and passes an extracted snapshot to Audit. The ZIP itself remains on `main` until the complete Audit passes; extracted source files become visible on `main` only after the Audit commit. A successful Upload job alone does not publish or commit extracted files.
+- The v0.8.3 opt-in proxy includes a genuine-view, foreground- and depth-guarded UV photo atlas with aspect-preserving camera buffers and seven-point triangle visibility checks. It remains a procedural proxy without semantic anatomy recognition, a licensed rigged base mesh, skin weights, finger articulation, or hidden-anatomy inference; maintain the stable visual-hull fallback until maintained-character comparison verifies centering, side/rear geometry, and texture visibility.
 - Photos and masks remain in memory in the browser and are never transmitted by the reconstruction pipeline. Preserve mobile controls, accessible errors/progress, and device-aware CPU/memory use.
 - Preserve GitHub Pages compatibility: native HTML/CSS/JavaScript ES modules, no build tool or required local installation. Three.js is a pinned ESM dependency used for display/export, not reconstruction.
 - The 96³ mobile / 128³ desktop volume and 480 / 512 image-mask presets are bounded performance settings. Do not increase mobile memory without testing.
@@ -31,6 +31,7 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - Keep the head/neck/trunk/garment core continuous as one smooth-union signed-distance surface. Do not restore independently capped component shells or the withdrawn global ellipse/head superellipse profile experiments (`v0.5.5` / `v0.5.6`).
 - Keep the template face core shallow and mostly inside the measured head envelope; do not use a large forward-projecting ellipsoid as a substitute for facial landmarks or texture detail. A procedural face ellipsoid is not semantic anatomy or real facial geometry.
 - For the v0.8.2 opt-in template proxy, keep per-triangle photo UV assignment camera-facing and foreground guarded: the triangle centroid and all three corners must project within a genuine source view or its two-pixel foreground dilation, and each point must pass that camera's bounded orthographic mesh z-buffer frontmost-surface check. Use the greatest camera-space depth as frontmost; missing depth coverage fails closed. Duplicate vertices by source-view UV seam only; retain original positions/normals, place unsupported or occluded faces on the neutral atlas tile with original vertex colors, and never let export clustering rewrite UV seams. This is a conservative visibility gate for photo projection, not photogrammetry or an anatomy estimator.
+- For the v0.8.3 template UV atlas, rasterize each genuine camera with one uniform aspect-preserving scale and a bounded longest dimension. Resolve depth lookup in original source-pixel coordinates; the depth agreement must be bidirectional and fail closed when no nearby surface sample exists. Before mapping a full triangle, check its three corners, three edge midpoints, and centroid against both the foreground mask and the camera frontmost depth. Keep uncertain/occluded faces on the neutral atlas tile with original vertex colors. This guards texture projection only; it does not correct the procedural head/arm/skirt geometry or infer unseen anatomy.
 - Template and vertex-color sampling remains foreground-only and sub-pixel. At high-contrast 2×2 source neighborhoods, reject color taps outside the dominant linear-RGB region to preserve line-art edges. Keep source sRGB in reconstruction arrays; convert only at the Three.js/GLB boundary. Reject incompatible camera color samples rather than blending ghosted features.
 - Background extraction stays edge-connected and locally color-continuous. Sample the real photo rectangle, not transparent square-canvas margins; do not globally erase all pixels matching the backdrop palette. Preserve enclosed pale hair, skin, highlights, and clothing. Automatic removal is the normal workflow; optional brush/mask preview remains refinement only.
 - Once a user edits a mask, carry the edit into reconstruction without silently regenerating or discarding it, including when viewport quality changes.
@@ -54,11 +55,11 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 
 ## ZIP-only delivery protocol
 
-The maintainer uses GitHub Mobile/Web rather than a local code editor or terminal. Deliver one ZIP containing only new/modified files, with exact repository-relative paths at the archive root and no enclosing folder. Use a URL-safe versioned filename such as `v0.8.2-side-registration-repair.zip`. Upload it directly to `/uploads/` on `main`. The four-job pipeline validates/extracts it, audits and commits the source, builds the Pages artifact, then deploys it. Never ask the maintainer to paste source or manually edit code.
+The maintainer uses GitHub Mobile/Web rather than a local code editor or terminal. Deliver one ZIP containing only new/modified files, with exact repository-relative paths at the archive root and no enclosing folder. Use a URL-safe versioned filename such as `v0.8.3-portrait-uv-visibility.zip`. Upload it directly to `/uploads/` on `main`. The four-job pipeline validates/extracts it, audits and commits the source, builds the Pages artifact, then deploys it. Never ask the maintainer to paste source or manually edit code.
 
 ## FILES TO DELETE
 
-- None in v0.8.2. Retired experiments remain isolated because their files/tests are still referenced by the audit; no path is safe to delete in this release.
+- None in v0.8.3. Retired experiments remain isolated because their files/tests are still referenced by the audit; no path is safe to delete in this release.
 
 ## Required close-out
 
@@ -72,6 +73,6 @@ The primary `.github/workflows/deploy-and-audit.yml` remains the only deployment
 - v0.5.5 global elliptical sections and v0.5.6 head-only superellipse shaping were withdrawn after maintained-character distortion. Never reconnect them by tuning their radii/caps.
 - v0.5.9 creates globally fitted 3+ genuine-view landmark tracks for guarded local depth patches; region keys are non-semantic appearance cues, not labels such as face/arm/hair.
 - v0.6.0 builds a cross-view image-component region graph only when supported by multiple independent 3+ view tracks; it does not provide semantic body-part recognition.
-- v0.6.1 visibility-aware vertex-color projection was later withdrawn from production after facial banding. The v0.8.2 template UV depth gate is a different per-triangle atlas assignment guard, not permission to restore the old vertex-color gate.
+- v0.6.1 visibility-aware vertex-color projection was later withdrawn from production after facial banding. The v0.8.3 template UV depth gate is a different per-triangle atlas assignment guard, not permission to restore the old vertex-color gate.
 - v0.6.4 treats depth samples as first-visible surfaces and carves only free space in front of two agreeing cameras; points behind a sample remain interior/unknown.
 - v0.6.6 graph regularization is strictly local to compatible existing mesh edges and must retain all visibility/topology guards.

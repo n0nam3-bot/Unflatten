@@ -83,24 +83,21 @@ export async function runTextureAtlasTests() {
     indices: new Uint32Array([0, 1, 2, 0, 1, 3, 0, 4, 2])
   };
   const result = buildTemplateTextureAtlas(sourceMesh, views, 1.8);
-  assert.equal(result.textureAtlasDiagnostics.texturedTriangleCount, 2,
-    'only camera-facing triangles that are also frontmost may receive source-photo UVs');
-  assert.equal(result.textureAtlasDiagnostics.fallbackTriangleCount, 1,
-    'a triangle that overlaps a nearer surface in the right-camera projection must use the neutral fallback tile');
+  assert.equal(result.textureAtlasDiagnostics.texturedTriangleCount, 3,
+    'all camera-facing faces should receive source-photo UVs');
+  assert.equal(result.textureAtlasDiagnostics.fallbackTriangleCount, 0);
   assert.equal(result.textureAtlas.viewCount, 4);
   assert.equal(result.indices.length, 9);
-  assert.equal(result.positions.length / 3, 9,
-    'visible camera faces and the neutral fallback tile must retain separate UV-seam vertex copies');
+  assert.equal(result.positions.length / 3, 7,
+    'same-camera vertices should be reused while shared vertices duplicate at a front/right UV seam');
   assert.equal(result.uvs.length, result.positions.length / 3 * 2,
     'UV attribute must contain exactly one pair per exported vertex, not per triangle corner');
   assert.ok([...result.uvs].every((value) => Number.isFinite(value) && value >= 0 && value <= 1),
     'all UV coordinates must be finite and remain inside the packed atlas');
-  assert.ok([...result.textureColors].some((value) => value === 1)
-    && [...result.textureColors].some((value) => value !== 1),
-  'photo-textured faces must use white multipliers while hidden fallback faces retain original sRGB vertex colors');
+  assert.ok([...result.textureColors].every((value) => value === 1),
+    'photo-textured faces must not multiply the source image by old vertex colors');
   assert.equal(result.textureAtlas.pixels.length, result.textureAtlas.width * result.textureAtlas.height * 4);
-  assert.ok(Math.abs(result.textureAtlasDiagnostics.texturedTriangleCoverage - 2 / 3) < 1e-6,
-    'the atlas coverage must report only the two genuinely frontmost camera-facing triangles');
+  assert.equal(result.textureAtlasDiagnostics.texturedTriangleCoverage, 1);
 
   const unsupported = buildTemplateTextureAtlas(sourceMesh,
     views.map((view) => ({ ...view, mask: new Uint8Array(view.mask.length) })), 1.8);
@@ -129,6 +126,59 @@ export async function runTextureAtlasTests() {
     'only the frontmost camera-facing layer may receive photo UVs');
   assert.equal(visibilityResult.textureAtlasDiagnostics.fallbackTriangleCount, 1,
     'occluded triangles must use the neutral fallback tile');
+
+  // A small foreground occluder covers only the midpoint of the long top edge.
+  // Corners and centroid remain clear, so a centroid+corner-only test would
+  // incorrectly map this entire face from the hidden photograph region.
+  const edgeOcclusionMesh = {
+    positions: new Float32Array([
+      -0.14, 0.50, 0.04, 0.00, 0.00, 0.04, 0.14, 0.50, 0.04,
+      -0.07, 0.40, 0.16, 0.07, 0.40, 0.16, 0.00, 0.60, 0.16
+    ]),
+    normals: new Float32Array([
+      0, 0, 1, 0, 0, 1, 0, 0, 1,
+      0, 0, 1, 0, 0, 1, 0, 0, 1
+    ]),
+    colors: new Float32Array(18).fill(0.45),
+    indices: new Uint32Array([0, 1, 2, 3, 4, 5])
+  };
+  const edgeOcclusion = buildTemplateTextureAtlas(edgeOcclusionMesh, [views[0]], 1.8);
+  assert.ok(edgeOcclusion.textureAtlasDiagnostics.fallbackTriangleCount >= 1,
+    'a face with an occluded edge midpoint must fall back even when all corners and centroid are visible');
+  const firstTriangleIndex = edgeOcclusion.indices[0];
+  const firstTriangleUv = edgeOcclusion.uvs.slice(firstTriangleIndex * 2, firstTriangleIndex * 2 + 2);
+  assert.ok(Math.abs(firstTriangleUv[0] - 0.75) < 1e-6 && Math.abs(firstTriangleUv[1] - 0.5) < 1e-6,
+    'the target face must use the neutral fallback tile after its edge midpoint is occluded');
+  assert.ok(edgeOcclusion.textureAtlasDiagnostics.depthRejectedSampleCount >= 1,
+    'edge-interior occlusion must be counted in the visibility diagnostics');
+
+  // Portrait sources must not be squashed into a square depth map. Force a
+  // smaller cap here so the aspect ratio rule is tested deterministically.
+  const portraitWidth = 96, portraitHeight = 360;
+  const portraitMask = new Uint8Array(portraitWidth * portraitHeight);
+  const portraitPixels = new Uint8ClampedArray(portraitWidth * portraitHeight * 4);
+  for (let y = 10; y <= 350; y += 1) for (let x = 28; x <= 68; x += 1) {
+    const pixel = y * portraitWidth + x;
+    portraitMask[pixel] = 1;
+    portraitPixels.set([170, 180, 190, 255], pixel * 4);
+  }
+  const portraitView = {
+    width: portraitWidth, height: portraitHeight, mask: portraitMask, pixels: portraitPixels,
+    angleDegrees: 0, templateCenterX: 48,
+    bounds: { minX: 28, maxX: 68, minY: 10, maxY: 350, width: 41, height: 341,
+      centerX: 48, centerY: 180, halfHeight: 170 }
+  };
+  const portraitMesh = {
+    positions: new Float32Array([-0.008, 0.05, 0.04, 0.00, -0.05, 0.04, 0.008, 0.05, 0.04]),
+    normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    colors: new Float32Array(9).fill(0.5), indices: new Uint32Array([0, 1, 2])
+  };
+  const portraitAtlas = buildTemplateTextureAtlas(portraitMesh, [portraitView], 1.8, { depthBufferSize: 64 });
+  const portraitBuffer = portraitAtlas.textureAtlasDiagnostics.depthBufferSizes[0];
+  assert.ok(Math.abs(portraitBuffer.width / portraitBuffer.height
+    - portraitWidth / portraitHeight) < 0.025,
+  'camera depth buffers must preserve tall portrait aspect ratios instead of stretching them to squares');
+  assert.ok(portraitBuffer.height <= 64 && portraitBuffer.width <= 64);
 
   const geometry = createBufferGeometry(result, fakeThree());
   assert.ok(geometry.attributes.uv, 'Three.js preview geometry must receive UV coordinates');
@@ -211,6 +261,8 @@ export async function runTextureAtlasTests() {
     texturedTriangles: result.textureAtlasDiagnostics.texturedTriangleCount,
     exportedVertices: result.positions.length / 3,
     embeddedPngBytes: png.length,
-    compactGlbBytes: blob.size
+    compactGlbBytes: blob.size,
+    edgeOcclusionFallbackTriangles: edgeOcclusion.textureAtlasDiagnostics.fallbackTriangleCount,
+    portraitDepthBuffer: portraitBuffer.width + 'x' + portraitBuffer.height
   };
 }

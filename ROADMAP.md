@@ -14,7 +14,17 @@
 
 This document records implementation status. Move an item to **Completed** only after implementation is present, deterministic tests pass, and behavior is verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.8.2` — the stable directional visual-hull path remains the default. The opt-in template proxy now uses shared mid-body registration and a per-camera frontmost-depth test when assigning UV photo triangles. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. The procedural proxy remains non-semantic and unrigged; maintained-character browser review is pending.
+**Current application baseline:** `v0.8.3` — the stable directional visual-hull path remains the default. The opt-in template proxy now uses shared mid-body registration and a per-camera frontmost-depth test when assigning UV photo triangles. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. The procedural proxy remains non-semantic and unrigged; maintained-character browser review is pending.
+
+## Implemented — v0.8.3 portrait-aware depth visibility and triangle-edge protection (synthetic regressions passed; maintained-character review pending)
+
+- [x] Preserve camera aspect ratio when building bounded orthographic depth buffers; use a uniform scale and source-pixel-aware lookup distances.
+- [x] Replace the one-sided depth test with a bounded agreement test that rejects both behind-surface samples and unsupported points that do not match the rasterized surface.
+- [x] Validate triangle corners, all three edge midpoints, and centroid before assigning one source camera to a whole UV triangle.
+- [x] Keep uncertain/occluded faces on the neutral atlas tile with original vertex-color fallback; expose mask, depth-mismatch, and missing-depth rejection counts.
+- [x] Add regressions for an edge-midpoint occluder and portrait-camera depth-buffer aspect ratio.
+- [x] Keep mesh geometry, mobile volume limits, the default visual-hull path, offline processing, and zero-API architecture unchanged.
+- [ ] Re-export the maintained four-photo character and inspect face/hair seams, both profiles, sleeve joins, skirt hem, and rear texture before accepting the release visually.
 
 ## Implemented — v0.8.2 shared side registration and frontmost UV projection (synthetic regressions added; maintained-character review pending)
 

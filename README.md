@@ -2,7 +2,7 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable directional mesh from reference photos locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current baseline: v0.8.2.** The stable directional visual-hull reconstruction remains the default. The opt-in template-guided proxy now maps genuine source photos into a per-triangle UV atlas, preserving face, hair, and garment detail beyond vertex-color resolution. The atlas is exported in standard and compact GLB; OBJ remains vertex-color-only. Geometry remains the existing procedural smooth-union proxy, not a rigged or semantically reconstructed character. The atlas is synthetic-tested, while maintained-character visual review is still pending.
+> **Current baseline: v0.8.3.** The stable directional visual-hull reconstruction remains the default. The opt-in template-guided proxy now maps genuine source photos into a per-triangle UV atlas, preserving face, hair, and garment detail beyond vertex-color resolution. The atlas is exported in standard and compact GLB; OBJ remains vertex-color-only. Geometry remains the existing procedural smooth-union proxy, not a rigged or semantically reconstructed character. The atlas is synthetic-tested, while maintained-character visual review is still pending.
 
 ## What it currently does
 
@@ -27,6 +27,10 @@
 - Processes photos in the browser; source images are never sent to a reconstruction server.
 
 ## v0.7.0 template-guided component profiles (experimental)
+
+### v0.8.3 portrait-correct depth and local UV occlusion guards
+
+The v0.8.2 orbit screenshots showed that portrait references were being rasterized into independently capped square depth buffers. This stretched the vertical sampling scale relative to horizontal, making a nearby depth pixel represent very different source-image distances in the two axes. The atlas also tested only triangle corners and centroid, so a narrow overlapping surface could cross an edge without being detected. v0.8.3 preserves each source camera's aspect ratio in a bounded depth buffer, measures sample proximity back in source pixels, rejects both behind-surface and unsupported front-of-buffer mismatches, and verifies triangle corners, edge midpoints, and centroid before assigning a photograph. Occluded or uncertain faces retain their vertex-color fallback. This is a texture-registration safety improvement, not new geometry or semantic anatomy. The maintained model must still be reviewed for its face, hair, sleeves, hands, and garment transitions.
 
 ### v0.8.2 side-view registration and visibility-tested photo projection
 
