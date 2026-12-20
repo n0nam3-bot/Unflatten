@@ -2,7 +2,16 @@
 
 This document records implementation status. Move an item to **Completed** only after its implementation is present, deterministic tests pass, and the behavior has been verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.8.0` — the stable directional visual-hull path remains the default. The opt-in template proxy now has foreground-guarded per-triangle UV photo projection with a compact GLB PNG atlas; OBJ stays vertex-color-only. This preserves source-photo detail, not new geometry. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. The procedural proxy still lacks semantic anatomy, hidden-surface inference, rigging, and skin weights. Synthetic/export regressions pass; maintained-character visual review remains pending.
+**Current application baseline:** `v0.8.1` — the stable directional visual-hull path remains the default. The opt-in template proxy now has foreground-guarded per-triangle UV photo projection with a compact GLB PNG atlas; OBJ stays vertex-color-only. This preserves source-photo detail, not new geometry. The v0.6.3 constrained yaw-only camera-angle refinement remains active for identifiable layouts. The procedural proxy still lacks semantic anatomy, hidden-surface inference, rigging, and skin weights. Synthetic/export regressions pass; maintained-character visual review remains pending.
+
+## Implemented — v0.8.1 side-view limb separation and hand volume (synthetic regression passed; maintained-character review pending)
+
+- [x] Give left/right sleeves a small mirrored fore/aft offset derived from the measured, unsigned side-depth magnitude; do not claim the side photo identifies anatomical near/far identity.
+- [x] Keep the offset bounded by the measured sleeve radius and preserve the existing front/back lateral centerline tracks.
+- [x] Replace the tiny spherical hand proxy with a larger wrist-to-palm volume and a fused thumb mass.
+- [x] Add output diagnostics and a watertight single-surface regression for the stagger, palm dimensions, and thumb count.
+- [x] Keep the photo atlas, 96³ mobile / 128³ desktop quality policy, default visual hull, and local-only processing unchanged.
+- [ ] Re-export the maintained four-view character and inspect both side views, shoulder joins, palms, skirt-to-thigh transition, and rear silhouette before accepting the proportions.
 
 ## Implemented — v0.8.0 per-triangle multi-view UV photo atlas (synthetic/export regressions passed; maintained-character visual review pending)
 

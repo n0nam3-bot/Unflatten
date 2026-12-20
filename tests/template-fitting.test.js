@@ -414,12 +414,27 @@ export async function runTemplateFittingTests() {
     assert.ok(mesh.templateFit.shapeGroups.includes('face-core'));
     assert.equal(mesh.templateFit.isUnifiedSurface, true,
       'the implicit union must connect the body, limbs, face, hands, and shoes');
+    const appendageDiagnostics = mesh.templateFit.appendageDiagnostics;
+    assert.ok(appendageDiagnostics.armDepthCenterSeparation >= 0.025,
+      'the left and right sleeves must retain a bounded depth stagger instead of collapsing into one side-view ribbon');
+    assert.ok(Math.abs(appendageDiagnostics.leftArmCenterZ - appendageDiagnostics.rightArmCenterZ)
+      <= 1.8 * 0.036,
+    'the mirrored sleeve-depth prior must remain tightly bounded');
+    assert.ok(appendageDiagnostics.palmRadii[0] >= 0.039
+      && appendageDiagnostics.palmRadii[1] >= 0.055
+      && appendageDiagnostics.palmRadii[2] >= 0.032,
+    'wrist-to-palm geometry must be larger than the previous tiny spherical hand proxy');
+    assert.equal(appendageDiagnostics.thumbVolumeCount, 2,
+      'both hands must include a fused outward thumb volume');
+    assert.equal(mesh.surfaceDiagnostics.implicitGrid.thumbVolumeCount, 2);
+    assert.ok(mesh.surfaceDiagnostics.watertight,
+      'the added palm/thumb volumes must preserve the single watertight surface');
     assert.equal(mesh.surfaceDiagnostics.connectedComponentCount, 1);
     assert.equal(mesh.surfaceDiagnostics.boundaryEdgeCount, 0);
     assert.equal(mesh.surfaceDiagnostics.nonManifoldEdgeCount, 0);
     assert.equal(mesh.surfaceMethod, 'smooth-union-sdf-marching-tetrahedra');
     assert.ok(mesh.surfaceDiagnostics.implicitGrid.activeCells > 0);
-    assert.equal(mesh.surfaceDiagnostics.implicitGrid.armBlend, 'measured-side-depth-volume-and-extended-shoulder-taper');
+    assert.equal(mesh.surfaceDiagnostics.implicitGrid.armBlend, 'measured-side-depth-with-mirrored-profile-stagger-and-extended-shoulder-taper');
     assert.equal(mesh.surfaceDiagnostics.implicitGrid.legBlend, 'measured-side-depth-with-left-right-stagger-and-extended-hip-taper');
     assert.equal(mesh.surfaceDiagnostics.implicitGrid.shoulderBlend, 'broad-at-deltoid-tapering-through-upper-arm');
     assert.equal(mesh.surfaceDiagnostics.implicitGrid.hipBlend, 'broad-at-hip-tapering-through-upper-thigh');

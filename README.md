@@ -2,7 +2,7 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable directional mesh from reference photos locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current baseline: v0.8.0.** The stable directional visual-hull reconstruction remains the default. The opt-in template-guided proxy now maps genuine source photos into a per-triangle UV atlas, preserving face, hair, and garment detail beyond vertex-color resolution. The atlas is exported in standard and compact GLB; OBJ remains vertex-color-only. Geometry remains the existing procedural smooth-union proxy, not a rigged or semantically reconstructed character. The atlas is synthetic-tested, while maintained-character visual review is still pending.
+> **Current baseline: v0.8.1.** The stable directional visual-hull reconstruction remains the default. The opt-in template-guided proxy now maps genuine source photos into a per-triangle UV atlas, preserving face, hair, and garment detail beyond vertex-color resolution. The atlas is exported in standard and compact GLB; OBJ remains vertex-color-only. Geometry remains the existing procedural smooth-union proxy, not a rigged or semantically reconstructed character. The atlas is synthetic-tested, while maintained-character visual review is still pending.
 
 ## What it currently does
 
@@ -28,7 +28,11 @@
 
 ## v0.7.0 template-guided component profiles (experimental)
 
-### v0.8.0 per-triangle multi-view UV photo atlas
+### v0.8.1
+
+The v0.8.0 orbit screenshots showed that the two sleeves shared the same fore/aft center plane, so they collapsed into one ribbon-like shape in side views. v0.8.1 applies a small, bounded mirrored depth stagger to the left/right sleeves using the existing genuine side-view depth magnitude; side photographs still do not assign a named near/far arm. The hand proxy now uses a larger wrist-to-palm ellipsoid and a fused outward thumb volume. This adds readable side-view arm separation and a fuller hand transition without claiming fingers, semantic anatomy, or articulation. The stable visual-hull default, photo atlas, grid resolution, and local-only processing remain unchanged.
+
+## v0.8.0 per-triangle multi-view UV photo atlas
 
 The v0.7.9 maintained-character screenshots showed that vertex colors still blur eyes, facial line art, hair strands, and garment patterns: one color sample per mesh vertex cannot preserve source-photo resolution. v0.8.0 adds a UV atlas to the optional template-guided proxy. Each triangle is assigned to the strongest-facing genuine camera only when its centroid and all three projected corners land inside the source foreground mask or its two-pixel edge guard. Vertices are duplicated only where a triangle changes camera, preserving UV seams while keeping source geometry unchanged. Unsupported faces use a neutral atlas tile and retain their original vertex colors.
 

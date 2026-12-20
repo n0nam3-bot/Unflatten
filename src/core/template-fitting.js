@@ -1238,6 +1238,25 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     rz: (p, t) => p.depth * coreDepthScale(t)
   };
 
+  // The two arms share only an unsigned depth magnitude from profile views.
+  // Assign a small mirrored depth stagger as an explicit bilateral prior so
+  // the arms do not collapse into one ribbon when viewed from the side. The
+  // sign is not inferred from a side photo and remains bounded by sleeve size.
+  const armDepthAt = (profile, t, side) => {
+    const depthTrack = tracks.armDepth;
+    const sampleT = clamp(t, depthTrack.start, depthTrack.end);
+    const support = sampleContourTrack(depthTrack, sampleT, 'support');
+    const measuredRadius = sampleContourTrack(depthTrack, sampleT, 'radiusZ');
+    const measuredCenter = sampleContourTrack(depthTrack, sampleT, 'centerZ');
+    const priorRadius = profile.depth * 0.22;
+    const radiusZ = Math.max(0.014, Math.min(0.075, priorRadius * (1 - support) + measuredRadius * support));
+    const priorCenter = profile.depth * 0.72;
+    const baseCenterZ = priorCenter * (1 - support) + measuredCenter * support;
+    const stagger = Math.min(targetHeight * 0.018, radiusZ * 0.42);
+    const signedStagger = (side === 'left' ? -1 : 1) * stagger;
+    return { radiusZ, baseCenterZ, centerZ: baseCenterZ + signedStagger, stagger };
+  };
+
   const armSections = ['left', 'right'].map((side) => {
     const track = tracks.arms[side];
     return {
@@ -1247,23 +1266,9 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
         const attach = 0.68 + 0.32 * smoothStep(0.245, 0.335, t);
         return Math.max(0.012, measured * attach);
       },
-      rz: (p, t) => {
-        const depthTrack = tracks.armDepth;
-        const clampedT = clamp(t, depthTrack.start, depthTrack.end);
-        const support = sampleContourTrack(depthTrack, clampedT, 'support');
-        const measured = sampleContourTrack(depthTrack, clampedT, 'radiusZ');
-        const prior = p.depth * 0.22;
-        return Math.max(0.014, Math.min(0.075, prior * (1 - support) + measured * support));
-      },
+      rz: (p, t) => armDepthAt(p, t, side).radiusZ,
       cx: (p, t) => sampleContourTrack(track, clamp(t, track.start, track.end), 'centerX'),
-      cz: (p, t) => {
-        const depthTrack = tracks.armDepth;
-        const clampedT = clamp(t, depthTrack.start, depthTrack.end);
-        const support = sampleContourTrack(depthTrack, clampedT, 'support');
-        const measured = sampleContourTrack(depthTrack, clampedT, 'centerZ');
-        const prior = p.depth * 0.72;
-        return prior * (1 - support) + measured * support;
-      }
+      cz: (p, t) => armDepthAt(p, t, side).centerZ
     };
   });
   const legSections = ['left', 'right'].map((side) => {
@@ -1306,12 +1311,27 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     const track = tracks.arms[side];
     const handX = sampleContourTrack(track, track.end, 'centerX');
     const handT = track.end;
-    const depthTrack = tracks.armDepth;
     const depthProfile = profileAt(profiles, handT);
-    const support = sampleContourTrack(depthTrack, handT, 'support');
-    const measuredZ = sampleContourTrack(depthTrack, handT, 'centerZ');
-    const handZ = depthProfile.depth * 0.72 * (1 - support) + measuredZ * support;
-    return { center: [handX, (0.5 - 0.615) * targetHeight, handZ], radii: [0.030, 0.045, 0.032] };
+    const depth = armDepthAt(depthProfile, handT, side);
+    const palmDepth = clamp(depth.radiusZ * 0.90, targetHeight * 0.018, targetHeight * 0.031);
+    return {
+      center: [handX, (0.5 - 0.619) * targetHeight, depth.centerZ],
+      radii: [targetHeight * 0.022, targetHeight * 0.033, palmDepth]
+    };
+  });
+  // A small outward thumb volume gives the palm a readable hand silhouette
+  // while remaining fused into the wrist. It is a procedural shape prior,
+  // not finger recognition or a claim of articulated anatomy.
+  const thumbShapes = ['left', 'right'].map((side) => {
+    const track = tracks.arms[side];
+    const handX = sampleContourTrack(track, track.end, 'centerX');
+    const handT = track.end;
+    const sign = side === 'left' ? -1 : 1;
+    const depth = armDepthAt(profileAt(profiles, handT), handT, side);
+    return {
+      center: [handX + sign * targetHeight * 0.018, (0.5 - 0.607) * targetHeight, depth.centerZ],
+      radii: [targetHeight * 0.012, targetHeight * 0.019, Math.max(targetHeight * 0.014, depth.radiusZ * 0.58)]
+    };
   });
   const shoeShapes = ['left', 'right'].map((side) => {
     const track = tracks.legs[side];
@@ -1390,7 +1410,11 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
         distance = smoothMinimum(distance, faceDistance, 0.006);
         for (const shape of handShapes) {
           distance = smoothMinimum(distance,
-            ellipsoidDistance(x, y, z, shape.center, shape.radii), 0.010);
+            ellipsoidDistance(x, y, z, shape.center, shape.radii), 0.014);
+        }
+        for (const shape of thumbShapes) {
+          distance = smoothMinimum(distance,
+            ellipsoidDistance(x, y, z, shape.center, shape.radii), 0.009);
         }
         for (const shape of shoeShapes) {
           distance = smoothMinimum(distance,
@@ -1555,10 +1579,22 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     normals[offset] /= length; normals[offset + 1] /= length; normals[offset + 2] /= length;
   }
 
+  const diagnosticProfile = profileAt(profiles, 0.46);
+  const leftArmDepth = armDepthAt(diagnosticProfile, 0.46, 'left');
+  const rightArmDepth = armDepthAt(diagnosticProfile, 0.46, 'right');
   return {
     positions: new Float32Array(positions),
     normals,
     indices: new Uint32Array(indices),
+    appendageDiagnostics: {
+      leftArmCenterZ: leftArmDepth.centerZ,
+      rightArmCenterZ: rightArmDepth.centerZ,
+      armDepthCenterSeparation: Math.abs(rightArmDepth.centerZ - leftArmDepth.centerZ),
+      armDepthStaggerPerSide: leftArmDepth.stagger,
+      palmRadii: [...handShapes[0].radii],
+      thumbVolumeCount: thumbShapes.length,
+      handWristOverlap: 0.014
+    },
     gridDimensions: [nx, ny, nz],
     activeCellCount,
     gridSampleCount: grid.length,
@@ -1678,7 +1714,10 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         sampledPoints: surface.gridSampleCount,
         activeCells: surface.activeCellCount,
         smoothUnionRadius: 0.024,
-        armBlend: 'measured-side-depth-volume-and-extended-shoulder-taper',
+        armBlend: 'measured-side-depth-with-mirrored-profile-stagger-and-extended-shoulder-taper',
+        armDepthCenterSeparation: surface.appendageDiagnostics.armDepthCenterSeparation,
+        palmRadii: surface.appendageDiagnostics.palmRadii,
+        thumbVolumeCount: surface.appendageDiagnostics.thumbVolumeCount,
         legBlend: 'measured-side-depth-with-left-right-stagger-and-extended-hip-taper',
         armDepthSamples: tracks.supportedArmDepthSamples,
         legDepthSamples: tracks.supportedLegDepthSamples,
@@ -1705,6 +1744,7 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
       profileSamples: fitted.sampleCount,
       conditionedSections: fitted.conditionedSections,
       sideProfileDiagnostics: fitted.sideProfileDiagnostics,
+      appendageDiagnostics: surface.appendageDiagnostics,
       contourDiagnostics: {
         genuineCardinalViews: tracks.genuineCardinalViews,
         supportedArmSamples: tracks.supportedArmSamples,

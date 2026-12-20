@@ -1,7 +1,13 @@
-# Unflatten reconstruction pipeline — 0.8.0
+# Unflatten reconstruction pipeline — 0.8.1
 ## ZIP upload and audit persistence semantics
 
 The Upload job validates and extracts each direct-child ZIP into its isolated GitHub Actions workspace, then packages the expanded repository snapshot and manifest as a short-lived artifact. This is a temporary runner operation, not a commit to main. The Audit job restores that snapshot, applies release preparation, regenerates the file index, and runs the full test suite. Only after every audit check passes does the workflow remove processed ZIPs and commit the extracted/updated repository tree. Therefore, a successful Upload stage followed by a failed Audit stage leaves the ZIP in uploads/ and does not show its expanded source files in the repository. The correct recovery is to upload a repair ZIP or rerun the pipeline with all required source archives still present; do not assume runner-local extracted files persisted.
+
+## v0.8.1: side-view sleeve separation and fuller hand transition
+
+The v0.8.0 maintained-character orbit screenshots showed that both arms used the same fore/aft center plane. Because a side camera collapses the front/back lateral X positions onto one image column, the two sleeve volumes overlapped and read as a single ribbon. v0.8.1 retains the genuine side-derived unsigned depth magnitude but adds a bounded mirrored depth offset: each arm moves by at most 1.8% of target height and at most 42% of its measured side-depth radius. The left/right sign is a bilateral symmetry prior only; neither side photo nor image label is used to claim which named arm is nearer.
+
+The small spherical hand proxy is replaced with a larger wrist-to-palm ellipsoid and a separate fused thumb ellipsoid at each hand. The additions participate in the same smooth-union signed-distance field, so topology remains one continuous surface. Tests verify nonzero bounded arm-depth separation, minimum palm dimensions, two thumb volumes, and a watertight result. The change is limited to the optional template path: it does not alter silhouettes, atlas UV assignments, the default visual-hull path, mobile grid limits, or photo privacy. It remains a procedural shape prior, not semantic finger reconstruction or a rig.
 
 ## v0.8.0: per-triangle multi-view UV photo atlas
 

@@ -255,8 +255,9 @@ function updateHandoff() {
     `- The v${VERSION} Template-guided components selector remains opt-in;`);
   const limitations = /- The v(\d+\.\d+\.\d+) proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas\. Maintain the stable visual-hull fallback until [^\n]+\./;
   const limitationMatch = source.match(limitations);
-  const atlasLimitation = '- The v0.8.0 opt-in proxy includes a genuine-view, foreground-guarded UV photo atlas, but still has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, or hidden-anatomy inference.';
-  if (!limitationMatch && !(VERSION.startsWith('0.8.') && source.includes(atlasLimitation))) {
+  const atlasLimitationPattern = /^- The v(\d+\.\d+\.\d+) opt-in proxy includes a genuine-view, foreground-guarded UV photo atlas[^\n]*\.$/m;
+  const atlasLimitationMatch = source.match(atlasLimitationPattern);
+  if (!limitationMatch && !(VERSION.startsWith('0.8.') && atlasLimitationMatch)) {
     throw new Error('Could not locate template proxy limitations invariant.');
   }
   const limitationVersion = limitationMatch?.[1].split('.').map(Number);

@@ -125,9 +125,9 @@ function synchronizeReleaseLabels() {
 function makeTemplateQualityHandoffInvariantVersionAgnostic() {
   const file = 'scripts/apply-template-quality.mjs';
   let source = read(file);
-  const atlasGuard = "const atlasLimitation = '- The v0.8.0 opt-in proxy includes a genuine-view, foreground-guarded UV photo atlas";
+  const atlasGuard = 'const atlasLimitationPattern = /^- The v\\d+\\.\\d+\\.\\d+ opt-in proxy includes a genuine-view, foreground-guarded UV photo atlas[^\\n]*\\.$/m;';
   if (source.includes(atlasGuard)) {
-    console.log('✓ Template-quality Handoff guard recognizes the UV-atlas proxy invariant.');
+    console.log('✓ Template-quality Handoff guard recognizes the versioned UV-atlas proxy invariant.');
     return;
   }
   const start = source.indexOf('  const limitations = ');
@@ -137,8 +137,9 @@ function makeTemplateQualityHandoffInvariantVersionAgnostic() {
   }
   const replacement = String.raw`  const limitations = /- The v(\d+\.\d+\.\d+) proxy has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, hidden-anatomy inference, or UV texture atlas\. Maintain the stable visual-hull fallback until [^\n]+\./;
   const limitationMatch = source.match(limitations);
-  const atlasLimitation = '- The v0.8.0 opt-in proxy includes a genuine-view, foreground-guarded UV photo atlas, but still has no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, or hidden-anatomy inference.';
-  if (!limitationMatch && !(VERSION.startsWith('0.8.') && source.includes(atlasLimitation))) {
+  const atlasLimitationPattern = /^- The v(\d+\.\d+\.\d+) opt-in proxy includes a genuine-view, foreground-guarded UV photo atlas[^\n]*\.$/m;
+  const atlasLimitationMatch = source.match(atlasLimitationPattern);
+  if (!limitationMatch && !(VERSION.startsWith('0.8.') && atlasLimitationMatch)) {
     throw new Error('Could not locate template proxy limitations invariant.');
   }
   const limitationVersion = limitationMatch?.[1].split('.').map(Number);
@@ -149,7 +150,7 @@ function makeTemplateQualityHandoffInvariantVersionAgnostic() {
 `;
   source = source.slice(0, start) + replacement + source.slice(end);
   write(file, source);
-  console.log('✓ Extended template-quality Handoff guard for v0.8.x UV-atlas proxy invariants.');
+  console.log('✓ Extended template-quality Handoff guard for all v0.8.x UV-atlas proxy versions.');
 }
 
 function addProxyVersionRepeatabilityRegression() {
@@ -276,7 +277,7 @@ if (/^(?:0\.7\.(?:3|4|5|6|[7-9]|\d{2,})|0\.8\.\d+)$/.test(version)) {
     || !testsSource.includes('cappedLoopCount'))) {
     throw new Error(`v${version} expects side-fitted arm depth and tiny-boundary-loop regressions; refusing an incomplete template release.`);
   }
-  if (['0.7.5', '0.7.6', '0.7.7', '0.7.8', '0.8.0'].includes(version) && (!templateSource.includes("side silhouette's half-depth")
+  if (['0.7.5', '0.7.6', '0.7.7', '0.7.8', '0.8.0', '0.8.1'].includes(version) && (!templateSource.includes("side silhouette's half-depth")
     || !templateSource.includes('faceCore: { center: faceCenter, radii: faceRadii }')
     || !testsSource.includes('connected side silhouettes must provide arm-depth support')
     || !testsSource.includes('face proxy depth must stay close to the head envelope'))) {
@@ -310,5 +311,10 @@ if (version === '0.8.0') {
 } else {
   console.log(`✓ Skipped v0.8.0 UV atlas verifier (audit baseline ${version}).`);
 }
+if (version === '0.8.1') {
+  await import('./apply-v081.mjs');
+} else {
+  console.log(`✓ Skipped v0.8.1 appendage geometry patcher (audit baseline ${version}).`);
+}
 updateAuditExtractionDocumentation();
-console.log(`✓ Audit preflight prepared: dynamic v${JSON.parse(read('package.json')).version} cache checks; part-aware, visible-surface, free-space, unified-template, edge-preserving colors, multi-view UV photo atlas, connected-side silhouette depth, and measured limb volume preserved when required.`);
+console.log(`✓ Audit preflight prepared: dynamic v${JSON.parse(read('package.json')).version} cache checks; part-aware, visible-surface, free-space, unified-template, edge-preserving colors, multi-view UV photo atlas, mirrored sleeve-depth separation, palm/thumb geometry, connected-side silhouette depth, and measured limb volume preserved when required.`);
