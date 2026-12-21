@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { fitTemplateProfiles, fitContourComponentTracks, sampleTemplateViewColor, repairSmallBoundaryLoops, reconstructTemplateGuidedMesh, normalizeTemplateShapeAdjustments, buildViewSectionPlanes, evaluateViewConstrainedSectionDistance } from '../src/core/template-fitting.js';
+import { fitTemplateProfiles, fitContourComponentTracks, sampleTemplateViewColor, repairSmallBoundaryLoops, reconstructTemplateGuidedMesh, normalizeTemplateShapeAdjustments, buildViewSectionPlanes, evaluateViewConstrainedSectionDistance, getViewSectionRoundingRadius } from '../src/core/template-fitting.js';
 
 function makeView(angleDegrees, halfWidth, color) {
   const width = 128;
@@ -104,6 +104,55 @@ function makeContourView(angleDegrees, color = [165, 170, 185]) {
   };
 }
 
+function makeSkirtView(angleDegrees, color = [165, 170, 185]) {
+  const width = 128;
+  const height = 160;
+  const mask = new Uint8Array(width * height);
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  const top = 8;
+  const bottom = 151;
+  const isFrontBack = Math.min(
+    Math.abs(angleDegrees), Math.abs(angleDegrees - 180), Math.abs(angleDegrees - 360)
+  ) <= 2;
+  const addRun = (y, center, radius) => {
+    const left = Math.max(0, Math.floor(center - radius));
+    const right = Math.min(width - 1, Math.ceil(center + radius));
+    for (let x = left; x <= right; x += 1) {
+      const offset = y * width + x;
+      mask[offset] = 1;
+      pixels.set([...color, 255], offset * 4);
+    }
+  };
+  for (let y = top; y <= bottom; y += 1) {
+    const t = (y - top) / (bottom - top);
+    if (t < 0.23) addRun(y, 64, 8 + 3 * Math.sin((t / 0.23) * Math.PI));
+    else if (t < 0.31) addRun(y, 64, 11);
+    else if (t < 0.53) addRun(y, 64, 14);
+    else if (t < 0.79) addRun(y, 64, isFrontBack ? 24 : 13);
+    else if (!isFrontBack) addRun(y, 64, 5);
+
+    if (isFrontBack && t >= 0.31 && t <= 0.53) {
+      addRun(y, 41, 4);
+      addRun(y, 87, 4);
+    }
+    if (isFrontBack && t >= 0.80 && t <= 0.99) {
+      addRun(y, 54, 4);
+      addRun(y, 74, 4);
+    }
+  }
+  let minX = width, minY = height, maxX = -1, maxY = -1;
+  for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {
+    if (!mask[y * width + x]) continue;
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+  }
+  return {
+    width, height, mask, pixels, angleDegrees,
+    bounds: { minX, maxX, minY, maxY, width: maxX - minX + 1,
+      height: maxY - minY + 1, centerX: (minX + maxX) / 2 }
+  };
+}
+
 function makeConnectedSideView(angleDegrees, color = [55, 60, 70]) {
   const view = makeContourView(angleDegrees, color);
   const screenSide = -Math.sign(Math.sin(angleDegrees * Math.PI / 180));
@@ -180,6 +229,20 @@ export async function runTemplateFittingTests() {
   assert.ok(evaluateViewConstrainedSectionDistance(0, 0, asymmetricPlanes) < 0);
   assert.ok(evaluateViewConstrainedSectionDistance(0.46, 0, asymmetricPlanes) > 0,
     'asymmetric right-side silhouette bounds must remain asymmetric rather than being recentered into an ellipse');
+
+  const adaptiveRounding = getViewSectionRoundingRadius({ width: 0.25, depth: 0.12 }, 1.8);
+  assert.ok(adaptiveRounding > 0.012 && adaptiveRounding <= 0.014,
+    'measured sections should receive visibly useful but character-height-bounded corner rounding');
+  const cardinalPlanes = buildViewSectionPlanes([
+    { angleDegrees: 0, min: -0.30, max: 0.30 },
+    { angleDegrees: 90, min: -0.20, max: 0.20 }
+  ]);
+  const roundedSide = evaluateViewConstrainedSectionDistance(0.30, 0, cardinalPlanes, adaptiveRounding);
+  const roundedCorner = evaluateViewConstrainedSectionDistance(0.30, 0.20, cardinalPlanes, adaptiveRounding);
+  assert.ok(Math.abs(roundedSide) < 0.002,
+    'profile-local rounding must retain the directly observed cardinal silhouette along each measured face');
+  assert.ok(roundedCorner > 0.008,
+    'profile-local rounding must soften the otherwise rectangular corner between sparse cardinal views');
 
   // A tall hair extension shifts the full mask bounding-box midpoint onto a
   // detached narrow arm run. Registration must still select the widest
@@ -594,10 +657,30 @@ export async function runTemplateFittingTests() {
       'production four-view geometry must use measured camera intervals, not only expose a diagnostic fitter');
     assert.equal(neutralContourMesh.templateFit.crossSectionDiagnostics.sourceViewCount, 4);
     assert.equal(neutralContourMesh.surfaceDiagnostics.implicitGrid.coreCrossSection,
-      'genuine-view-projection-strip-intersection-with-rounded-convex-corners');
+      'genuine-view-projection-strip-intersection-with-adaptive-rounded-convex-corners');
     assert.equal(neutralContourMesh.surfaceDiagnostics.implicitGrid.coreCrossSectionViews, 4);
     assert.ok(neutralContourMesh.surfaceDiagnostics.implicitGrid.coreCrossSectionMeasuredIntervals > 40,
       'the production SDF must receive measured per-height constraints from all four cardinal photographs');
+
+    const skirtViews = [0, 90, 180, 270].map((angle) => makeSkirtView(angle));
+    const skirtFit = fitTemplateProfiles(skirtViews, { targetHeight: 1.8, profileSamples: 36 });
+    const skirtProfile = skirtFit.profiles[Math.round(0.70 * (skirtFit.profiles.length - 1))];
+    assert.ok(skirtProfile.width > 0.24 && skirtProfile.outerWidth > 0.24,
+      'the synthetic lower-skirt view set must preserve its measured wide section at normalized height 0.70');
+    assert.deepEqual(mesh.surfaceDiagnostics.implicitGrid.coreSectionRange, [0.015, 0.775],
+      'the production SDF must keep the measured garment section through the lower skirt instead of ending at the upper thigh');
+    assert.equal(mesh.surfaceDiagnostics.implicitGrid.coreCornerRounding,
+      'shared-local-profile-radius-18-percent-capped-at-0.014-units');
+    const skirtBandY = (0.5 - 0.70) * 1.8;
+    const skirtBandXs = [];
+    for (let vertex = 0; vertex < mesh.positions.length / 3; vertex += 1) {
+      const x = mesh.positions[vertex * 3];
+      const y = mesh.positions[vertex * 3 + 1];
+      if (Math.abs(y - skirtBandY) <= 0.045) skirtBandXs.push(Math.abs(x));
+    }
+    assert.ok(skirtBandXs.length > 12 && Math.max(...skirtBandXs) > 0.24,
+      'the production mesh must retain a broad measured lower-garment cross-section below the former core cutoff');
+
     const contourMesh = await reconstructTemplateGuidedMesh(fourCardinalViews, {
       resolution: 64, profileSamples: 36,
       shapeAdjustments: { headWidth: 35, headDepth: 35, shoulderWidth: 35, torsoWidth: 35,

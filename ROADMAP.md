@@ -12,6 +12,15 @@
 
 # Unflatten roadmap
 
+## Implemented — v0.9.1 complete measured garment section and shared cross-section rounding (synthetic regression added; maintained-character review pending)
+
+- [x] Extend the measured core signed-distance surface from normalized height 0.60 through 0.775, aligning the production garment envelope with the main measured skirt band through the measured 0.775 section end.
+- [x] Keep measured lower-limb volumes fused through the skirt-to-thigh transition rather than replacing the garment with two limb-only sections above the hem.
+- [x] Keep the same bounded local corner radius in geometry extraction and inverse photo-coordinate classification.
+- [x] Use one shared rounding function for surface extraction and inverse photo-coordinate classification so Fit Studio texture projection remains registered.
+- [x] Add a synthetic four-cardinal-view skirt fixture proving the lower garment retains its measured width and the output remains watertight.
+- [ ] Re-export the maintained character and inspect skirt hem, thigh transition, side/rear contour, face, and diagonal views. Synthetic geometry tests do not establish visual likeness.
+
 ## Implemented — v0.9.0 measured-view constrained core geometry (synthetic silhouette regressions passed; maintained-character review required)
 
 - [x] Retain the actual left/right projected bounds of the central foreground run from each genuine source view at every height section.
@@ -26,7 +35,7 @@
 
 This document records implementation status. Move an item to **Completed** only after implementation is present, deterministic tests pass, and behavior is verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.9.0` — Template-guided is the selected browser-based development path with local Fit Studio corrections and continuity-regularized front/back limb contour assignment. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
+**Current application baseline:** `v0.9.1` — Template-guided is the selected browser-based development path with local Fit Studio corrections and continuity-regularized front/back limb contour assignment. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
 
 ## Completed — v0.8.7 release-preflight forward compatibility
 

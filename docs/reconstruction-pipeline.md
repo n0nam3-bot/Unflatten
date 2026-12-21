@@ -1,4 +1,4 @@
-# Unflatten reconstruction pipeline — 0.9.0
+# Unflatten reconstruction pipeline — 0.9.1
 ## v0.9.0: measured-view constrained core cross sections
 
 The prior core reconstructed each height row as a centred ellipse whose width/depth were least-squares estimates across cameras, then applied fixed neck/shoulder shaping. That discarded each camera's actual left and right silhouette bounds and could generate a plausible-looking section that did not fit any one photograph. v0.9.0 keeps the measured central-run interval for every genuine view at every profile row. Each interval constrains the world-space projection `X*cos(angle) + Z*sin(angle)`. Intersecting these strips produces a bounded convex cross-section; a small log-sum-exp soft maximum rounds the corners without overriding the observed silhouette supports. Opposing and duplicate camera constraints are merged conservatively.

@@ -2,7 +2,11 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable directional mesh from reference photos locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current baseline: v0.9.0.** Template-guided is the selected browser-based development path. Its unified core intersects measured per-height silhouette intervals from genuine views, with local Fit Studio corrections. The older directional visual-hull method remains available only as a coarse, potentially blocky fallback; it is not the target model quality. Reconstruction and editing stay entirely in the browser, with no backend, hosted AI or paid service.
+> **Current baseline: v0.9.1.** Template-guided is the selected browser-based development path. Its unified core intersects measured per-height silhouette intervals from genuine views, with local Fit Studio corrections. The older directional visual-hull method remains available only as a coarse, potentially blocky fallback; it is not the target model quality. Reconstruction and editing stay entirely in the browser, with no backend, hosted AI or paid service.
+
+## v0.9.1 — extended measured garment section
+
+The v0.9.0 measured-view core stopped at normalized body height 0.60 even though the skirt flare remained broad below that cutoff. That left the lower garment outside the measured core and allowed the two leg proxies to replace the skirt silhouette too early. v0.9.1 carries the measured multi-view cross-section through normalized height 0.775, while the measured leg volumes remain fused through the garment transition. The existing bounded local corner radius remains derived from the narrowest section dimension and is shared by geometry and inverse photo-coordinate classification. This improves the observed garment envelope; it does not infer cloth folds, hidden anatomy, or unobserved views. Maintained-character visual review is still required.
 
 ## What it currently does
 

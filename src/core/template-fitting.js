@@ -685,7 +685,9 @@ function topologyDiagnostics(positions, indices) {
   }
   for (const uses of edgeUse.values()) {
     if (uses === 1) boundaryEdgeCount += 1;
-    else if (uses > 2) nonManifoldEdgeCount += 1;
+    else if (uses > 2) {
+      nonManifoldEdgeCount += 1;
+    }
   }
   return {
     boundaryEdgeCount,
@@ -1557,6 +1559,21 @@ export function evaluateViewConstrainedSectionDistance(x, z, planes, smoothingRa
   return maximum + radius * Math.log(Math.max(1e-12, exponentialSum));
 }
 
+/**
+ * Choose one local, height-scaled rounding radius for the measured convex
+ * section. It is deliberately bounded by character height so large shoulders
+ * or skirt sections do not erase observed silhouette corners. Geometry and
+ * inverse photo-coordinate classification must use this same radius.
+ */
+export function getViewSectionRoundingRadius(profile, targetHeight = 1.8) {
+  const height = clamp(Number(targetHeight) || 1.8, 0.5, 4);
+  const width = Number(profile?.width);
+  const depth = Number(profile?.depth);
+  const minimumRadius = Number.isFinite(width) && Number.isFinite(depth)
+    ? Math.max(0, Math.min(width, depth)) : 0;
+  return clamp(minimumRadius * 0.18, 0.004, 0.014);
+}
+
 function cappedViewConstrainedDistance(x, z, planes, rawT, start, end, targetHeight, smoothingRadius) {
   const radialDistance = evaluateViewConstrainedSectionDistance(x, z, planes, smoothingRadius);
   if (!Number.isFinite(radialDistance)) return null;
@@ -1616,7 +1633,10 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
   const legThicknessScale = scale('legThickness');
   const handSizeScale = scale('handSize');
   const legGapOffset = targetHeight * 0.06 * (shapeAdjustments.legGap || 0) / 100;
-  const coreSection = { start: 0.015, end: 0.60 };
+  // Keep the main measured garment surface through the fitted skirt hem.
+  // Legs begin higher so their volumes fuse into the skirt instead of
+  // replacing the lower garment with two isolated limb shells.
+  const coreSection = { start: 0.015, end: 0.775 };
 
   // The two arms share only an unsigned depth magnitude from profile views.
   // Assign a small mirrored depth stagger as an explicit bilateral prior so
@@ -1734,7 +1754,7 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
         rz: Math.max(0.006, p.depth * correctedCoreDepth(sampleT)),
         cz: 0,
         planes: buildViewSectionPlanes(p.viewBounds, correctedCoreWidth(sampleT), correctedCoreDepth(sampleT)),
-        roundingRadius: clamp(Math.min(p.width, p.depth) * 0.18, 0.004, 0.014),
+        roundingRadius: getViewSectionRoundingRadius(p, targetHeight),
         insideY: t >= coreSection.start && t <= coreSection.end
       },
       arms: armSections.map((section) => ({
@@ -1994,7 +2014,7 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     const measuredCoreDistance = corePlanes
       ? cappedViewConstrainedDistance(x, z, corePlanes, rawT,
         coreSection.start, coreSection.end, targetHeight,
-        clamp(Math.min(profile.width, profile.depth) * 0.18, 0.004, 0.014))
+        getViewSectionRoundingRadius(profile, targetHeight))
       : null;
     const coreDistance = Number.isFinite(measuredCoreDistance)
       ? measuredCoreDistance
@@ -2125,6 +2145,8 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
       handWristOverlap: 0.014
     },
     gridDimensions: [nx, ny, nz],
+    coreSectionRange: [coreSection.start, coreSection.end],
+    coreCornerRounding: 'shared-local-profile-radius-18-percent-capped-at-0.014-units',
     gridSpacing: [dx, dy, dz],
     activeCellCount,
     gridSampleCount: grid.length,
@@ -2265,8 +2287,10 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         topBottomSurfaceFallbackTriangles: textureProjection.textureAtlasDiagnostics.topBottomFallbackTriangleCount,
         topBottomSurfaceFallback: 'world-depth-weighted-axial-front-back-linear-rgb-consensus',
         gradientOrientation: 'world-x-right-y-up-z-forward',
-        coreCrossSection: 'genuine-view-projection-strip-intersection-with-rounded-convex-corners',
+        coreCrossSection: 'genuine-view-projection-strip-intersection-with-adaptive-rounded-convex-corners',
         coreCrossSectionViews: fitted.crossSectionDiagnostics.sourceViewCount,
+        coreSectionRange: [...surface.coreSectionRange],
+        coreCornerRounding: surface.coreCornerRounding,
         coreCrossSectionMeasuredIntervals: fitted.crossSectionDiagnostics.measuredIntervalCount,
         photoCoordinateRemap: surface.photoProjectionDiagnostics,
         projectionCoordinateSpace: 'pre-adjustment-measured-photo-space',
