@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { fitTemplateProfiles, fitContourComponentTracks, sampleTemplateViewColor, repairSmallBoundaryLoops, reconstructTemplateGuidedMesh, normalizeTemplateShapeAdjustments } from '../src/core/template-fitting.js';
+import { fitTemplateProfiles, fitContourComponentTracks, sampleTemplateViewColor, repairSmallBoundaryLoops, reconstructTemplateGuidedMesh, normalizeTemplateShapeAdjustments, buildViewSectionPlanes, evaluateViewConstrainedSectionDistance } from '../src/core/template-fitting.js';
 
 function makeView(angleDegrees, halfWidth, color) {
   const width = 128;
@@ -148,6 +148,38 @@ export async function runTemplateFittingTests() {
   assert.ok(fitted.conditionedSections >= 30, 'cardinal front/side observations should condition most profile sections');
   assert.ok(fitted.dimensions.width > fitted.dimensions.depth, 'front width should exceed side depth for the test subject');
   assert.ok(fitted.profiles.every((item) => item.width > 0 && item.depth > 0));
+
+  assert.equal(fitted.crossSectionDiagnostics.method, 'genuine-view-projection-strip-intersection',
+    'the core must be fitted from genuine camera silhouette intervals instead of an ellipse-only cross section');
+  assert.equal(fitted.crossSectionDiagnostics.sourceViewCount, 8);
+  const measuredSection = fitted.profiles[18];
+  assert.equal(measuredSection.viewBounds.filter(Boolean).length, 8,
+    'each genuine camera must retain its measured central silhouette interval at supported heights');
+  const measuredPlanes = buildViewSectionPlanes(measuredSection.viewBounds);
+  assert.ok(measuredPlanes && measuredPlanes.length >= 8,
+    'multiple view intervals must create a bounded 2D strip intersection');
+  assert.ok(evaluateViewConstrainedSectionDistance(0, 0, measuredPlanes) < 0,
+    'the common center of consistent camera intervals must remain inside the fitted cross section');
+  for (const bound of measuredSection.viewBounds) {
+    const angle = bound.angleDegrees * Math.PI / 180;
+    const normal = [Math.cos(angle), Math.sin(angle)];
+    const radius = Math.max(Math.abs(bound.min), Math.abs(bound.max));
+    const tangent = [normal[0] * radius, normal[1] * radius];
+    assert.ok(evaluateViewConstrainedSectionDistance(tangent[0], tangent[1], measuredPlanes, 0.002) < 0.025,
+      'the generated section must stay close to each measured camera silhouette support');
+    const outside = [normal[0] * (bound.max + 0.035), normal[1] * (bound.max + 0.035)];
+    assert.ok(evaluateViewConstrainedSectionDistance(outside[0], outside[1], measuredPlanes, 0.002) > 0,
+      "the camera measured outer silhouette interval must constrain the section from expanding past it");
+  }
+  const asymmetricPlanes = buildViewSectionPlanes([
+    { angleDegrees: 0, min: -0.58, max: 0.42 },
+    { angleDegrees: 90, min: -0.24, max: 0.34 },
+    { angleDegrees: 45, min: -0.54, max: 0.54 }
+  ]);
+  assert.ok(asymmetricPlanes, 'three non-collinear genuine-view intervals should close a bounded section');
+  assert.ok(evaluateViewConstrainedSectionDistance(0, 0, asymmetricPlanes) < 0);
+  assert.ok(evaluateViewConstrainedSectionDistance(0.46, 0, asymmetricPlanes) > 0,
+    'asymmetric right-side silhouette bounds must remain asymmetric rather than being recentered into an ellipse');
 
   // A tall hair extension shifts the full mask bounding-box midpoint onto a
   // detached narrow arm run. Registration must still select the widest
@@ -557,6 +589,15 @@ export async function runTemplateFittingTests() {
     const neutralContourMesh = await reconstructTemplateGuidedMesh(fourCardinalViews, {
       resolution: 64, profileSamples: 36
     });
+    assert.equal(neutralContourMesh.templateFit.crossSectionDiagnostics.method,
+      'genuine-view-projection-strip-intersection',
+      'production four-view geometry must use measured camera intervals, not only expose a diagnostic fitter');
+    assert.equal(neutralContourMesh.templateFit.crossSectionDiagnostics.sourceViewCount, 4);
+    assert.equal(neutralContourMesh.surfaceDiagnostics.implicitGrid.coreCrossSection,
+      'genuine-view-projection-strip-intersection-with-rounded-convex-corners');
+    assert.equal(neutralContourMesh.surfaceDiagnostics.implicitGrid.coreCrossSectionViews, 4);
+    assert.ok(neutralContourMesh.surfaceDiagnostics.implicitGrid.coreCrossSectionMeasuredIntervals > 40,
+      'the production SDF must receive measured per-height constraints from all four cardinal photographs');
     const contourMesh = await reconstructTemplateGuidedMesh(fourCardinalViews, {
       resolution: 64, profileSamples: 36,
       shapeAdjustments: { headWidth: 35, headDepth: 35, shoulderWidth: 35, torsoWidth: 35,

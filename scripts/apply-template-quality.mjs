@@ -6,7 +6,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (relative) => fs.readFileSync(path.join(ROOT, relative), 'utf8');
 const write = (relative, content) => fs.writeFileSync(path.join(ROOT, relative), content);
 const VERSION = JSON.parse(read('package.json')).version;
-if (!/^0\.(?:7\.(?:[5-9]|\d{2,})|8\.\d+)$/.test(VERSION)) {
+if (!/^0\.(?:7\.(?:[5-9]|\d{2,})|8\.\d+|9\.\d+)$/.test(VERSION)) {
   throw new Error(`Template quality patch expected package 0.7.5+ or 0.8.x, received ${VERSION}.`);
 }
 
@@ -249,7 +249,7 @@ function updateHandoff() {
   const limitationMatch = source.match(limitations);
   const atlasLimitationPattern = /^- The v(\d+\.\d+\.\d+) opt-in proxy includes [^\n]*$/m;
   const atlasLimitationMatch = source.match(atlasLimitationPattern);
-  if (!limitationMatch && !(VERSION.startsWith('0.8.') && atlasLimitationMatch)) {
+  if (!limitationMatch && !(/^(?:0\.8|0\.9)\./.test(VERSION) && atlasLimitationMatch)) {
     throw new Error('Could not locate template proxy limitations invariant.');
   }
   const limitationVersion = limitationMatch?.[1].split('.').map(Number);

@@ -137,12 +137,26 @@ export function runReleasePreflightTests() {
     const templateFitting = fs.readFileSync(path.join(temporaryRoot, 'src/core/template-fitting.js'), 'utf8');
     const templateTests = fs.readFileSync(path.join(temporaryRoot, 'tests/template-fitting.test.js'), 'utf8');
     const templateQuality = fs.readFileSync(path.join(temporaryRoot, 'scripts/apply-template-quality.mjs'), 'utf8');
+    if (isVersionAtLeast(packageVersion, '0.9.0')) {
+      assert.ok(templateFitting.includes('buildViewSectionPlanes')
+        && templateFitting.includes('evaluateViewConstrainedSectionDistance')
+        && templateFitting.includes('genuine-view-projection-strip-intersection'),
+      'v0.9.0+ releases must retain the genuine-view-constrained core cross-section implementation');
+      assert.ok(templateTests.includes('camera silhouette support')
+        && templateTests.includes('asymmetric right-side silhouette bounds'),
+      'v0.9.0+ must test measured camera-bound preservation and asymmetric section fitting');
+      assert.ok(templateFitting.includes('cappedViewConstrainedDistance(x, z, section.core.planes')
+        && templateFitting.includes('const corePlanes = buildViewSectionPlanes(profile.viewBounds')
+        && templateFitting.includes('photoX = inverseScalePoint(x, 0, coreWidthFactor)'),
+      'v0.9.0+ must feed the measured section constraints into both production SDF geometry and inverse photo mapping');
+    }
     assert.ok(templateQuality.includes('atlasLimitationPattern'),
       'release preparation must preserve current and future v0.8.x UV-atlas Handoff labels on repeat runs');
     assert.ok(templateFitting.includes('normalizeTemplateShapeAdjustments'),
       'the template fitter must preserve bounded Fit Studio controls');
-    assert.ok(templateFitting.includes("const correctedCoreWidth = (t) => coreScale(t)"),
-      'Fit Studio width controls must be applied as smooth height-localized deformations');
+    assert.ok(templateFitting.includes('const correctedCoreWidth = (t) => 1')
+      && templateFitting.includes('buildViewSectionPlanes'),
+      'Fit Studio width controls must scale genuine-view cross-section constraints rather than restore fixed ellipse shaping');
     assert.ok(templateFitting.includes('legGapOffset'),
       'Fit Studio lower-limb spacing must remain independently adjustable');
     assert.ok(templateTests.includes('non-zero Fit Studio values must actually deform the generated surface'),

@@ -139,7 +139,7 @@ function makeTemplateQualityHandoffInvariantVersionAgnostic() {
   const limitationMatch = source.match(limitations);
   const atlasLimitationPattern = /^- The v(\d+\.\d+\.\d+) opt-in proxy includes [^\n]*$/m;
   const atlasLimitationMatch = source.match(atlasLimitationPattern);
-  if (!limitationMatch && !(VERSION.startsWith('0.8.') && atlasLimitationMatch)) {
+  if (!limitationMatch && !(/^(?:0\.8|0\.9)\./.test(VERSION) && atlasLimitationMatch)) {
     throw new Error('Could not locate template proxy limitations invariant.');
   }
   const limitationVersion = limitationMatch?.[1].split('.').map(Number);
@@ -150,7 +150,7 @@ function makeTemplateQualityHandoffInvariantVersionAgnostic() {
 `;
   source = source.slice(0, start) + replacement + source.slice(end);
   write(file, source);
-  console.log('✓ Extended template-quality Handoff guard for all v0.8.x UV-atlas proxy versions.');
+  console.log('✓ Extended template-quality Handoff guard for v0.8.x and v0.9.x UV-atlas proxy versions.');
 }
 
 function addProxyVersionRepeatabilityRegression() {
@@ -267,7 +267,7 @@ await import('./apply-depth-free-space-carving.mjs');
 
 // The v0.7.0–v0.7.2 patchers are one-time migrations. Later releases preserve
 // their audited unified-surface implementation and use additive quality patches.
-if (/^(?:0\.7\.(?:3|4|5|6|[7-9]|\d{2,})|0\.8\.\d+)$/.test(version)) {
+if (/^(?:0\.7\.(?:3|4|5|6|[7-9]|\d{2,})|0\.(?:8|9)\.\d+)$/.test(version)) {
   const appSource = read('src/ui/app.js');
   const templateSource = read('src/core/template-fitting.js');
   const htmlSource = read('index.html');

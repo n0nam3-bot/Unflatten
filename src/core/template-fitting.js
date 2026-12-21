@@ -78,13 +78,17 @@ function measureAt(view, centerX, t) {
     )));
     samples.push({
       centralHalf: Math.max(0.5, centralHalf),
-      outerHalf: Math.max(centralHalf, outerHalf)
+      outerHalf: Math.max(centralHalf, outerHalf),
+      screenMin: central.left - centerX,
+      screenMax: central.right - centerX
     });
   }
   if (!samples.length) return null;
   return {
     centralHalf: median(samples.map((item) => item.centralHalf)),
     outerHalf: median(samples.map((item) => item.outerHalf)),
+    screenMin: median(samples.map((item) => item.screenMin)),
+    screenMax: median(samples.map((item) => item.screenMax)),
     pixelY: bodyY,
     pixelHeight: Math.max(1, height)
   };
@@ -384,6 +388,26 @@ function smoothValues(values) {
   });
 }
 
+/** Fill only gaps bracketed by real observations; do not invent silhouette bounds above or below a view's support. */
+function interpolateSupportedIntervals(values) {
+  const output = values.map((value) => value && Number.isFinite(value.min) && Number.isFinite(value.max)
+    ? { ...value } : null);
+  const valid = output.map((value, index) => value ? index : -1).filter((index) => index >= 0);
+  for (let index = 0; index < output.length; index += 1) {
+    if (output[index]) continue;
+    const before = valid.filter((candidate) => candidate < index).at(-1);
+    const after = valid.find((candidate) => candidate > index);
+    if (before === undefined || after === undefined) continue;
+    const amount = (index - before) / (after - before);
+    output[index] = {
+      angleDegrees: output[before].angleDegrees,
+      min: output[before].min * (1 - amount) + output[after].min * amount,
+      max: output[before].max * (1 - amount) + output[after].max * amount
+    };
+  }
+  return output;
+}
+
 /**
  * Measure normalized front/side/diagonal profiles. Profile radii are expressed
  * in units of target character height, so all camera directions share scale.
@@ -470,9 +494,13 @@ export function fitTemplateProfiles(inputViews, options = {}) {
     const t = index / (sampleCount - 1);
     const centralObservations = [];
     const outerObservations = [];
+    const viewBounds = [];
     for (const view of registered) {
       const measurement = measureAt(view, view.templateCenterX, t);
-      if (!measurement) continue;
+      if (!measurement) {
+        viewBounds.push(null);
+        continue;
+      }
       const scale = targetHeight / Math.max(1, view.bounds.height);
       const angle = view.angleDegrees;
       centralObservations.push({
@@ -485,6 +513,11 @@ export function fitTemplateProfiles(inputViews, options = {}) {
         radius: measurement.outerHalf * scale,
         weight: 1
       });
+      viewBounds.push({
+        angleDegrees: angle,
+        min: measurement.screenMin * scale,
+        max: measurement.screenMax * scale
+      });
     }
     const central = solveEllipseRadius(centralObservations);
     const outer = solveEllipseRadius(outerObservations);
@@ -494,8 +527,14 @@ export function fitTemplateProfiles(inputViews, options = {}) {
       width: clamp(central.rx, 0.012, targetHeight * 0.48),
       depth: clamp(central.rz, 0.012, targetHeight * 0.42),
       outerWidth: clamp(Math.max(central.rx, outer.rx), 0.012, targetHeight * 0.49),
-      outerDepth: clamp(Math.max(central.rz, outer.rz), 0.012, targetHeight * 0.44)
+      outerDepth: clamp(Math.max(central.rz, outer.rz), 0.012, targetHeight * 0.44),
+      viewBounds
     });
+  }
+
+  for (let viewIndex = 0; viewIndex < registered.length; viewIndex += 1) {
+    const filled = interpolateSupportedIntervals(profiles.map((profile) => profile.viewBounds[viewIndex]));
+    for (let index = 0; index < profiles.length; index += 1) profiles[index].viewBounds[viewIndex] = filled[index];
   }
 
   const smoothField = (field) => smoothValues(profiles.map((profile) => profile[field]));
@@ -565,6 +604,12 @@ export function fitTemplateProfiles(inputViews, options = {}) {
     realViewCount: registered.length,
     contourTracks,
     sideProfileDiagnostics,
+    crossSectionDiagnostics: {
+      method: 'genuine-view-projection-strip-intersection',
+      sourceViewCount: registered.length,
+      measuredIntervalCount: profiles.reduce((count, profile) => count + profile.viewBounds.filter(Boolean).length, 0),
+      viewAngles: registered.map((view) => view.angleDegrees)
+    },
     dimensions: {
       width: Math.max(...profiles.map((profile) => profile.outerWidth)) * 2,
       height: targetHeight,
@@ -582,6 +627,18 @@ function profileAt(profiles, t) {
   for (const key of ['width', 'depth', 'outerWidth', 'outerDepth', 'depthCenter']) {
     output[key] = profiles[low][key] * (1 - amount) + profiles[high][key] * amount;
   }
+  const lowBounds = profiles[low].viewBounds || [];
+  const highBounds = profiles[high].viewBounds || [];
+  output.viewBounds = Array.from({ length: Math.max(lowBounds.length, highBounds.length) }, (_, index) => {
+    const a = lowBounds[index];
+    const b = highBounds[index];
+    if (a && b) return {
+      angleDegrees: a.angleDegrees,
+      min: a.min * (1 - amount) + b.min * amount,
+      max: a.max * (1 - amount) + b.max * amount
+    };
+    return a || b || null;
+  });
   return output;
 }
 
@@ -1449,6 +1506,65 @@ function smoothStep(edge0, edge1, value) {
   return t * t * (3 - 2 * t);
 }
 
+/**
+ * Convert measured camera intervals into the half-planes of their 2D visual-hull
+ * intersection. The camera projection is u = X*cos(angle) + Z*sin(angle).
+ * Per-axis Fit Studio scales are folded into the plane normals, so inverse photo
+ * mapping can use the exact same constraints in the original measured space.
+ */
+export function buildViewSectionPlanes(viewBounds, scaleX = 1, scaleZ = 1) {
+  const safeScaleX = Number.isFinite(scaleX) && scaleX > 0 ? scaleX : 1;
+  const safeScaleZ = Number.isFinite(scaleZ) && scaleZ > 0 ? scaleZ : 1;
+  const planes = [];
+  const addPlane = (nx, nz, bound) => {
+    if (!Number.isFinite(nx) || !Number.isFinite(nz) || !Number.isFinite(bound)) return;
+    const length = Math.hypot(nx, nz);
+    if (length < 1e-8) return;
+    nx /= length; nz /= length; bound /= length;
+    const duplicate = planes.find((plane) => plane.nx * nx + plane.nz * nz > 0.9995);
+    if (duplicate) duplicate.bound = Math.min(duplicate.bound, bound);
+    else planes.push({ nx, nz, bound });
+  };
+
+  for (const item of Array.isArray(viewBounds) ? viewBounds : []) {
+    if (!item || !Number.isFinite(item.angleDegrees)
+      || !Number.isFinite(item.min) || !Number.isFinite(item.max) || item.max <= item.min) continue;
+    const angle = item.angleDegrees * Math.PI / 180;
+    const nx = Math.cos(angle) / safeScaleX;
+    const nz = Math.sin(angle) / safeScaleZ;
+    const length = Math.hypot(nx, nz);
+    if (length < 1e-8) continue;
+    const unitX = nx / length;
+    const unitZ = nz / length;
+    addPlane(unitX, unitZ, item.max / length);
+    addPlane(-unitX, -unitZ, -item.min / length);
+  }
+
+  const independentDirections = planes.some((plane, index) => planes.slice(index + 1)
+    .some((other) => Math.abs(plane.nx * other.nz - plane.nz * other.nx) > 0.18));
+  return planes.length >= 4 && independentDirections ? planes : null;
+}
+
+/** Smooth signed distance to the intersection of measured camera strips. */
+export function evaluateViewConstrainedSectionDistance(x, z, planes, smoothingRadius = 0.008) {
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !Array.isArray(planes) || planes.length < 4) return null;
+  const distances = planes.map((plane) => plane.nx * x + plane.nz * z - plane.bound);
+  const maximum = Math.max(...distances);
+  const radius = Math.max(0, Number(smoothingRadius) || 0);
+  if (radius <= 1e-8) return maximum;
+  let exponentialSum = 0;
+  for (const distance of distances) exponentialSum += Math.exp((distance - maximum) / radius);
+  return maximum + radius * Math.log(Math.max(1e-12, exponentialSum));
+}
+
+function cappedViewConstrainedDistance(x, z, planes, rawT, start, end, targetHeight, smoothingRadius) {
+  const radialDistance = evaluateViewConstrainedSectionDistance(x, z, planes, smoothingRadius);
+  if (!Number.isFinite(radialDistance)) return null;
+  const verticalSigned = Math.max((start - rawT) * targetHeight, (rawT - end) * targetHeight);
+  return Math.hypot(Math.max(0, radialDistance), Math.max(0, verticalSigned))
+    + Math.min(Math.max(radialDistance, verticalSigned), 0);
+}
+
 function ellipsoidDistance(x, y, z, center, radii) {
   const dx = (x - center[0]) / radii[0];
   const dy = (y - center[1]) / radii[1];
@@ -1481,42 +1597,26 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
   const gridY = (iy) => halfY - iy * dy;
   const gridZ = (iz) => -halfZ + iz * dz;
 
-  const bodyTransition = (t) => smoothStep(0.455, 0.60, t);
-  // One uninterrupted head/neck/trunk/garment profile. The two transitions
-  // describe the neck valley and shoulder recovery without a capped joint.
-  const coreScale = (t) => {
-    const neckIn = smoothStep(0.195, 0.275, t);
-    const neckOut = smoothStep(0.245, 0.345, t);
-    return 0.96 - 0.34 * neckIn + 0.37 * neckOut + 0.13 * bodyTransition(t);
-  };
-  const coreDepthScale = (t) => {
-    const neckIn = smoothStep(0.195, 0.275, t);
-    const neckOut = smoothStep(0.245, 0.345, t);
-    return 0.95 - 0.28 * neckIn + 0.29 * neckOut + 0.09 * bodyTransition(t);
-  };
-  // Height-localized correction weights keep each control focused on one
-  // broad body region and fade smoothly into its neighbors.
+  // The camera masks now define the core section directly. These controls
+  // are the only extra scale applied to that measured section; the previous
+  // fixed neck/shoulder ellipse profile used to override the user's silhouettes.
   const headInfluence = (t) => 1 - smoothStep(0.19, 0.29, t);
   const shoulderInfluence = (t) => smoothStep(0.245, 0.325, t) * (1 - smoothStep(0.405, 0.485, t));
   const torsoInfluence = (t) => smoothStep(0.31, 0.40, t) * (1 - smoothStep(0.545, 0.625, t));
   const skirtInfluence = (t) => smoothStep(0.435, 0.515, t) * (1 - smoothStep(0.685, 0.775, t));
-  const correctedCoreWidth = (t) => coreScale(t) * (1
+  const correctedCoreWidth = (t) => 1
     + (scale('headWidth') - 1) * headInfluence(t)
     + (scale('shoulderWidth') - 1) * shoulderInfluence(t)
     + (scale('torsoWidth') - 1) * torsoInfluence(t)
-    + (scale('skirtFlare') - 1) * skirtInfluence(t));
-  const correctedCoreDepth = (t) => coreDepthScale(t) * (1
+    + (scale('skirtFlare') - 1) * skirtInfluence(t);
+  const correctedCoreDepth = (t) => 1
     + (scale('headDepth') - 1) * headInfluence(t)
-    + (scale('torsoDepth') - 1) * torsoInfluence(t));
+    + (scale('torsoDepth') - 1) * torsoInfluence(t);
   const armThicknessScale = scale('armThickness');
   const legThicknessScale = scale('legThickness');
   const handSizeScale = scale('handSize');
   const legGapOffset = targetHeight * 0.06 * (shapeAdjustments.legGap || 0) / 100;
-  const coreSection = {
-    profiles, height: targetHeight, start: 0.015, end: 0.60,
-    rx: (p, t) => p.width * correctedCoreWidth(t),
-    rz: (p, t) => p.depth * correctedCoreDepth(t)
-  };
+  const coreSection = { start: 0.015, end: 0.60 };
 
   // The two arms share only an unsigned depth magnitude from profile views.
   // Assign a small mirrored depth stagger as an explicit bilateral prior so
@@ -1632,7 +1732,9 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
       core: {
         rx: Math.max(0.006, p.width * correctedCoreWidth(sampleT)),
         rz: Math.max(0.006, p.depth * correctedCoreDepth(sampleT)),
-        cz: p.depthCenter * coreDepthScale(sampleT),
+        cz: 0,
+        planes: buildViewSectionPlanes(p.viewBounds, correctedCoreWidth(sampleT), correctedCoreDepth(sampleT)),
+        roundingRadius: clamp(Math.min(p.width, p.depth) * 0.18, 0.004, 0.014),
         insideY: t >= coreSection.start && t <= coreSection.end
       },
       arms: armSections.map((section) => ({
@@ -1672,9 +1774,14 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
       const x = gridX(ix);
       for (let iz = 0; iz < nz; iz += 1) {
         const z = gridZ(iz);
-        let distance = cappedEllipticalDistance(
-          x, z, 0, section.core.cz, section.core.rx, section.core.rz, rawT, coreSection.start, coreSection.end
-        );
+        const measuredCoreDistance = section.core.planes
+          ? cappedViewConstrainedDistance(x, z, section.core.planes, rawT,
+            coreSection.start, coreSection.end, targetHeight, section.core.roundingRadius)
+          : null;
+        let distance = Number.isFinite(measuredCoreDistance)
+          ? measuredCoreDistance
+          : cappedEllipticalDistance(x, z, 0, profileAt(profiles, clamp(rawT, 0, 1)).depthCenter,
+            section.core.rx, section.core.rz, rawT, coreSection.start, coreSection.end);
         for (let limb = 0; limb < 2; limb += 1) {
           const arm = section.arms[limb];
           const armDistance = cappedEllipticalDistance(x, z, arm.cx, arm.cz, arm.rx, arm.rz,
@@ -1881,12 +1988,19 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     const rawT = 0.5 - y / targetHeight;
     const t = clamp(rawT, 0, 1);
     const profile = profileAt(profiles, t);
-    const coreCenterZ = profile.depthCenter * coreDepthScale(t);
-    const coreWidthFactor = correctedCoreWidth(t) / Math.max(1e-6, coreScale(t));
-    const coreDepthFactor = correctedCoreDepth(t) / Math.max(1e-6, coreDepthScale(t));
-    const coreDistance = cappedEllipticalDistance(x, z, 0, coreCenterZ,
-      profile.width * correctedCoreWidth(t), profile.depth * correctedCoreDepth(t),
-      rawT, coreSection.start, coreSection.end);
+    const coreWidthFactor = correctedCoreWidth(t);
+    const coreDepthFactor = correctedCoreDepth(t);
+    const corePlanes = buildViewSectionPlanes(profile.viewBounds, coreWidthFactor, coreDepthFactor);
+    const measuredCoreDistance = corePlanes
+      ? cappedViewConstrainedDistance(x, z, corePlanes, rawT,
+        coreSection.start, coreSection.end, targetHeight,
+        clamp(Math.min(profile.width, profile.depth) * 0.18, 0.004, 0.014))
+      : null;
+    const coreDistance = Number.isFinite(measuredCoreDistance)
+      ? measuredCoreDistance
+      : cappedEllipticalDistance(x, z, 0, profile.depthCenter,
+        profile.width * coreWidthFactor, profile.depth * coreDepthFactor,
+        rawT, coreSection.start, coreSection.end);
     let best = { part: 'core', score: Math.abs(coreDistance) };
 
     for (const side of ['left', 'right']) {
@@ -1957,7 +2071,7 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     let photoX = x, photoZ = z;
     if (best.part === 'core') {
       photoX = inverseScalePoint(x, 0, coreWidthFactor);
-      photoZ = inverseScalePoint(z, coreCenterZ, coreDepthFactor);
+      photoZ = inverseScalePoint(z, 0, coreDepthFactor);
     } else if (best.part === 'face') {
       photoX = inverseScalePoint(x, 0, scale('headWidth'));
       photoZ = faceBaseCenterZ + (z - faceCenter[2]) / Math.max(1e-6, scale('headDepth'));
@@ -2151,6 +2265,9 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         topBottomSurfaceFallbackTriangles: textureProjection.textureAtlasDiagnostics.topBottomFallbackTriangleCount,
         topBottomSurfaceFallback: 'world-depth-weighted-axial-front-back-linear-rgb-consensus',
         gradientOrientation: 'world-x-right-y-up-z-forward',
+        coreCrossSection: 'genuine-view-projection-strip-intersection-with-rounded-convex-corners',
+        coreCrossSectionViews: fitted.crossSectionDiagnostics.sourceViewCount,
+        coreCrossSectionMeasuredIntervals: fitted.crossSectionDiagnostics.measuredIntervalCount,
         photoCoordinateRemap: surface.photoProjectionDiagnostics,
         projectionCoordinateSpace: 'pre-adjustment-measured-photo-space',
         adjustedGridEnvelope: surface.bounds,
@@ -2173,6 +2290,7 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
       profileSamples: fitted.sampleCount,
       conditionedSections: fitted.conditionedSections,
       sideProfileDiagnostics: fitted.sideProfileDiagnostics,
+      crossSectionDiagnostics: fitted.crossSectionDiagnostics,
       appendageDiagnostics: surface.appendageDiagnostics,
       shapeAdjustments: { ...shapeAdjustments },
       photoCoordinateRemap: surface.photoProjectionDiagnostics,
