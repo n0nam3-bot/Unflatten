@@ -1,4 +1,11 @@
-# Unflatten reconstruction pipeline — 0.9.1
+# Unflatten reconstruction pipeline — 0.9.2
+## v0.9.2: frontal face texture ownership and conservative crown/underside color
+
+The fitted face-core patch now accepts UV photo ownership only from the genuine Front (0°) camera. Side-profile photos still contribute to geometry and may texture surrounding head/hair surfaces, but cannot place their profile eye/cheek over the same frontal face patch. This is a geometric region policy around the existing procedural face core, not semantic facial recognition.
+
+Top/bottom-dominant vertices no longer sample front/back image rows directly. Those cameras do not observe the crown or underside; their vertical pixels created repeated facial/hair/clothing bands when the viewer orbited overhead. The current path uses a bounded spatial lookup to continue compatible color from nearby directly observed mesh vertices. Unsupported interiors remain neutral and are diagnosed separately. Foreground masks, camera depth visibility, UV atlas topology, and genuine-view geometry constraints remain active.
+
+
 ## v0.9.0: measured-view constrained core cross sections
 
 The prior core reconstructed each height row as a centred ellipse whose width/depth were least-squares estimates across cameras, then applied fixed neck/shoulder shaping. That discarded each camera's actual left and right silhouette bounds and could generate a plausible-looking section that did not fit any one photograph. v0.9.0 keeps the measured central-run interval for every genuine view at every profile row. Each interval constrains the world-space projection `X*cos(angle) + Z*sin(angle)`. Intersecting these strips produces a bounded convex cross-section; a small log-sum-exp soft maximum rounds the corners without overriding the observed silhouette supports. Opposing and duplicate camera constraints are merged conservatively.

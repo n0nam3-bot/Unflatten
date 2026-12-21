@@ -136,6 +136,7 @@ export function runReleasePreflightTests() {
       'mesh graph fitting must not propagate beyond one edge-connected neighbor ring');
     const templateFitting = fs.readFileSync(path.join(temporaryRoot, 'src/core/template-fitting.js'), 'utf8');
     const templateTests = fs.readFileSync(path.join(temporaryRoot, 'tests/template-fitting.test.js'), 'utf8');
+    const atlasTests = fs.readFileSync(path.join(temporaryRoot, 'tests/template-texture-atlas.test.js'), 'utf8');
     const templateQuality = fs.readFileSync(path.join(temporaryRoot, 'scripts/apply-template-quality.mjs'), 'utf8');
     if (isVersionAtLeast(packageVersion, '0.9.0')) {
       assert.ok(templateFitting.includes('buildViewSectionPlanes')
@@ -244,9 +245,13 @@ export function runReleasePreflightTests() {
     assert.ok(templateFitting.includes('tolerancePerSourcePixel') && templateFitting.includes('maximumSourceDistance'),
       'UV visibility must use source-pixel-aware depth tolerances and bounded sample lookup');
 
-    assert.ok(templateFitting.includes('world-depth-weighted-axial-front-back-linear-rgb-consensus')
-      && templateTests.includes('top-surface color must not switch source when a curved crown normal crosses the axial seam'),
-    'release preparation must preserve depth-continuous axial color selection and its crown seam regression');
+    assert.ok(templateFitting.includes('bounded-local-observed-surface-color-with-neutral-unsupported-core')
+      && templateTests.includes('front/back photographs must not be projected onto an unobserved top-facing surface')
+      && templateTests.includes('distant unsupported underside must remain neutral'),
+    'release preparation must preserve conservative local color continuation and neutral unsupported crown/underside regressions');
+    assert.ok(templateFitting.includes('front-camera-only-inside-fitted-face-core')
+      && atlasTests.includes('side-profile cameras must be excluded from the frontal face-detail patch'),
+    'release preparation must preserve frontal face texture ownership and the duplicate-profile-face regression');
 
     const meshExporters = fs.readFileSync(path.join(temporaryRoot, 'src/utils/mesh-exporters.js'), 'utf8');
     assert.ok(meshExporters.includes('attributes.TEXCOORD_0 = 3')
@@ -261,7 +266,6 @@ export function runReleasePreflightTests() {
       || secondPrepare.includes('v0.8.1 mirrored sleeve depth separation')
       || (isVersionAtLeast(packageVersion, '0.8.1') && templateFitting.includes('armDepthCenterSeparation')),
     'release preparation must invoke or preserve the v0.8.1 appendage geometry implementation');
-    const atlasTests = fs.readFileSync(path.join(temporaryRoot, 'tests/template-texture-atlas.test.js'), 'utf8');
     assert.ok(atlasTests.includes('occluded triangles must use the neutral fallback tile'),
       'the UV atlas must cover hidden-layer rejection');
     assert.ok(atlasTests.includes('compact GLB must export TEXCOORD_0')

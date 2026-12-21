@@ -928,12 +928,13 @@ export function sampleTemplateViewColor(views, position, normal, targetHeight) {
     || !Number.isFinite(targetHeight) || targetHeight <= 0) return null;
   const horizontalNormalMagnitude = Math.hypot(normal[0], normal[2]);
   const topBottomDominant = Math.abs(normal[1]) >= horizontalNormalMagnitude * 1.15;
-  const candidates = [];
-  const axialCandidates = [];
-  const depthBlendHalfWidth = Math.max(0.04, targetHeight * 0.08);
-  const normalizedDepth = clamp(0.5 + position[2] / (2 * depthBlendHalfWidth), 0, 1);
-  const frontDepthWeight = normalizedDepth * normalizedDepth * (3 - 2 * normalizedDepth);
+  // Front/back photographs observe vertical-facing surfaces. Projecting their
+  // pixels onto a crown or underside repeats face/hair/clothing rows on a
+  // surface those cameras never saw. Such vertices are filled later only from
+  // nearby directly observed mesh vertices; unsupported interiors stay neutral.
+  if (topBottomDominant) return null;
 
+  const candidates = [];
   for (let viewIndex = 0; viewIndex < views.length; viewIndex += 1) {
     const view = views[viewIndex];
     if (!(view.pixels instanceof Uint8ClampedArray) && !(view.pixels instanceof Uint8Array)) continue;
@@ -942,6 +943,7 @@ export function sampleTemplateViewColor(views, position, normal, targetHeight) {
     const angle = view.angleDegrees * Math.PI / 180;
     const direction = [Math.sin(angle), 0, Math.cos(angle)];
     const facing = Math.max(0, normal[0] * direction[0] + normal[1] * direction[1] + normal[2] * direction[2]);
+    if (facing <= 0.025) continue;
     const screenX = position[0] * Math.cos(angle) + position[2] * Math.sin(angle);
     const pixelScale = view.bounds.height / targetHeight;
     const px = view.templateCenterX + screenX * pixelScale;
@@ -953,68 +955,10 @@ export function sampleTemplateViewColor(views, position, normal, targetHeight) {
     const distanceWeight = 1 / (1 + sample.distance * sample.distance * 0.75);
     const qualityWeight = sample.support * distanceWeight;
     const baseWeight = Math.max(0.025, facing) ** 4 * qualityWeight;
-    const candidate = {
-      color: sample.color,
-      facing,
-      weight: baseWeight,
-      qualityWeight,
-      viewIndex,
-      direction
-    };
-    if (!topBottomDominant && facing > 0.025) candidates.push(candidate);
-
-    // The axial photos are the only available observations for top/bottom
-    // surfaces. Choose them by the point's canonical model-space depth, not by
-    // normal.z: a curved crown/shoulder can change normal direction abruptly
-    // between neighboring triangles even though the surface position is smooth.
-    const normalizedAngle = ((view.angleDegrees % 360) + 360) % 360;
-    const frontDelta = Math.min(normalizedAngle, 360 - normalizedAngle);
-    const backDelta = Math.abs(normalizedAngle - 180);
-    const isFrontAxial = frontDelta <= 2;
-    const isBackAxial = backDelta <= 2;
-    if (isFrontAxial || isBackAxial) {
-      axialCandidates.push({
-        ...candidate,
-        isFrontAxial,
-        weight: (isFrontAxial ? frontDepthWeight : 1 - frontDepthWeight) * qualityWeight
-      });
-    }
+    candidates.push({ color: sample.color, weight: baseWeight, viewIndex, direction });
   }
 
-  const axialFallbackColor = () => {
-    if (!axialCandidates.length) return null;
-    const hasDepthPreference = axialCandidates.some((candidate) => candidate.weight > 1e-8);
-    const weighted = axialCandidates.map((candidate) => ({
-      ...candidate,
-      blendWeight: hasDepthPreference ? candidate.weight : candidate.qualityWeight
-    }));
-    // Resolve exact midpoint ties consistently, independent of upload order.
-    const preferFront = position[2] >= 0;
-    weighted.sort((a, b) => b.blendWeight - a.blendWeight
-      || Number(b.isFrontAxial === preferFront) - Number(a.isFrontAxial === preferFront)
-      || a.viewIndex - b.viewIndex);
-    const anchor = weighted[0];
-    const anchorLinear = anchor.color.map(srgbToLinearChannel);
-    const sum = [0, 0, 0];
-    let totalWeight = 0;
-    for (const candidate of weighted) {
-      const linear = candidate.color.map(srgbToLinearChannel);
-      const distanceSquared = linear.reduce((total, channel, index) =>
-        total + (channel - anchorLinear[index]) ** 2, 0);
-      // Preserve the existing anti-ghosting rule: blend only compatible
-      // front/back colors; a conflicting photograph never creates a double edge.
-      if (distanceSquared > 0.18 ** 2 || candidate.blendWeight <= 1e-8) continue;
-      sum[0] += linear[0] * candidate.blendWeight;
-      sum[1] += linear[1] * candidate.blendWeight;
-      sum[2] += linear[2] * candidate.blendWeight;
-      totalWeight += candidate.blendWeight;
-    }
-    if (totalWeight <= 1e-8) return anchor.color;
-    return sum.map((value) => linearToSrgbChannel(value / totalWeight));
-  };
-
-  if (topBottomDominant) return axialFallbackColor();
-  if (!candidates.length) return axialFallbackColor();
+  if (!candidates.length) return null;
   let anchor = candidates[0];
   for (const candidate of candidates.slice(1)) {
     if (candidate.weight > anchor.weight + 1e-12) anchor = candidate;
@@ -1044,6 +988,120 @@ export function sampleTemplateViewColor(views, position, normal, targetHeight) {
 
 function sampleViewColor(views, position, normal, targetHeight) {
   return sampleTemplateViewColor(views, position, normal, targetHeight);
+}
+
+/**
+ * Extend only nearby camera-observed colors onto top/bottom-dominant vertices.
+ * A bounded spatial hash avoids global image-row projection and keeps the
+ * transfer local. If no compatible observed vertex is close enough, the
+ * original neutral fallback is retained rather than inventing hidden texture.
+ */
+export function fillUnobservedTopBottomColors(positions, normals, colors, directlyObserved, targetHeight = 1.8, options = {}) {
+  if (!positions || !normals || !colors || !directlyObserved
+    || positions.length % 3 !== 0 || normals.length !== positions.length
+    || colors.length !== positions.length || directlyObserved.length !== positions.length / 3) {
+    throw new TypeError('Local surface color fill requires matching position, normal, color, and observation arrays.');
+  }
+  const height = clamp(Number(targetHeight) || 1.8, 0.5, 4);
+  const neutral = Array.isArray(options.neutralColor) && options.neutralColor.length === 3
+    ? options.neutralColor.map((value) => clamp(Number(value) || 0, 0, 1))
+    : [0.62, 0.66, 0.72];
+  const radius = clamp(Number(options.radius) || height * 0.06, height * 0.02, height * 0.12);
+  const cellSize = radius;
+  const radiusSquared = radius * radius;
+  const vertexCount = positions.length / 3;
+  const buckets = new Map();
+  const cellCoordinate = (value) => Math.floor(value / cellSize);
+  const bucketKey = (x, y, z) => `${x}:${y}:${z}`;
+
+  for (let vertex = 0; vertex < vertexCount; vertex += 1) {
+    if (!directlyObserved[vertex]) continue;
+    const offset = vertex * 3;
+    const key = bucketKey(
+      cellCoordinate(positions[offset]),
+      cellCoordinate(positions[offset + 1]),
+      cellCoordinate(positions[offset + 2])
+    );
+    let bucket = buckets.get(key);
+    if (!bucket) buckets.set(key, bucket = []);
+    bucket.push(vertex);
+  }
+
+  const neutralLinear = neutral.map(srgbToLinearChannel);
+  let filledCount = 0;
+  let unfilledCount = 0;
+  for (let vertex = 0; vertex < vertexCount; vertex += 1) {
+    if (directlyObserved[vertex]) continue;
+    const offset = vertex * 3;
+    const horizontalMagnitude = Math.hypot(normals[offset], normals[offset + 2]);
+    if (Math.abs(normals[offset + 1]) < horizontalMagnitude * 1.15) continue;
+
+    const cx = cellCoordinate(positions[offset]);
+    const cy = cellCoordinate(positions[offset + 1]);
+    const cz = cellCoordinate(positions[offset + 2]);
+    const nearest = [];
+    for (let dz = -1; dz <= 1; dz += 1) {
+      for (let dy = -1; dy <= 1; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
+          const bucket = buckets.get(bucketKey(cx + dx, cy + dy, cz + dz));
+          if (!bucket) continue;
+          for (const candidate of bucket) {
+            const candidateOffset = candidate * 3;
+            const distanceSquared = (positions[offset] - positions[candidateOffset]) ** 2
+              + (positions[offset + 1] - positions[candidateOffset + 1]) ** 2
+              + (positions[offset + 2] - positions[candidateOffset + 2]) ** 2;
+            if (distanceSquared > radiusSquared) continue;
+            nearest.push({ vertex: candidate, distanceSquared });
+          }
+        }
+      }
+    }
+    if (!nearest.length) {
+      unfilledCount += 1;
+      continue;
+    }
+    nearest.sort((a, b) => a.distanceSquared - b.distanceSquared);
+    const anchorOffset = nearest[0].vertex * 3;
+    const anchorLinear = [
+      srgbToLinearChannel(colors[anchorOffset]),
+      srgbToLinearChannel(colors[anchorOffset + 1]),
+      srgbToLinearChannel(colors[anchorOffset + 2])
+    ];
+    const sum = [0, 0, 0];
+    let totalWeight = 0;
+    for (const item of nearest.slice(0, 6)) {
+      const sourceOffset = item.vertex * 3;
+      const linear = [
+        srgbToLinearChannel(colors[sourceOffset]),
+        srgbToLinearChannel(colors[sourceOffset + 1]),
+        srgbToLinearChannel(colors[sourceOffset + 2])
+      ];
+      const colorDistance = Math.hypot(
+        linear[0] - anchorLinear[0],
+        linear[1] - anchorLinear[1],
+        linear[2] - anchorLinear[2]
+      );
+      if (colorDistance > 0.22) continue;
+      const weight = 1 / (item.distanceSquared + cellSize * cellSize * 0.025);
+      sum[0] += linear[0] * weight;
+      sum[1] += linear[1] * weight;
+      sum[2] += linear[2] * weight;
+      totalWeight += weight;
+    }
+    if (totalWeight <= 1e-8) {
+      unfilledCount += 1;
+      continue;
+    }
+    const nearestDistance = Math.sqrt(nearest[0].distanceSquared);
+    const confidence = clamp(1 - nearestDistance / radius, 0, 1);
+    for (let axis = 0; axis < 3; axis += 1) {
+      const observedLinear = sum[axis] / totalWeight;
+      const blendedLinear = observedLinear * confidence + neutralLinear[axis] * (1 - confidence);
+      colors[offset + axis] = linearToSrgbChannel(blendedLinear);
+    }
+    filledCount += 1;
+  }
+  return { filledCount, unfilledCount, searchRadius: radius, method: 'bounded-nearest-observed-surface-color' };
 }
 
 /**
@@ -1210,6 +1268,11 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
   if (!views.length) throw new Error('UV photo projection needs at least one genuine foreground-masked source view.');
 
   const maximumMaskGuard = clamp(Math.floor(Number(options.maskGuardPixels) || 2), 0, 4);
+  const faceCore = mesh.faceCore || options.faceCore || null;
+  const hasFaceCore = Array.isArray(faceCore?.center) && faceCore.center.length === 3
+    && Array.isArray(faceCore?.radii) && faceCore.radii.length === 3
+    && faceCore.center.every(Number.isFinite)
+    && faceCore.radii.every((value) => Number.isFinite(value) && value > 0);
   const cellSize = 512;
   const tileCount = views.length + 1; // The final tile is neutral white for unsupported faces.
   const columns = tileCount <= 4 ? 2 : tileCount <= 9 ? 3 : 4;
@@ -1348,6 +1411,10 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
   let depthRejectedSampleCount = 0;
   let depthMissingSampleCount = 0;
   let maskRejectedSampleCount = 0;
+  let faceDetailTriangleCount = 0;
+  let faceDetailSideCameraRejectedCount = 0;
+  let faceDetailFrontAssignedCount = 0;
+  const cameraTriangleCounts = Array(views.length).fill(0);
   const triangleCount = mesh.indices.length / 3;
 
   for (let triangle = 0; triangle < triangleCount; triangle += 1) {
@@ -1384,9 +1451,30 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
       midpoint(photoPoints[2], photoPoints[0]), centroid
     ];
     const candidates = [];
+    const worldCentroid = [
+      (points[0][0] + points[1][0] + points[2][0]) / 3,
+      (points[0][1] + points[1][1] + points[2][1]) / 3,
+      (points[0][2] + points[1][2] + points[2][2]) / 3
+    ];
+    const faceCoreDistance = hasFaceCore
+      ? worldCentroid.reduce((total, value, axis) => total
+        + ((value - faceCore.center[axis]) / faceCore.radii[axis]) ** 2, 0)
+      : Infinity;
+    const faceDetailZone = faceCoreDistance <= 1.65;
+    if (faceDetailZone) faceDetailTriangleCount += 1;
     if (normalLength > 1e-12 && !topBottomSurface) {
       for (let viewIndex = 0; viewIndex < views.length; viewIndex += 1) {
         const view = views[viewIndex];
+        const angleDegrees = ((view.angleDegrees % 360) + 360) % 360;
+        // The measured face-core patch is frontal detail. Side-profile images
+        // remain valid for head/hair geometry outside this patch, but painting
+        // their profile eye/cheek over the front-photo face creates two faces
+        // in an oblique orbit view. Keep that patch owned by the genuine Front
+        // camera only; its silhouette/depth constraints still use every view.
+        if (faceDetailZone && Math.min(angleDegrees, 360 - angleDegrees) > 2) {
+          faceDetailSideCameraRejectedCount += 1;
+          continue;
+        }
         const angle = view.angleDegrees * Math.PI / 180;
         const direction = [Math.sin(angle), 0, Math.cos(angle)];
         const facing = faceNormal[0] * direction[0] + faceNormal[2] * direction[2];
@@ -1426,7 +1514,14 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
     }
     const remapIndex = selectedView >= 0 ? selectedView : views.length;
     const tile = selectedView >= 0 ? tiles[selectedView] : fallbackTile;
-    if (selectedView >= 0) texturedTriangleCount += 1;
+    if (selectedView >= 0) {
+      texturedTriangleCount += 1;
+      cameraTriangleCounts[selectedView] += 1;
+      if (faceDetailZone && Math.min(
+        ((views[selectedView].angleDegrees % 360) + 360) % 360,
+        360 - (((views[selectedView].angleDegrees % 360) + 360) % 360)
+      ) <= 2) faceDetailFrontAssignedCount += 1;
+    }
 
     for (let corner = 0; corner < 3; corner += 1) {
       const originalVertex = vertexIds[corner];
@@ -1475,6 +1570,11 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
       topBottomFallbackTriangleCount,
       depthMissingSampleCount,
       maskRejectedSampleCount,
+      faceDetailTriangleCount,
+      faceDetailSideCameraRejectedCount,
+      faceDetailFrontAssignedCount,
+      cameraTriangleCounts,
+      faceDetailCameraPolicy: hasFaceCore ? 'front-camera-only-inside-fitted-face-core' : 'not-applied-no-face-core',
       visibilitySamplesPerTriangle: 7,
       projection: 'pre-adjustment-photo-space-seven-point-depth-visibility-after-fit-studio-deformation',
       projectionCoordinateSpace: mesh.photoProjectionPositions ? 'pre-adjustment-measured-photo-space' : 'geometry-world-space'
@@ -2184,6 +2284,7 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
   const { positions, photoProjectionPositions, normals, indices } = surface;
   const vertexCount = positions.length / 3;
   const colors = new Float32Array(positions.length);
+  const directlyObservedColors = new Uint8Array(vertexCount);
   let sampledColorVertexCount = 0;
   for (let vertex = 0; vertex < vertexCount; vertex += 1) {
     const offset = vertex * 3;
@@ -2193,7 +2294,10 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
     const sampled = sampleViewColor(views, photoPosition, normal, targetHeight);
     const color = sampled || [0.62, 0.66, 0.72];
     colors[offset] = color[0]; colors[offset + 1] = color[1]; colors[offset + 2] = color[2];
-    if (sampled) sampledColorVertexCount += 1;
+    if (sampled) {
+      sampledColorVertexCount += 1;
+      directlyObservedColors[vertex] = 1;
+    }
     if (vertex > 0 && vertex % 12000 === 0) {
       const amount = vertex / Math.max(1, vertexCount - 1);
       if (typeof options.onProgress === 'function') {
@@ -2204,9 +2308,14 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
   }
+  const localSurfaceColorFallback = fillUnobservedTopBottomColors(
+    positions, normals, colors, directlyObservedColors, targetHeight
+  );
   const topology = topologyDiagnostics(positions, indices);
   const colorCoverage = vertexCount ? sampledColorVertexCount / vertexCount : 0;
-  const textureProjection = buildTemplateTextureAtlas({ positions, photoProjectionPositions, normals, colors, indices }, views, targetHeight, {
+  const textureProjection = buildTemplateTextureAtlas({
+    positions, photoProjectionPositions, normals, colors, indices, faceCore: surface.faceCore
+  }, views, targetHeight, {
     depthBufferSize: resolution >= 112 ? 640 : 512
   });
   const exportPositions = textureProjection.positions;
@@ -2285,7 +2394,10 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         colorProjection: 'foreground-edge-preserving-bilinear-linear-light-consensus',
         textureProjection: textureProjection.textureAtlasDiagnostics.projection,
         topBottomSurfaceFallbackTriangles: textureProjection.textureAtlasDiagnostics.topBottomFallbackTriangleCount,
-        topBottomSurfaceFallback: 'world-depth-weighted-axial-front-back-linear-rgb-consensus',
+        topBottomSurfaceFallback: 'bounded-local-observed-surface-color-with-neutral-unsupported-core',
+        localSurfaceColorFallback: localSurfaceColorFallback.method,
+        localSurfaceColorFallbackVertexCount: localSurfaceColorFallback.filledCount,
+        neutralUnobservedTopBottomVertexCount: localSurfaceColorFallback.unfilledCount,
         gradientOrientation: 'world-x-right-y-up-z-forward',
         coreCrossSection: 'genuine-view-projection-strip-intersection-with-adaptive-rounded-convex-corners',
         coreCrossSectionViews: fitted.crossSectionDiagnostics.sourceViewCount,
@@ -2298,6 +2410,10 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         gridSpacing: surface.gridSpacing,
         texturedTriangleCount: textureProjection.textureAtlasDiagnostics.texturedTriangleCount,
         texturedTriangleCoverage: textureProjection.textureAtlasDiagnostics.texturedTriangleCoverage,
+        faceDetailTriangleCount: textureProjection.textureAtlasDiagnostics.faceDetailTriangleCount,
+        faceDetailSideCameraRejectedCount: textureProjection.textureAtlasDiagnostics.faceDetailSideCameraRejectedCount,
+        faceDetailFrontAssignedCount: textureProjection.textureAtlasDiagnostics.faceDetailFrontAssignedCount,
+        faceDetailCameraPolicy: textureProjection.textureAtlasDiagnostics.faceDetailCameraPolicy,
         atlasDimensions: [textureProjection.textureAtlas.width, textureProjection.textureAtlas.height],
         shapeAdjustments: { ...shapeAdjustments }
       }

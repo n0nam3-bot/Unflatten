@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { fitTemplateProfiles, fitContourComponentTracks, sampleTemplateViewColor, repairSmallBoundaryLoops, reconstructTemplateGuidedMesh, normalizeTemplateShapeAdjustments, buildViewSectionPlanes, evaluateViewConstrainedSectionDistance, getViewSectionRoundingRadius } from '../src/core/template-fitting.js';
+import { fitTemplateProfiles, fitContourComponentTracks, sampleTemplateViewColor, repairSmallBoundaryLoops, reconstructTemplateGuidedMesh, normalizeTemplateShapeAdjustments, buildViewSectionPlanes, evaluateViewConstrainedSectionDistance, getViewSectionRoundingRadius, fillUnobservedTopBottomColors } from '../src/core/template-fitting.js';
 
 function makeView(angleDegrees, halfWidth, color) {
   const width = 128;
@@ -316,45 +316,42 @@ export async function runTemplateFittingTests() {
   const axialFallbackViews = views.map((view) => ({ ...view, templateCenterX: view.bounds.centerX }));
   const topSurfacePosition = [
     (0.5 * 1.8) / views[0].bounds.height,
-    (0.5 - 66.5 / views[0].bounds.height) * 1.8,
-    0
+    (0.5 - 66.5 / views[0].bounds.height) * 1.8, 0
   ];
-  const topBottomFallbackColor = sampleTemplateViewColor(axialFallbackViews,
-    topSurfacePosition, [0.12, 0.985, 0.02], 1.8);
-  const flippedTopNormalColor = sampleTemplateViewColor(axialFallbackViews,
-    topSurfacePosition, [0.12, 0.985, -0.02], 1.8);
-  assert.ok(topBottomFallbackColor && flippedTopNormalColor
-    && Math.hypot(...topBottomFallbackColor.map((value, index) => value - flippedTopNormalColor[index])) < 0.01,
-  'top-surface color must not switch source when a curved crown normal crosses the axial seam');
-  const expectedAxialBlend = [220, 150, 135].map((front, index) => {
-    const toLinear = (channel) => {
-      const value = channel / 255;
-      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-    };
-    const toSrgb = (value) => value <= 0.0031308 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - 0.055;
-    return toSrgb((toLinear(front) + toLinear([205, 145, 130][index])) * 0.5);
-  });
-  assert.ok(topBottomFallbackColor
-    && topBottomFallbackColor.every((value, index) => Math.abs(value - expectedAxialBlend[index]) < 0.02),
-  'compatible front/back axial samples must blend smoothly in linear RGB near the model-depth seam');
-  const frontTopPosition = [...topSurfacePosition]; frontTopPosition[2] = 0.17;
-  const rearTopPosition = [...topSurfacePosition]; rearTopPosition[2] = -0.17;
-  const frontDespiteNormal = sampleTemplateViewColor(axialFallbackViews,
-    frontTopPosition, [0.12, 0.985, -0.20], 1.8);
-  const rearDespiteNormal = sampleTemplateViewColor(axialFallbackViews,
-    rearTopPosition, [0.12, 0.985, 0.20], 1.8);
-  assert.ok(frontDespiteNormal && Math.abs(frontDespiteNormal[0] - 220 / 255) < 0.02,
-    'front-side top surfaces must favor the front photo even when normal.z points backward');
-  assert.ok(rearDespiteNormal && Math.abs(rearDespiteNormal[0] - 205 / 255) < 0.02,
-    'rear-side top surfaces must favor the rear photo even when normal.z points forward');
-  const conflictingAxialViews = [
-    { ...makeView(0, 24, [255, 0, 0]), templateCenterX: 64 },
-    { ...makeView(180, 24, [0, 0, 255]), templateCenterX: 64 }
-  ];
-  const noGhostAxialColor = sampleTemplateViewColor(conflictingAxialViews,
-    topSurfacePosition, [0, 0.99, 0.01], 1.8);
-  assert.ok(noGhostAxialColor && noGhostAxialColor[0] > 0.9 && noGhostAxialColor[2] < 0.1,
-    'incompatible axial photographs must retain one clean anchor instead of blending a ghosted color');
+  assert.equal(sampleTemplateViewColor(axialFallbackViews,
+    topSurfacePosition, [0.12, 0.985, 0.02], 1.8), null,
+  'front/back photographs must not be projected onto an unobserved top-facing surface');
+  assert.equal(sampleTemplateViewColor(axialFallbackViews,
+    topSurfacePosition, [0.12, -0.985, -0.02], 1.8), null,
+  'front/back photographs must not be projected onto an unobserved underside');
+
+  const localColorPositions = new Float32Array([
+    0, 0, 0,
+    0.010, 0.004, 0.004,
+    0.8, 0, 0
+  ]);
+  const localColorNormals = new Float32Array([
+    1, 0, 0,
+    0, 1, 0,
+    0, 1, 0
+  ]);
+  const localColors = new Float32Array([
+    0.18, 0.36, 0.72,
+    0.62, 0.66, 0.72,
+    0.62, 0.66, 0.72
+  ]);
+  const directlyObserved = new Uint8Array([1, 0, 0]);
+  const localFill = fillUnobservedTopBottomColors(
+    localColorPositions, localColorNormals, localColors, directlyObserved, 1.8
+  );
+  assert.equal(localFill.filledCount, 1,
+    'an unsupported top surface close to a directly observed mesh vertex should receive a local color continuation');
+  assert.equal(localFill.unfilledCount, 1,
+    'a distant unsupported underside must remain neutral instead of borrowing a remote photo color');
+  assert.ok(localColors[3] < 0.35 && localColors[5] > 0.55,
+    'local top-surface color should remain close to its observed neighbor');
+  assert.ok(localColors[6] > 0.60 && localColors[8] > 0.68,
+    'unsupported surface interiors must retain the neutral fallback color');
 
   // Keep crisp line art intact at a sharp source-photo boundary instead of
   // averaging dark outlines into grey halos. Smooth gradients must still use
@@ -578,8 +575,12 @@ export async function runTemplateFittingTests() {
     assert.ok([...mesh.indices].every((index) => index < mesh.vertexCount), 'all triangle indices should be in range');
     assert.equal(mesh.surfaceDiagnostics.watertight, true, 'unified shell topology: ' + JSON.stringify(mesh.surfaceDiagnostics));
     assert.equal(mesh.surfaceDiagnostics.implicitGrid.topBottomSurfaceFallback,
-      'world-depth-weighted-axial-front-back-linear-rgb-consensus',
-      'top/bottom fallback must use smooth model-depth weighting with anti-ghosting color consensus');
+      'bounded-local-observed-surface-color-with-neutral-unsupported-core',
+      'top/bottom fallback must use bounded nearby observed colors and leave unsupported interiors neutral');
+    assert.equal(mesh.surfaceDiagnostics.implicitGrid.localSurfaceColorFallback,
+      'bounded-nearest-observed-surface-color');
+    assert.ok(mesh.surfaceDiagnostics.implicitGrid.localSurfaceColorFallbackVertexCount > 0,
+      'the maintained synthetic mesh should locally fill some top/bottom vertices from directly observed neighbors');
     let maxY = -Infinity, minY = Infinity;
     for (let vertex = 0; vertex < mesh.positions.length / 3; vertex += 1) {
       const y = mesh.positions[vertex * 3 + 1];

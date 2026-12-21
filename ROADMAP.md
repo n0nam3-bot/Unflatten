@@ -12,6 +12,15 @@
 
 # Unflatten roadmap
 
+## Implemented — v0.9.2 frontal texture ownership and conservative unobserved-surface color (synthetic regressions added; maintained-character review pending)
+
+- [x] Restrict triangles inside the fitted face-core ellipsoid to the genuine Front camera so side-profile eye/cheek pixels cannot create a second face in oblique orbit views.
+- [x] Keep all genuine views available for silhouette/profile fitting, side-depth measurements, and texture projection outside the frontal face-detail patch.
+- [x] Stop projecting front/back photo rows onto top/bottom-dominant surfaces; those cameras do not observe crown or underside texture.
+- [x] Continue color only from nearby directly observed mesh vertices using a bounded spatial lookup and linear-light, color-compatible blending; unsupported interiors remain neutral.
+- [x] Add regressions for face-camera ownership, local color continuation, distant neutral fallback, and full unified-surface topology.
+- [ ] Re-export the maintained character and inspect frontal face uniqueness at oblique views, crown texture overhead, skirt underside, and side/rear hair transitions.
+
 ## Implemented — v0.9.1 complete measured garment section and shared cross-section rounding (synthetic regression added; maintained-character review pending)
 
 - [x] Extend the measured core signed-distance surface from normalized height 0.60 through 0.775, aligning the production garment envelope with the main measured skirt band through the measured 0.775 section end.
@@ -35,7 +44,7 @@
 
 This document records implementation status. Move an item to **Completed** only after implementation is present, deterministic tests pass, and behavior is verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.9.1` — Template-guided is the selected browser-based development path with local Fit Studio corrections and continuity-regularized front/back limb contour assignment. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
+**Current application baseline:** `v0.9.2` — Template-guided is the selected browser-based development path with local Fit Studio corrections and continuity-regularized front/back limb contour assignment. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
 
 ## Completed — v0.8.7 release-preflight forward compatibility
 
@@ -46,10 +55,10 @@ This document records implementation status. Move an item to **Completed** only 
 ## Implemented — v0.8.8 depth-continuous axial color fallback (synthetic regression added; maintained-character review pending)
 
 - [x] Replace the top/bottom surface camera switch based on `normal.z` with a smooth weight derived from canonical model-space Z position.
-- [x] Blend compatible front/back axial samples in linear RGB across the depth transition; retain one strongest consistent sample when source colors conflict.
+- [x] Historical front/back axial blending was implemented, then superseded in v0.9.2 after maintained orbit evidence showed these cameras do not observe crown/underside texture and caused repeated patterns.
 - [x] Keep foreground-only sampling, source-pixel distance limits, ordinary camera-facing multi-view consensus, UV atlas visibility guards, and mobile grid limits unchanged.
 - [x] Add regressions proving that normal sign changes do not switch crown colors, front/rear depth chooses the matching axial view, compatible colors blend smoothly, and conflicting views do not ghost.
-- [ ] Re-export the maintained character and review crown, shoulder tops, and other top/bottom-facing surfaces from overhead and oblique angles.
+- [ ] v0.9.2 re-export review: verify neutral/locally continued crown and underside color from overhead and oblique angles.
 
 ## Implemented — v0.8.7 continuity-regularized limb contour assignment (synthetic regression added; maintained-character review pending)
 

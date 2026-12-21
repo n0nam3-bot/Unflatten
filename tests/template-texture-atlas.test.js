@@ -96,6 +96,20 @@ export async function runTextureAtlasTests() {
     'all UV coordinates must be finite and remain inside the packed atlas');
   assert.ok([...result.textureColors].every((value) => value === 1),
     'photo-textured faces must not multiply the source image by old vertex colors');
+  const facePatchMesh = {
+    ...sourceMesh,
+    faceCore: { center: [0, 0, 0], radii: [0.30, 0.30, 0.30] }
+  };
+  const faceAtlas = buildTemplateTextureAtlas(facePatchMesh, views, 1.8);
+  assert.equal(faceAtlas.textureAtlasDiagnostics.faceDetailTriangleCount, 3,
+    'the source triangles must lie inside the fitted frontal face-core patch');
+  assert.ok(faceAtlas.textureAtlasDiagnostics.faceDetailSideCameraRejectedCount > 0,
+    'side-profile cameras must be excluded from the frontal face-detail patch');
+  assert.equal(faceAtlas.textureAtlasDiagnostics.cameraTriangleCounts[0], 2,
+    'front-facing face-detail triangles must remain owned by the genuine Front camera');
+  assert.equal(faceAtlas.textureAtlasDiagnostics.cameraTriangleCounts[1], 0,
+    'the profile-facing face-detail triangle must not be textured by the Right camera');
+  assert.equal(faceAtlas.textureAtlasDiagnostics.faceDetailFrontAssignedCount, 2);
   assert.equal(result.textureAtlas.pixels.length, result.textureAtlas.width * result.textureAtlas.height * 4);
   assert.equal(result.textureAtlasDiagnostics.texturedTriangleCoverage, 1);
   const photoSpaceAdjustedMesh = {
