@@ -984,7 +984,8 @@ export function sampleTemplateViewColor(views, position, normal, targetHeight, o
   if (topBottomDominant) return null;
 
   const faceRegionPosition = options.regionPosition || position;
-  const frontalFaceRegion = isWithinFaceProjectionRegion(faceRegionPosition, options.faceRegion);
+  const frontalFaceRegion = isWithinFaceProjectionRegion(faceRegionPosition, options.faceRegion)
+    && normal[2] > 0.5 * Math.hypot(...normal);
   const candidates = [];
   for (let viewIndex = 0; viewIndex < views.length; viewIndex += 1) {
     const view = views[viewIndex];
@@ -1641,7 +1642,9 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
         // stamp a second face over the frontal features in oblique orbit views.
         // Keep this entire facial region owned by the genuine Front camera;
         // silhouette and depth constraints still use every genuine view.
-        if (faceRegionZone && Math.min(angleDegrees, 360 - angleDegrees) > 2) {
+        // Sideways surfaces are invisible to the Front camera; let profile photos paint them.
+        if (faceRegionZone && faceNormal[2] > 0.5 * Math.hypot(...faceNormal)
+          && Math.min(angleDegrees, 360 - angleDegrees) > 2) {
           faceRegionSideCameraRejectedCount += 1;
           continue;
         }

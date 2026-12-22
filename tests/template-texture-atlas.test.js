@@ -107,8 +107,8 @@ export async function runTextureAtlasTests() {
     'side-profile cameras must be excluded from the frontal face-detail patch');
   assert.equal(faceAtlas.textureAtlasDiagnostics.cameraTriangleCounts[0], 2,
     'front-facing face-detail triangles must remain owned by the genuine Front camera');
-  assert.equal(faceAtlas.textureAtlasDiagnostics.cameraTriangleCounts[1], 0,
-    'the profile-facing face-detail triangle must not be textured by the Right camera');
+  assert.equal(faceAtlas.textureAtlasDiagnostics.cameraTriangleCounts[1], 1,
+    'the sideways face triangle must be textured by the Right profile camera');
   assert.equal(faceAtlas.textureAtlasDiagnostics.faceDetailFrontAssignedCount, 2);
 
   const crossingFaceRegion = {
@@ -126,12 +126,12 @@ export async function runTextureAtlasTests() {
   const crossingFaceAtlas = buildTemplateTextureAtlas(crossingFaceRegion, views, 1.8);
   assert.equal(crossingFaceAtlas.textureAtlasDiagnostics.faceRegionTriangleCount, 1,
     'a triangle touching the facial region at any corner or edge sample must be treated as facial');
-  assert.ok(crossingFaceAtlas.textureAtlasDiagnostics.faceRegionSideCameraRejectedCount > 0,
-    'a crossing triangle cannot switch to a side-profile photo merely because its centroid lies outside the face region');
-  assert.equal(crossingFaceAtlas.textureAtlasDiagnostics.cameraTriangleCounts[1], 0,
-    'the Right camera must never own a triangle that touches the front-owned face patch');
-  assert.equal(crossingFaceAtlas.textureAtlasDiagnostics.fallbackTriangleCount, 1,
-    'a profile-facing facial edge must use the local frontal color fallback rather than a second profile face');
+  assert.equal(crossingFaceAtlas.textureAtlasDiagnostics.faceRegionSideCameraRejectedCount, 0,
+    'a sideways crossing triangle stays eligible for its profile photo');
+  assert.equal(crossingFaceAtlas.textureAtlasDiagnostics.cameraTriangleCounts[1], 1,
+    'the Right camera paints the sideways crossing triangle');
+  assert.equal(crossingFaceAtlas.textureAtlasDiagnostics.fallbackTriangleCount, 0,
+    'no neutral fallback for a visible profile edge');
 
   const lateralTempleFace = {
     positions: new Float32Array([
@@ -153,12 +153,8 @@ export async function runTextureAtlasTests() {
   const lateralTempleAtlas = buildTemplateTextureAtlas(lateralTempleFace, views, 1.8);
   assert.equal(lateralTempleAtlas.textureAtlasDiagnostics.faceRegionTriangleCount, 1,
     'the face ownership region must include triangles on the lateral temple beyond the narrow central face ellipse');
-  assert.ok(lateralTempleAtlas.textureAtlasDiagnostics.faceRegionSideCameraRejectedCount > 0,
-    'the profile photo must be rejected on the lateral temple so it cannot draw a duplicate eye');
-  assert.equal(lateralTempleAtlas.textureAtlasDiagnostics.cameraTriangleCounts[1], 0,
-    'the Right profile camera must not own a facial triangle at the temple');
-  assert.equal(lateralTempleAtlas.textureAtlasDiagnostics.fallbackTriangleCount, 1,
-    'the lateral face should use bounded frontal color continuation rather than a second profile face texture');
+  assert.equal(lateralTempleAtlas.textureAtlasDiagnostics.cameraTriangleCounts[1], 1,
+    'the Right profile camera must paint the sideways temple');
   assert.equal(result.textureAtlas.pixels.length, result.textureAtlas.width * result.textureAtlas.height * 4);
   assert.equal(result.textureAtlasDiagnostics.texturedTriangleCoverage, 1);
   const photoSpaceAdjustedMesh = {

@@ -508,10 +508,10 @@ export async function runTemplateFittingTests() {
   );
   assert.ok(frontalFaceColor && frontalFaceColor[0] > 0.7,
     'the frontal photo must own the facial feature patch even when a side camera is also facing the triangle');
-  assert.equal(sampleTemplateViewColor(
+  assert.notEqual(sampleTemplateViewColor(
     [rightProjectionView, leftProjectionView], facialSamplePosition, [1, 0, 0], 1.8,
     { faceRegion, regionPosition: facialSamplePosition }
-  ), null, 'a side profile must not paint a second eye/cheek onto the frontal facial region');
+  ), null, 'a side profile must paint sideways face surfaces the front camera cannot see');
   const outsideFaceSideColor = sampleTemplateViewColor(
     [rightProjectionView], [0.4, 0, 0.08], [1, 0, 0], 1.8,
     { faceRegion, regionPosition: [0.4, 0, 0.08] }
@@ -533,8 +533,8 @@ export async function runTemplateFittingTests() {
     [rightProjectionView], [0.20, 0, 0.08], [1, 0, 0], 1.8,
     { faceRegion: anteriorHeadFaceBand, regionPosition: [0.20, 0, 0.08] }
   );
-  assert.equal(lateralProfileFace, null,
-    'a profile camera must not put its eye/cheek on the lateral temple surface of the same face');
+  assert.notEqual(lateralProfileFace, null,
+    'a profile camera must paint the sideways lateral temple surface of the same face');
   const rearHairColor = sampleTemplateViewColor(
     [rightProjectionView], [0.20, 0, -0.08], [1, 0, 0], 1.8,
     { faceRegion: anteriorHeadFaceBand, regionPosition: [0.20, 0, -0.08] }

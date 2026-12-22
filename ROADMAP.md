@@ -12,6 +12,13 @@
 
 # Unflatten roadmap
 
+## Implemented — v0.9.5 profile face restored (maintained-character review pending)
+
+- [x] Front-only face ownership now applies only to forward-facing surfaces (within 60°), so side photos paint the profile face again.
+- [ ] Re-export and check profile and three-quarter views for a face, and for any doubled eye.
+- [ ] Remove horizontal head banding (seen in v0.9.3 and v0.9.4) and replace the box-shaped head.
+- [ ] Proposed: tap-to-mark face points (brows, eyes, nose, mouth, chin) on front and side photos, driving a real head template.
+
 ## Implemented — v0.9.4 anterior facial continuity and preserved profile relief (synthetic regressions passed; maintained-character review pending)
 
 - [x] Replace the narrow frontal face ellipsoid texture lock with an anterior head band spanning the complete measured lateral head width from brow/hairline through chin.
@@ -65,7 +72,7 @@
 
 This document records implementation status. Move an item to **Completed** only after implementation is present, deterministic tests pass, and behavior is verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.9.4` — Template-guided is the selected browser-based development path with local Fit Studio corrections and continuity-regularized front/back limb contour assignment. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
+**Current application baseline:** `v0.9.5` — Template-guided is the selected browser-based development path with local Fit Studio corrections and continuity-regularized front/back limb contour assignment. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
 
 ## Completed — v0.8.7 release-preflight forward compatibility
 

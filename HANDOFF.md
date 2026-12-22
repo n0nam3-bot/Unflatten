@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.9.4 · **Current development path:** Template-guided unified surface with genuine-view-constrained core cross-sections, 96-row default head/profile fitting, bounded preservation of side-profile facial contour relief, posterior arm-depth placement, anterior-head-band frontal face ownership from temple to chin, bounded local color continuation for side-facing facial surfaces, and guarded multi-view UV projection. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The older blocky visual-hull is only a coarse optional fallback and is not the target output.
+> **Application baseline:** v0.9.5 · **Current development path:** Template-guided unified surface with genuine-view-constrained core cross-sections, 96-row default head/profile fitting, bounded preservation of side-profile facial contour relief, posterior arm-depth placement, anterior-head-band frontal face ownership from temple to chin, bounded local color continuation for side-facing facial surfaces, and guarded multi-view UV projection. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The older blocky visual-hull is only a coarse optional fallback and is not the target output.
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages.
 
 ## Required reading order
@@ -66,6 +66,10 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - `src/utils/mesh-exporters.js` — OBJ/GLB, compact quantized GLB, atlas embedding, and safe export optimization.
 - `tests/` — deterministic geometry, registration, texture, export, topology, and release-preflight regressions.
 - `scripts/prepare-audit.mjs`, `scripts/apply-v048.mjs`, `scripts/apply-template-quality.mjs`, `scripts/apply-v082.mjs`, `scripts/apply-v083.mjs`, `scripts/apply-v084.mjs`, `scripts/apply-v085.mjs`, `scripts/apply-v087.mjs` — repeatable audit preparation and versioned migrations.
+
+## v0.9.5 (supersedes the v0.9.4 face-ownership rule)
+
+Front-camera face ownership applies only where the surface normal faces forward (Z above 0.5). Sideways face surfaces use genuine profile photos; forcing them to Front left them blank.
 
 ## ZIP-only delivery protocol
 
