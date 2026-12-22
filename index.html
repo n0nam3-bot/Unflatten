@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0b0d12">
   <meta name="description" content="Build a multi-angle 3D visual hull from up to eight photos, entirely in your browser.">
   <title>Unflatten — Photo to 3D</title>
-  <link rel="stylesheet" href="styles.css?v=0.9.7">
+  <link rel="stylesheet" href="styles.css?v=0.9.8">
   <style>
     .file-chip { grid-template-columns: minmax(0, 1fr) 56px 112px 25px; }
     .file-direction { width: 112px; }
@@ -23,7 +23,7 @@
       }
     }
   </script>
-  <script type="module" src="src/ui/app.js?v=0.9.7"></script>
+  <script type="module" src="src/ui/app.js?v=0.9.8"></script>
 </head>
 <body>
   <main class="app-shell">
@@ -33,7 +33,7 @@
         <span>unflatten</span>
       </a>
       <div class="topbar-meta">
-        <span class="version-tag">BROWSER PREVIEW · v0.9.7</span>
+        <span class="version-tag">BROWSER PREVIEW · v0.9.8</span>
         <a class="source-link" href="https://github.com/n0nam3-bot/Unflatten" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
       </div>
     </header>
@@ -64,9 +64,9 @@
             <span class="mode-tag">EXPERIMENTAL</span>
           </div>
           <select id="reconstruction-mode" class="mode-select">
-            <option value="guided">Guided · tap body points (new)</option>
+            <option value="guided" selected>Guided · tap body points (recommended)</option>
+            <option value="template-guided">Template-guided unified surface · older experiment</option>
             <option value="visual-hull">Directional visual hull · blocky legacy fallback</option>
-            <option value="template-guided" selected>Template-guided unified surface · experimental</option>
           </select>
           <p>Template-guided is the active browser development path. The older blocky visual-hull remains available only as a coarse fallback, not the target model quality. This procedural surface and its photo atlas are still experimental; they do not infer hidden anatomy or create a rig.</p>
         </section>

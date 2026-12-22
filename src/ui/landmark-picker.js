@@ -1,5 +1,5 @@
-import { FRONT_MARKS, SIDE_MARKS } from '../core/guided-model.js?v=0.9.7';
-import { estimateSilhouetteCenterX } from '../core/turntable-coordinates.js?v=0.9.7';
+import { FRONT_MARKS, SIDE_MARKS } from '../core/guided-model.js?v=0.9.8';
+import { estimateSilhouetteCenterX } from '../core/turntable-coordinates.js?v=0.9.8';
 
 let saved = { key: '', front: {}, side: {} }; // kept for this page visit so rebuilds need no retapping
 

@@ -1,6 +1,6 @@
 // Landmark-guided character: each part is built separately from user-marked points and silhouettes.
-import { estimateSilhouetteCenterX } from './turntable-coordinates.js?v=0.9.7';
-import { buildTemplateTextureAtlas, fillUnobservedTopBottomColors, sampleTemplateViewColor } from './template-fitting.js?v=0.9.7';
+import { estimateSilhouetteCenterX } from './turntable-coordinates.js?v=0.9.8';
+import { buildTemplateTextureAtlas, fillUnobservedTopBottomColors, sampleTemplateViewColor } from './template-fitting.js?v=0.9.8';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const FRONT_MARKS = [['chin', 'chin'], ['neck', 'base of the neck'],
@@ -55,7 +55,7 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
   };
   const joint = (f, s) => F[f] && { x: F[f].x, y: F[f].y, z: S[s] ?? 0 };
 
-  const positions = [], indices = [], parts = [];
+  const positions = [], inset = [], indices = [], parts = [];
   const loft = (name, top, bottom, rows, section, power = 2) => {
     let rings = [];
     for (let i = 0; i <= rows; i++) { const y = top + (bottom - top) * i / rows, s = section(y); if (s) rings.push({ y, ...s }); }
@@ -67,7 +67,11 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
     const N = 32, base = positions.length / 3, curve = (c) => Math.sign(c) * Math.abs(c) ** (2 / power);
     for (const r of rings) for (let j = 0; j < N; j++) {
       const a = j / N * Math.PI * 2;
-      positions.push(r.cx + r.rx * curve(Math.cos(a)), r.y, r.cz + r.rz * curve(Math.sin(a)));
+      const dx = r.rx * curve(Math.cos(a)), dz = r.rz * curve(Math.sin(a));
+      positions.push(r.cx + dx, r.y, r.cz + dz);
+      // Sample slightly inside the outline so edges do not pick up background colour.
+      const k = name === 'head' ? 0.97 : 0.9;
+      inset.push(r.cx + dx * k, r.y, r.cz + dz * k);
     }
     const at = (i, j) => base + i * N + (j % N);
     for (let i = 0; i < rings.length - 1; i++) for (let j = 0; j < N; j++) {
@@ -75,6 +79,7 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
     }
     for (const [i, up] of [[0, true], [rings.length - 1, false]]) {
       const c = positions.length / 3; positions.push(rings[i].cx, rings[i].y, rings[i].cz);
+      inset.push(rings[i].cx, rings[i].y, rings[i].cz);
       for (let j = 0; j < N; j++) indices.push(c, at(i, up ? j + 1 : j), at(i, up ? j : j + 1));
     }
     parts.push(name);
@@ -92,7 +97,7 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
   const core = (y) => {
     let lo = -9, hi = 9;
     for (const arm of arms) {
-      if (y > arm.pts[0].y - 0.08 || y < arm.tipY) continue;
+      if (y > arm.pts[0].y - 0.08 || y < arm.tipY - 0.06) continue;
       const edge = arm.at(Math.max(y, arm.pts[2].y)).x;
       const pad = arm.r * (y < arm.pts[2].y + 0.02 ? 1.8 : 1);
       if (edge < 0) lo = Math.max(lo, edge + pad); else hi = Math.min(hi, edge - pad);
@@ -129,7 +134,7 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
     });
   }
 
-  const P = new Float32Array(positions), normals = new Float32Array(P.length);
+  const P = new Float32Array(positions), Q = new Float32Array(inset), normals = new Float32Array(P.length);
   for (let t = 0; t < indices.length; t += 3) {
     const [a, b, c] = [indices[t] * 3, indices[t + 1] * 3, indices[t + 2] * 3];
     const u = [0, 1, 2].map((k) => P[b + k] - P[a + k]), v = [0, 1, 2].map((k) => P[c + k] - P[a + k]);
@@ -143,11 +148,11 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
   for (let i = 0; i < P.length; i += 3) {
     const l = Math.hypot(normals[i], normals[i + 1], normals[i + 2]) || 1;
     for (let k = 0; k < 3; k++) normals[i + k] /= l;
-    const color = sampleTemplateViewColor(views, [P[i], P[i + 1], P[i + 2]], [normals[i], normals[i + 1], normals[i + 2]], H, { faceRegion });
+    const color = sampleTemplateViewColor(views, [Q[i], Q[i + 1], Q[i + 2]], [normals[i], normals[i + 1], normals[i + 2]], H, { faceRegion });
     if (color) { colors.set(color.slice(0, 3), i); seen[i / 3] = 1; }
   }
   fillUnobservedTopBottomColors(P, normals, colors, seen, H);
-  const atlas = buildTemplateTextureAtlas({ positions: P, photoProjectionPositions: P, normals, colors,
+  const atlas = buildTemplateTextureAtlas({ positions: P, photoProjectionPositions: Q, normals, colors,
     indices: new Uint32Array(indices), faceProjectionRegion: faceRegion }, views, H, { depthBufferSize: 640 });
   const out = atlas.positions, size = [0, 1, 2].map((k) => {
     let lo = Infinity, hi = -Infinity; for (let i = k; i < out.length; i += 3) { lo = Math.min(lo, out[i]); hi = Math.max(hi, out[i]); }

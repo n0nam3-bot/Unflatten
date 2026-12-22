@@ -165,13 +165,13 @@ export function runReleasePreflightTests() {
     assert.ok(html.includes('Template-guided is the active browser development path')
       && !html.includes('the stable visual hull stays the default'),
       'the browser must identify Template-guided as the active path and never advertise the blocky hull as stable/default');
-    assert.ok(handoff.includes('Current development path:** Template-guided'),
-      'the engineering handoff must describe Template-guided as the current development path');
+    assert.ok(handoff.includes('Current development path:** Guided tap-to-mark'),
+      'the engineering handoff must describe Guided as the current development path');
     assert.ok(!readme.includes('default directional visual hull')
       && !readme.includes('the directional visual-hull default is unchanged'),
       'current README text must not describe the blocky visual hull as the default');
-    assert.match(html, /<option value="template-guided" selected>/,
-      'Template-guided must be the browser default while the model is under active development');
+    assert.match(html, /<option value="guided" selected>/,
+      'Guided tap-to-mark must be the browser default');
     assert.match(html, /Directional visual hull · blocky legacy fallback/,
       'the blocky visual-hull path must be labeled as a legacy fallback, not stable');
     assert.ok(templateFitting.includes('photoProjectionPositions')
