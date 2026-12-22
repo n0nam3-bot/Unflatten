@@ -1,6 +1,6 @@
 // Landmark-guided character: each part is built separately from user-marked points and silhouettes.
-import { estimateSilhouetteCenterX } from './turntable-coordinates.js?v=0.9.6';
-import { buildTemplateTextureAtlas, fillUnobservedTopBottomColors, sampleTemplateViewColor } from './template-fitting.js?v=0.9.6';
+import { estimateSilhouetteCenterX } from './turntable-coordinates.js?v=0.9.7';
+import { buildTemplateTextureAtlas, fillUnobservedTopBottomColors, sampleTemplateViewColor } from './template-fitting.js?v=0.9.7';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const FRONT_MARKS = [['chin', 'chin'], ['neck', 'base of the neck'],
@@ -60,7 +60,7 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
     let rings = [];
     for (let i = 0; i <= rows; i++) { const y = top + (bottom - top) * i / rows, s = section(y); if (s) rings.push({ y, ...s }); }
     if (rings.length < 2) return;
-    rings = rings.map((r, i) => {
+    for (let pass = 0; pass < (name === 'head' || name === 'torso' ? 6 : 2); pass++) rings = rings.map((r, i) => {
       const n = [rings[i - 1] || r, r, rings[i + 1] || r], avg = (k) => (n[0][k] + 2 * n[1][k] + n[2][k]) / 4;
       return { y: r.y, cx: avg('cx'), cz: avg('cz'), rx: avg('rx'), rz: avg('rz') };
     });
@@ -94,7 +94,8 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
     for (const arm of arms) {
       if (y > arm.pts[0].y - 0.08 || y < arm.tipY) continue;
       const edge = arm.at(Math.max(y, arm.pts[2].y)).x;
-      if (edge < 0) lo = Math.max(lo, edge + arm.r); else hi = Math.min(hi, edge - arm.r);
+      const pad = arm.r * (y < arm.pts[2].y + 0.02 ? 1.8 : 1);
+      if (edge < 0) lo = Math.max(lo, edge + pad); else hi = Math.min(hi, edge - pad);
     }
     const x = span(front, y, 1, lo, hi), z = span(side, y, sign);
     return x && z ? ellipse(x, z) : null;
@@ -105,7 +106,7 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
   for (const arm of arms) {
     loft('arm-' + arm.s, arm.pts[0].y, arm.pts[2].y, 30, (y) => {
       const c = arm.at(y), w = run(front, y, c.x), half = w ? (w[1] - w[0]) / 2 : 9;
-      const alone = half <= arm.r * 2, r = alone ? half : arm.r * 1.5;
+      const alone = half <= arm.r * 2, r = (alone ? half : arm.r * 1.5) * Math.sqrt(clamp(0.1 + (arm.pts[0].y - y) / (arm.r * 3), 0.1, 1));
       return { cx: alone ? (w[0] + w[1]) / 2 : c.x, cz: c.z, rx: r, rz: r };
     });
     const tip = joint('tip' + arm.s, 'tip');

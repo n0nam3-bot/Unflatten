@@ -12,6 +12,12 @@
 
 # Unflatten roadmap
 
+## Implemented — v0.9.7 precise point marking (browser-tested at phone size; maintainer review pending)
+
+- [x] Typed X/Y, nudge arrows, 3x zoom, crosshair, mirrored and height-matched suggestions, marks kept until page reload.
+- [x] Smoother head/torso rings, rounded limb tops.
+- [ ] Skirt rim, pale side patches, inner-leg streaks, separate hair and feet, saved marks across reloads, guided-mode regression test.
+
 ## Implemented — v0.9.6 guided tap-to-mark character (rendered from maintainer photos; phone review pending)
 
 - [x] Tap 15 front and 7 side points; build head, torso, arms, hands and legs as separate closed parts with photo textures.
@@ -78,7 +84,7 @@
 
 This document records implementation status. Move an item to **Completed** only after implementation is present, deterministic tests pass, and behavior is verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.9.6` — Template-guided is the selected browser-based development path with local Fit Studio corrections and continuity-regularized front/back limb contour assignment. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
+**Current application baseline:** `v0.9.7` — Template-guided is the selected browser-based development path with local Fit Studio corrections and continuity-regularized front/back limb contour assignment. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
 
 ## Completed — v0.8.7 release-preflight forward compatibility
 
