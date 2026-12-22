@@ -249,11 +249,15 @@ export function runReleasePreflightTests() {
       && templateTests.includes('front/back photographs must not be projected onto an unobserved top-facing surface')
       && templateTests.includes('distant unsupported underside must remain neutral'),
     'release preparation must preserve conservative local color continuation and neutral unsupported crown/underside regressions');
-    assert.ok(templateFitting.includes('single-front-camera-across-brow-eye-nose-mouth-chin-region')
+    assert.ok(templateFitting.includes("shape: 'anterior-head-face-band'")
+      && templateFitting.includes('front-camera-owns-temple-to-chin-anterior-head-band')
       && templateFitting.includes('fillUnobservedFaceColors')
-      && atlasTests.includes('a crossing triangle cannot switch to a side-profile photo')
+      && templateFitting.includes('retainedFaceRelief')
+      && templateTests.includes('lateral temple surface of the same face')
+      && templateTests.includes('nose-tip protrusion')
+      && atlasTests.includes('lateral temple beyond the narrow central face ellipse')
       && templateTests.includes('posterior depth track'),
-    'release preparation must preserve posterior arm placement and one continuous front-owned facial region');
+    'release preparation must preserve posterior arm placement, temple-to-chin facial ownership, and measured nose-profile relief');
 
     const meshExporters = fs.readFileSync(path.join(temporaryRoot, 'src/utils/mesh-exporters.js'), 'utf8');
     assert.ok(meshExporters.includes('attributes.TEXCOORD_0 = 3')

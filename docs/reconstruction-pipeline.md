@@ -1,4 +1,14 @@
-# Unflatten reconstruction pipeline — 0.9.3
+# Unflatten reconstruction pipeline — 0.9.4
+## v0.9.4: anterior head-band ownership and retained face-profile relief
+
+v0.9.3 restricted side-profile texture only inside a relatively narrow ellipsoid. In the maintained orbit, the profile eye/cheek could still be assigned to triangles on the lateral temple outside that ellipsoid, so the frontal face and its side profile appeared as two separate faces. v0.9.4 replaces that texture boundary with an anterior head band: it spans the full measured lateral head envelope through the hairline/brow-to-chin height range, while its front/back depth bounds stop before the rear skull. The genuine Front (0°) camera owns texture in this band. Right/Left profile photographs remain available for geometric silhouette constraints and rear-hair texture outside the band, but cannot project a second eye or cheek onto the side of the face.
+
+The same band predicate is used in vertex-color sampling, seven-point UV triangle ownership, and local frontal color continuation. Side-facing faces in the band that cannot see the Front camera borrow only nearby directly observed frontal colors with local color compatibility; the radius is bounded, and unsupported distant regions retain the neutral fallback. This is intended to make the face continue around the temple without copying profile facial features onto another surface.
+
+Default profile sampling increases from 60 to 96 vertical rows (bounded to 112). In the face-height range, the fitter restores a bounded fraction of the robust raw front-contour residual from the side silhouettes after ordinary smoothing. This preserves short anterior relief changes such as nose/lip/chin protrusions while keeping the main profile curve regularized. It is not a learned facial model, semantic landmark detector, or anatomical topology reconstruction. The SDF grid and mobile memory limits remain unchanged.
+
+Synthetic regressions cover a lateral temple triangle, profile/rear-hair eligibility, local face-color continuation, and a narrow synthetic nose-tip silhouette. A new maintained-character export must still be reviewed at front, oblique, profile, and rear angles before visual acceptance.
+
 ## v0.9.3: posterior hanging arms and one continuous frontal face-photo region
 
 The arm-depth track previously placed both sleeves in a positive-Z anterior plane, including its fallback when side measurements were missing. The maintained annotation identifies the desired hanging-arm position behind the torso. The measured side silhouette still provides only unsigned depth magnitude, so v0.9.3 applies an explicit, bounded posterior prior to measured and fallback centres. The same base centre is reused for sleeve geometry, palm/thumb placement, and inverse photo-coordinate mapping; the existing mirrored left/right stagger remains bounded. This is a default pose prior, not semantic identification of front/back arm articulation from two profile images.

@@ -12,6 +12,16 @@
 
 # Unflatten roadmap
 
+## Implemented — v0.9.4 anterior facial continuity and preserved profile relief (synthetic regressions passed; maintained-character review pending)
+
+- [x] Replace the narrow frontal face ellipsoid texture lock with an anterior head band spanning the complete measured lateral head width from brow/hairline through chin.
+- [x] Stop the front-owned face band before the rear skull so side/rear photographs remain eligible for hair texture outside the face.
+- [x] Apply the same face band to per-vertex color sampling, all seven per-triangle atlas visibility samples, and bounded local frontal color continuation.
+- [x] Raise default vertical profile fitting from 60 to 96 rows (maximum 112) without increasing the bounded implicit-grid dimensions.
+- [x] Preserve a bounded portion of measured raw anterior side-profile relief through the forehead-to-chin height range so nose/lip/chin contour changes are not erased by uniform smoothing.
+- [x] Add regressions proving a lateral temple cannot receive a second profile eye, rear hair remains profile-texturable, and a short synthetic nose protrusion survives profile smoothing.
+- [ ] Re-export and inspect the maintained character at front, three-quarter, side, and rear angles. Confirm one continuous face, visible nose/chin profile, and no unacceptable loss of temple/rear-hair texture.
+
 ## Implemented — v0.9.3 posterior arm placement and continuous frontal face ownership (synthetic regressions passed; maintained-character review pending)
 
 - [x] Move the hanging arm/hand depth prior behind the torso centreline, including measured side-view tracks and the no-side-data fallback; preserve the bounded left/right stagger.
@@ -55,7 +65,7 @@
 
 This document records implementation status. Move an item to **Completed** only after implementation is present, deterministic tests pass, and behavior is verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.9.3` — Template-guided is the selected browser-based development path with local Fit Studio corrections and continuity-regularized front/back limb contour assignment. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
+**Current application baseline:** `v0.9.4` — Template-guided is the selected browser-based development path with local Fit Studio corrections and continuity-regularized front/back limb contour assignment. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
 
 ## Completed — v0.8.7 release-preflight forward compatibility
 

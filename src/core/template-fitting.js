@@ -481,7 +481,10 @@ export function fitTemplateProfiles(inputViews, options = {}) {
     throw new Error('Template fitting needs at least three genuine, non-duplicate directional photos.');
   }
   const targetHeight = clamp(Number(options.targetHeight) || 1.8, 0.5, 4);
-  const sampleCount = clamp(Math.floor(Number(options.profileSamples) || 60), 24, 72);
+  // More vertical samples preserve small but important head-profile changes
+  // (forehead, nose bridge/tip, lips and chin) before the surface is rasterized.
+  // The implicit volume remains independently bounded by its mobile grid.
+  const sampleCount = clamp(Math.floor(Number(options.profileSamples) || 96), 24, 112);
   const registered = views.map((view) => ({
     ...view,
     angleDegrees: ((Number(view.angleDegrees ?? view.angle) % 360) + 360) % 360,
@@ -564,9 +567,24 @@ export function fitTemplateProfiles(inputViews, options = {}) {
     : profiles.map((profile) => profile.depth);
   const smoothBack = smoothValues(backTrack);
   const smoothFront = smoothValues(frontTrack);
+  let retainedFaceRelief = 0;
+  let retainedFaceReliefSamples = 0;
   for (let index = 0; index < profiles.length; index += 1) {
     let backZ = smoothBack[index];
     let frontZ = smoothFront[index];
+    const sectionT = index / Math.max(1, profiles.length - 1);
+    if (sectionT >= 0.075 && sectionT <= 0.285) {
+      // The nose/lip/chin silhouette is a real geometric signal in the side
+      // photograph. A uniform three-row average was erasing those protrusions
+      // into a generic oval head. Restore a bounded portion of the robust raw
+      // side-contour residual only across the facial height range; keep the
+      // surrounding hair/skull and body smoothing unchanged.
+      const rawResidual = frontTrack[index] - smoothFront[index];
+      const faceRelief = clamp(rawResidual * 0.72, -targetHeight * 0.018, targetHeight * 0.032);
+      frontZ = smoothFront[index] + faceRelief;
+      retainedFaceRelief += Math.abs(faceRelief);
+      retainedFaceReliefSamples += 1;
+    }
     if (!(frontZ - backZ > 0.024)) {
       backZ = -profiles[index].depth;
       frontZ = profiles[index].depth;
@@ -593,6 +611,9 @@ export function fitTemplateProfiles(inputViews, options = {}) {
   const sideProfileDiagnostics = {
     supportedSections: sideProfileFit.supportedSections,
     contributingViewCount: sideProfileFit.contributingViewCount,
+    faceContourReliefSamples: retainedFaceReliefSamples,
+    meanRetainedFaceContourRelief: retainedFaceRelief / Math.max(1, retainedFaceReliefSamples),
+    faceContourPolicy: 'bounded-raw-side-profile-relief-preserved-from-forehead-through-chin',
     centerlineDiagnostics
   };
 
@@ -925,8 +946,20 @@ function isWithinFaceProjectionRegion(position, region) {
     || !position.every(Number.isFinite)
     || !region.center.every(Number.isFinite)
     || !region.radii.every((value) => Number.isFinite(value) && value > 0)) return false;
+
+  if (region.shape === 'anterior-head-face-band') {
+    // A face is not a small sticker on the front of an ellipsoid. Its profile
+    // continues around the temples and cheek/jaw sides of the same head. Cover
+    // the full lateral head envelope in the brow-to-chin height band, but stop
+    // before the rear skull so side/rear photographs can still own hair.
+    const horizontal = (position[0] - region.center[0]) / region.radii[0];
+    const vertical = (position[1] - region.center[1]) / region.radii[1];
+    return horizontal * horizontal + vertical * vertical <= 1
+      && position[2] >= region.minZ && position[2] <= region.maxZ;
+  }
+
   const normalizedDistance = position.reduce((sum, value, axis) =>
-    sum + ((value - region.center[axis]) / region.radii[axis]) ** 2, 0);
+    sum + ((value - region.center[axis]) / region.radii[axis]) **  2, 0);
   return normalizedDistance <= 1;
 }
 
@@ -1139,7 +1172,7 @@ export function fillUnobservedFaceColors(positions, colors, directlyObserved, fa
     throw new TypeError('Frontal face color fill requires matching position, color, and observation arrays.');
   }
   const height = clamp(Number(targetHeight) || 1.8, 0.5, 4);
-  const radius = clamp(Number(options.radius) || height * 0.038, height * 0.018, height * 0.065);
+  const radius = clamp(Number(options.radius) || height * 0.055, height * 0.018, height * 0.085);
   const cellSize = radius;
   const radiusSquared = radius * radius;
   const vertexCount = positions.length / 3;
@@ -1716,10 +1749,10 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
       faceDetailFrontAssignedCount: faceRegionFrontAssignedCount,
       cameraTriangleCounts,
       faceRegionCameraPolicy: hasFaceRegion
-        ? 'single-front-camera-across-brow-eye-nose-mouth-chin-region'
+        ? 'front-camera-owns-temple-to-chin-anterior-head-band; profile-cameras-only-own-rear-hair'
         : 'not-applied-no-face-region',
       faceDetailCameraPolicy: hasFaceRegion
-        ? 'single-front-camera-across-brow-eye-nose-mouth-chin-region'
+        ? 'front-camera-owns-temple-to-chin-anterior-head-band; profile-cameras-only-own-rear-hair'
         : 'not-applied-no-face-region',
       visibilitySamplesPerTriangle: 7,
       projection: 'pre-adjustment-photo-space-seven-point-depth-visibility-after-fit-studio-deformation',
@@ -1954,17 +1987,22 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     targetHeight * 0.052,
     Math.max(0.030, faceProfile.depth * 0.40 * scale('headDepth'))
   ];
-  // Texture ownership spans the complete visible facial feature area from the
-  // hairline/brows through eyes, nose, mouth and chin. It is wider than the
-  // small geometry ellipsoid, but stops before the rear skull/hair envelope.
-  // Only the frontal photo owns color in this region; side views still shape it.
+  // Facial features occupy the anterior head surface from temple to temple,
+  // not just the small central ellipsoid used for the subtle face-volume prior.
+  // A narrow ellipsoid let the side-profile eye/cheek be projected onto the
+  // lateral head as a second face. This anterior band covers the full measured
+  // head width from hairline/brows through nose, mouth and chin while excluding
+  // the rear skull, where side photographs are still needed for hair detail.
   const faceProjectionRegion = {
+    shape: 'anterior-head-face-band',
     center: [...faceCenter],
     radii: [
-      Math.max(faceRadii[0] * 1.55, faceProfile.width * 0.92 * scale('headWidth'), targetHeight * 0.075),
-      targetHeight * 0.105,
-      Math.max(faceRadii[2] * 2.0, faceProfile.depth * 0.82 * scale('headDepth'), targetHeight * 0.048)
-    ]
+      Math.max(faceProfile.outerWidth * 1.16, faceProfile.width * 1.48 * scale('headWidth'), targetHeight * 0.145),
+      targetHeight * 0.135,
+      Math.max(faceProfile.depth * 0.76 * scale('headDepth'), targetHeight * 0.070)
+    ],
+    minZ: faceProfile.depthCenter - faceProfile.depth * 0.20,
+    maxZ: faceProfile.depthCenter + faceProfile.depth * 1.24
   };
   const handShapes = ['left', 'right'].map((side) => {
     const track = tracks.arms[side];
@@ -2474,7 +2512,8 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
     positions, normals, colors, directlyObservedColors, targetHeight
   );
   const localFaceColorFallback = fillUnobservedFaceColors(
-    positions, colors, directlyObservedColors, surface.faceProjectionRegion, targetHeight
+    positions, colors, directlyObservedColors, surface.faceProjectionRegion, targetHeight,
+    { radius: targetHeight * 0.058 }
   );
   const topology = topologyDiagnostics(positions, indices);
   const colorCoverage = vertexCount ? sampledColorVertexCount / vertexCount : 0;
@@ -2628,8 +2667,11 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
       isUnifiedSurface: topology.connectedComponentCount === 1,
       faceCore: { center: [...surface.faceCore.center], radii: [...surface.faceCore.radii] },
       faceProjectionRegion: {
+        shape: surface.faceProjectionRegion.shape,
         center: [...surface.faceProjectionRegion.center],
-        radii: [...surface.faceProjectionRegion.radii]
+        radii: [...surface.faceProjectionRegion.radii],
+        minZ: surface.faceProjectionRegion.minZ,
+        maxZ: surface.faceProjectionRegion.maxZ
       },
       warning: 'One blended procedural surface with a mask-guarded multi-view UV photo atlas; no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, or hidden-anatomy inference is included.'
     }

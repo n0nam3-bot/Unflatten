@@ -132,6 +132,33 @@ export async function runTextureAtlasTests() {
     'the Right camera must never own a triangle that touches the front-owned face patch');
   assert.equal(crossingFaceAtlas.textureAtlasDiagnostics.fallbackTriangleCount, 1,
     'a profile-facing facial edge must use the local frontal color fallback rather than a second profile face');
+
+  const lateralTempleFace = {
+    positions: new Float32Array([
+      0.22, -0.045, 0.025,
+      0.22,  0.045, 0.025,
+      0.22, -0.045, 0.115
+    ]),
+    normals: new Float32Array([1, 0, 0, 1, 0, 0, 1, 0, 0]),
+    colors: new Float32Array(9).fill(0.68),
+    indices: new Uint32Array([0, 1, 2]),
+    faceProjectionRegion: {
+      shape: 'anterior-head-face-band',
+      center: [0, 0, 0.08],
+      radii: [0.28, 0.16, 0.18],
+      minZ: -0.05,
+      maxZ: 0.20
+    }
+  };
+  const lateralTempleAtlas = buildTemplateTextureAtlas(lateralTempleFace, views, 1.8);
+  assert.equal(lateralTempleAtlas.textureAtlasDiagnostics.faceRegionTriangleCount, 1,
+    'the face ownership region must include triangles on the lateral temple beyond the narrow central face ellipse');
+  assert.ok(lateralTempleAtlas.textureAtlasDiagnostics.faceRegionSideCameraRejectedCount > 0,
+    'the profile photo must be rejected on the lateral temple so it cannot draw a duplicate eye');
+  assert.equal(lateralTempleAtlas.textureAtlasDiagnostics.cameraTriangleCounts[1], 0,
+    'the Right profile camera must not own a facial triangle at the temple');
+  assert.equal(lateralTempleAtlas.textureAtlasDiagnostics.fallbackTriangleCount, 1,
+    'the lateral face should use bounded frontal color continuation rather than a second profile face texture');
   assert.equal(result.textureAtlas.pixels.length, result.textureAtlas.width * result.textureAtlas.height * 4);
   assert.equal(result.textureAtlasDiagnostics.texturedTriangleCoverage, 1);
   const photoSpaceAdjustedMesh = {

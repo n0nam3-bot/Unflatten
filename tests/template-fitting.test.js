@@ -172,6 +172,11 @@ function makeConnectedSideView(angleDegrees, color = [55, 60, 70]) {
 }
 
 export async function runTemplateFittingTests() {
+  const defaultResolutionFit = fitTemplateProfiles([
+    makeContourView(0), makeContourView(90), makeContourView(180), makeContourView(270)
+  ], { targetHeight: 1.8 });
+  assert.equal(defaultResolutionFit.sampleCount, 96,
+    'the default head/profile fit must use enough vertical rows to retain nose and chin contours');
   const normalizedFitAdjustments = normalizeTemplateShapeAdjustments({ headWidth: 99, legGap: -99, handSize: 12, unknownKey: 20 });
   assert.equal(normalizedFitAdjustments.headWidth, 35, 'Fit Studio adjustments must clamp excessive positive values');
   assert.equal(normalizedFitAdjustments.legGap, -35, 'Fit Studio adjustments must clamp excessive negative values');
@@ -514,9 +519,32 @@ export async function runTemplateFittingTests() {
   assert.ok(outsideFaceSideColor,
     'side photographs must remain eligible for the surrounding head and hair outside the facial region');
 
+  // The anterior face zone must include the temple/cheek side surface, not
+  // just the central frontal patch. Rear hair remains available to the side
+  // cameras beyond the measured anterior-depth boundary.
+  const anteriorHeadFaceBand = {
+    shape: 'anterior-head-face-band',
+    center: [0, 0, 0.08],
+    radii: [0.26, 0.18, 0.18],
+    minZ: -0.05,
+    maxZ: 0.20
+  };
+  const lateralProfileFace = sampleTemplateViewColor(
+    [rightProjectionView], [0.20, 0, 0.08], [1, 0, 0], 1.8,
+    { faceRegion: anteriorHeadFaceBand, regionPosition: [0.20, 0, 0.08] }
+  );
+  assert.equal(lateralProfileFace, null,
+    'a profile camera must not put its eye/cheek on the lateral temple surface of the same face');
+  const rearHairColor = sampleTemplateViewColor(
+    [rightProjectionView], [0.20, 0, -0.08], [1, 0, 0], 1.8,
+    { faceRegion: anteriorHeadFaceBand, regionPosition: [0.20, 0, -0.08] }
+  );
+  assert.ok(rearHairColor,
+    'the anterior face ownership band must stop before the rear skull so profile hair remains textured');
+
   const faceFillPositions = new Float32Array([
-    0.000, 0.000, 0.080,
-    0.012, 0.004, 0.082,
+    0.180, 0.000, 0.080,
+    0.215, 0.004, 0.082,
     0.32, 0.000, 0.080
   ]);
   const faceFillColors = new Float32Array([
@@ -526,7 +554,7 @@ export async function runTemplateFittingTests() {
   ]);
   const faceFillObserved = new Uint8Array([1, 0, 0]);
   const faceFill = fillUnobservedFaceColors(
-    faceFillPositions, faceFillColors, faceFillObserved, faceRegion, 1.8, { radius: 0.06 }
+    faceFillPositions, faceFillColors, faceFillObserved, anteriorHeadFaceBand, 1.8, { radius: 0.085 }
   );
   assert.equal(faceFill.filledCount, 1,
     'the unobserved cheek surface should continue color locally from the front-owned facial patch');
@@ -589,6 +617,42 @@ export async function runTemplateFittingTests() {
   const reversedAsymmetricFit = fitTemplateProfiles([...asymmetricSideViews].reverse(), {
     targetHeight: 1.8, profileSamples: 36
   });
+  const noseSideViews = [
+    makeView(0, 24, [220, 150, 135]),
+    makeAsymmetricSideView(90),
+    makeView(180, 24, [205, 145, 130]),
+    makeAsymmetricSideView(270)
+  ];
+  for (const view of noseSideViews.filter((item) => item.angleDegrees === 90 || item.angleDegrees === 270)) {
+    // A short anterior protrusion in the side silhouette represents the nose
+    // tip. The opposing profile mirrors its screen edge but resolves to +Z.
+    for (let y = 34; y <= 35; y += 1) {
+      const startX = view.angleDegrees === 90 ? 99 : 26;
+      const endX = view.angleDegrees === 90 ? 102 : 29;
+      for (let x = startX; x <= endX; x += 1) {
+        const offset = y * view.width + x;
+        view.mask[offset] = 1;
+        view.pixels.set([165, 170, 185, 255], offset * 4);
+      }
+    }
+    view.bounds.minX = 26;
+    view.bounds.maxX = 102;
+    view.bounds.width = 77;
+  }
+  const featurePreservingFaceFit = fitTemplateProfiles(noseSideViews, {
+    targetHeight: 1.8, profileSamples: 96
+  });
+  const noseIndex = Math.round(0.155 * (featurePreservingFaceFit.profiles.length - 1));
+  const noseFront = featurePreservingFaceFit.profiles[noseIndex].depthCenter
+    + featurePreservingFaceFit.profiles[noseIndex].depth;
+  const neighboringFront = Math.max(
+    featurePreservingFaceFit.profiles[noseIndex - 2].depthCenter + featurePreservingFaceFit.profiles[noseIndex - 2].depth,
+    featurePreservingFaceFit.profiles[noseIndex + 2].depthCenter + featurePreservingFaceFit.profiles[noseIndex + 2].depth
+  );
+  assert.ok(noseFront > neighboringFront + 0.018,
+    'the higher-resolution head profile must retain a bounded nose-tip protrusion instead of smoothing it into an oval');
+  assert.equal(featurePreservingFaceFit.sideProfileDiagnostics.faceContourPolicy,
+    'bounded-raw-side-profile-relief-preserved-from-forehead-through-chin');
   assert.ok(Math.abs(reversedAsymmetricFit.profiles[headProfileIndex].depthCenter
     - asymmetricProfileFit.profiles[headProfileIndex].depthCenter) < 1e-5,
   'side-profile fitting must not depend on whether Right or Left was uploaded first');
@@ -688,8 +752,14 @@ export async function runTemplateFittingTests() {
     assert.ok(mesh.templateFit.faceProjectionRegion.radii[0] > mesh.templateFit.faceCore.radii[0]
       && mesh.templateFit.faceProjectionRegion.radii[1] > mesh.templateFit.faceCore.radii[1],
     'frontal texture ownership must span the brows, eyes, nose, mouth and chin instead of only a tiny face-core ellipsoid');
+    assert.equal(mesh.templateFit.faceProjectionRegion.shape, 'anterior-head-face-band');
+    assert.ok(mesh.templateFit.faceProjectionRegion.radii[0] > mesh.templateFit.faceCore.radii[0] * 2,
+      'frontal ownership must reach the lateral temple surface, not stop at the central face ellipsoid');
+    assert.ok(Number.isFinite(mesh.templateFit.faceProjectionRegion.minZ)
+      && mesh.templateFit.faceProjectionRegion.maxZ > mesh.templateFit.faceProjectionRegion.minZ,
+    'the anterior ownership band must preserve a measurable boundary before rear hair');
     assert.equal(mesh.surfaceDiagnostics.implicitGrid.faceRegionCameraPolicy,
-      'single-front-camera-across-brow-eye-nose-mouth-chin-region');
+      'front-camera-owns-temple-to-chin-anterior-head-band; profile-cameras-only-own-rear-hair');
     assert.equal(mesh.surfaceDiagnostics.implicitGrid.colorProjection, 'foreground-edge-preserving-bilinear-linear-light-consensus');
     const [gridX, gridY, gridZ] = mesh.surfaceDiagnostics.implicitGrid.dimensions;
     assert.ok(gridX <= 116 && gridY <= 264 && gridZ <= 86,

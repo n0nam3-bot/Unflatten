@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.9.3 · **Current development path:** Template-guided unified surface with genuine-view-constrained core cross-sections, local Fit Studio, inverse-mapped photo coordinates, guarded multi-view UV projection, continuity-regularized limb tracks, posterior arm-depth placement, one front-owned brow-to-chin facial texture region, and bounded local color continuation for unobserved face/top/bottom surfaces. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The older blocky visual-hull is only a coarse optional fallback and is not the target output.
+> **Application baseline:** v0.9.4 · **Current development path:** Template-guided unified surface with genuine-view-constrained core cross-sections, 96-row default head/profile fitting, bounded preservation of side-profile facial contour relief, posterior arm-depth placement, anterior-head-band frontal face ownership from temple to chin, bounded local color continuation for side-facing facial surfaces, and guarded multi-view UV projection. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The older blocky visual-hull is only a coarse optional fallback and is not the target output.
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages.
 
 ## Required reading order
@@ -23,6 +23,7 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 - v0.9.2 limits UV texture ownership inside the fitted face-core ellipsoid to the genuine Front (0°) camera. Side-profile photos continue to constrain silhouette/depth and texture surrounding hair/surface regions, but cannot paint a second profile eye/cheek over the same frontal face patch. This is a geometry-proxy camera policy, not facial landmark recognition.
 - v0.9.3 places the hanging arm/hand assemblies behind the torso centreline using a bounded posterior prior. The 90°/270° side silhouettes still supply unsigned depth magnitude only; they do not intrinsically identify anterior versus posterior placement. The same offset is used by the arm SDF, hand/thumb volumes, and inverse photo-coordinate mapping.
 - v0.9.3 widens frontal face texture ownership from the small face-core ellipsoid to one fitted facial-photo region spanning hairline/brows, eyes, nose, mouth, and chin. Any triangle touching the region in its seven-point test is restricted to the genuine Front (0°) photo; vertex-color sampling follows the same rule. Nearby unobserved cheek/chin vertices may borrow only short-range, color-compatible frontal samples. Side views continue shaping the profile and texturing hair/head outside that region. This does not automatically locate semantic facial landmarks or create a rigged anatomical face. The face volume is softly joined into the same head SDF.
+- v0.9.4 supersedes the v0.9.3 narrow facial region: front-photo ownership now spans the full measured lateral head width through the brow-to-chin band, with an anterior-Z boundary that ends before rear hair. Profile-camera photos may still constrain head geometry and texture rear hair, but cannot paint a second eye/cheek on the temple or side of the same face. The same region is enforced in vertex-color sampling, seven-point per-triangle UV selection, and local frontal-color continuation. Default profile sampling increases from 60 to 96 rows (maximum 112), and a bounded portion of raw side-profile contour relief is preserved between forehead and chin so small nose/lip/chin silhouette features are not erased by uniform smoothing. This is still deterministic silhouette/profile fitting, not facial landmark detection, semantic segmentation, or a rigged anatomical face.
 - v0.9.2 forbids direct axial front/back pixel projection onto top/bottom-dominant surfaces. A bounded spatial lookup may continue colors from nearby directly observed mesh vertices; farther unsupported crown/underside areas retain the neutral fallback. Record direct, locally filled, and neutral vertex counts separately.
 - Photos and masks remain in memory in the browser and are never transmitted by the reconstruction pipeline. Preserve mobile controls, accessible errors/progress, and device-aware CPU/memory use.
 - Preserve GitHub Pages compatibility: native HTML/CSS/JavaScript ES modules, no build tool or required local installation. Three.js is a pinned ESM dependency used for display/export, not reconstruction.
@@ -72,7 +73,7 @@ The maintainer uses GitHub Mobile/Web rather than a local code editor or termina
 
 ## FILES TO DELETE
 
-- None in v0.9.3. Retired experiments remain isolated because their files/tests are still referenced by the audit; no path is safe to delete in this release.
+- None in v0.9.4. Retired experiments remain isolated because their files/tests are still referenced by the audit; no path is safe to delete in this release.
 
 ## Required close-out
 

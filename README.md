@@ -2,7 +2,12 @@
 
 **Unflatten** is a free, browser-based 2D-to-3D reconstruction experiment. It builds a downloadable directional mesh from reference photos locally in the browser. It is static GitHub Pages software: no backend, reconstruction API, hosted AI, paid service, or account is required.
 
-> **Current baseline: v0.9.3.** Template-guided is the selected browser-based development path. Its unified core intersects measured per-height silhouette intervals from genuine views, with local Fit Studio corrections. The older directional visual-hull method remains available only as a coarse, potentially blocky fallback; it is not the target model quality. Reconstruction and editing stay entirely in the browser, with no backend, hosted AI or paid service.
+> **Current baseline: v0.9.4.** Template-guided is the selected browser-based development path. Its unified core intersects measured per-height silhouette intervals from genuine views, with local Fit Studio corrections. The older directional visual-hull method remains available only as a coarse, potentially blocky fallback; it is not the target model quality. Reconstruction and editing stay entirely in the browser, with no backend, hosted AI or paid service.
+
+
+## v0.9.4 — continuous frontal face across the temples
+
+v0.9.3 still allowed a side-profile eye/cheek to land on the lateral head outside its narrow frontal texture region. v0.9.4 gives the genuine Front camera ownership of one anterior head band spanning temple-to-temple and brow-to-chin, while leaving the rear skull available for profile-photo hair texture. The same rule controls vertex colors, per-triangle UV assignment, and short-range face-color continuation. Default head/profile fitting now uses 96 vertical rows and preserves a bounded amount of measured side-profile relief through the face, helping retain the nose, lip, and chin outline rather than smoothing it into an oval. This is still a geometric/profile prior, not semantic facial-landmark recognition. The maintained character must be re-exported and visually reviewed.
 
 ## v0.9.1 — extended measured garment section
 
