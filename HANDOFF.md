@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.9.5 · **Current development path:** Template-guided unified surface with genuine-view-constrained core cross-sections, 96-row default head/profile fitting, bounded preservation of side-profile facial contour relief, posterior arm-depth placement, anterior-head-band frontal face ownership from temple to chin, bounded local color continuation for side-facing facial surfaces, and guarded multi-view UV projection. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The older blocky visual-hull is only a coarse optional fallback and is not the target output.
+> **Application baseline:** v0.9.6 · **Current development path:** Template-guided unified surface with genuine-view-constrained core cross-sections, 96-row default head/profile fitting, bounded preservation of side-profile facial contour relief, posterior arm-depth placement, anterior-head-band frontal face ownership from temple to chin, bounded local color continuation for side-facing facial surfaces, and guarded multi-view UV projection. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The older blocky visual-hull is only a coarse optional fallback and is not the target output.
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages.
 
 ## Required reading order
@@ -70,6 +70,10 @@ Before changing code, read this file, `README.md`, `ROADMAP.md`, `FILE_INDEX.md`
 ## v0.9.5 (supersedes the v0.9.4 face-ownership rule)
 
 Front-camera face ownership applies only where the surface normal faces forward (Z above 0.5). Sideways face surfaces use genuine profile photos; forcing them to Front left them blank.
+
+## v0.9.6 Guided mode (maintainer direction: no AI; user marks are acceptable)
+
+`src/core/guided-model.js` plus `src/ui/landmark-picker.js` is the main path for further quality work. It intentionally uses separate overlapping closed parts; the single-surface invariant applies to the older template proxy only.
 
 ## ZIP-only delivery protocol
 

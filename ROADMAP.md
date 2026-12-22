@@ -12,6 +12,12 @@
 
 # Unflatten roadmap
 
+## Implemented — v0.9.6 guided tap-to-mark character (rendered from maintainer photos; phone review pending)
+
+- [x] Tap 15 front and 7 side points; build head, torso, arms, hands and legs as separate closed parts with photo textures.
+- [ ] Fix square shoulders and skirt hem, eye distortion, inner-leg texture streaks, and give feet and hair their own parts.
+- [ ] Save marks between rebuilds, zoom while marking, connect Fit Studio, add a regression test.
+
 ## Implemented — v0.9.5 profile face restored (maintained-character review pending)
 
 - [x] Front-only face ownership now applies only to forward-facing surfaces (within 60°), so side photos paint the profile face again.
@@ -72,7 +78,7 @@
 
 This document records implementation status. Move an item to **Completed** only after implementation is present, deterministic tests pass, and behavior is verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.9.5` — Template-guided is the selected browser-based development path with local Fit Studio corrections and continuity-regularized front/back limb contour assignment. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
+**Current application baseline:** `v0.9.6` — Template-guided is the selected browser-based development path with local Fit Studio corrections and continuity-regularized front/back limb contour assignment. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
 
 ## Completed — v0.8.7 release-preflight forward compatibility
 

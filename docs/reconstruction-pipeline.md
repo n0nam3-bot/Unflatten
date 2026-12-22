@@ -1,4 +1,4 @@
-# Unflatten reconstruction pipeline — 0.9.5
+# Unflatten reconstruction pipeline — 0.9.6
 ## v0.9.4: anterior head-band ownership and retained face-profile relief
 
 v0.9.3 restricted side-profile texture only inside a relatively narrow ellipsoid. In the maintained orbit, the profile eye/cheek could still be assigned to triangles on the lateral temple outside that ellipsoid, so the frontal face and its side profile appeared as two separate faces. v0.9.4 replaces that texture boundary with an anterior head band: it spans the full measured lateral head envelope through the hairline/brow-to-chin height range, while its front/back depth bounds stop before the rear skull. The genuine Front (0°) camera owns texture in this band. Right/Left profile photographs remain available for geometric silhouette constraints and rear-hair texture outside the band, but cannot project a second eye or cheek onto the side of the face.

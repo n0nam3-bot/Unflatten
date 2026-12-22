@@ -9,8 +9,8 @@
  * collapse an existing triangle are rejected locally; the full update is
  * rolled back only if a valid surface cannot be preserved.
  */
-import { projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.9.5';
-import { createViewDepthBuffer, isPointVisibleInView } from '../utils/view-visibility.js?v=0.9.5';
+import { projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.9.6';
+import { createViewDepthBuffer, isPointVisibleInView } from '../utils/view-visibility.js?v=0.9.6';
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const radians = (degrees) => Number(degrees) * Math.PI / 180;

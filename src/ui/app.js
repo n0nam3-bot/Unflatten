@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.9.5';
-import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.9.5';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.9.5';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.9.5';
-import { createBufferGeometry, createTextureAtlasTexture, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.9.5';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.9.6';
+import { buildGuidedMesh } from '../core/guided-model.js?v=0.9.6';
+import { pickLandmarks } from './landmark-picker.js?v=0.9.6';
+import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.9.6';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.9.6';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.9.6';
+import { createBufferGeometry, createTextureAtlasTexture, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.9.6';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -18,7 +20,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.9.5';
+} from '../utils/photo-collection.js?v=0.9.6';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -736,7 +738,17 @@ async function runReconstruction() {
     }));
     templateViewsForRefit = templateMode ? templateViews : null;
     templateResolutionForRefit = templateMode ? resolution : null;
-    const reconstructedMesh = templateMode
+    const guided = elements.reconstructionMode?.value === 'guided';
+    let guidedMarks = null;
+    if (guided) {
+      guidedMarks = await pickLandmarks(preparedViews.map((view, index) => ({ ...view, angleDegrees: viewAngles[index], mirrored: false }))
+        );
+      if (!guidedMarks) throw new Error('Point marking was cancelled.');
+    }
+    const reconstructedMesh = guided
+      ? await buildGuidedMesh(preparedViews.map((view, index) => ({ ...view, angleDegrees: viewAngles[index], mirrored: false })),
+        guidedMarks, { targetHeight: 1.8, resolution })
+      : templateMode
       ? await reconstructTemplateGuidedMesh(templateViews, {
         resolution,
         targetHeight: 1.8,
@@ -755,6 +767,12 @@ async function runReconstruction() {
     setStatus('Preparing a compact, topology-checked mesh for preview and export…');
     const mesh = optimizeMeshForExport(reconstructedMesh);
     showMesh(mesh);
+    if (guided) {
+      setProgress(100);
+      updateStageState('complete', 100);
+      setStatus(`Guided model ready: ${mesh.parts.length} separate parts built from your marked points. Drag to inspect and export.`);
+      return;
+    }
     syncFitStudioState();
     setProgress(100);
     updateStageState('complete', 100);

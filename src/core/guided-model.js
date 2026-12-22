@@ -1,0 +1,158 @@
+// Landmark-guided character: each part is built separately from user-marked points and silhouettes.
+import { estimateSilhouetteCenterX } from './turntable-coordinates.js?v=0.9.6';
+import { buildTemplateTextureAtlas, fillUnobservedTopBottomColors, sampleTemplateViewColor } from './template-fitting.js?v=0.9.6';
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+export const FRONT_MARKS = [['chin', 'chin'], ['neck', 'base of the neck'],
+  ...['L', 'R'].flatMap((s) => { const w = s === 'L' ? 'LEFT side of picture' : 'RIGHT side of picture';
+    return [['shoulder' + s, `shoulder, ${w}`], ['elbow' + s, `elbow, ${w}`], ['wrist' + s, `wrist, ${w}`], ['tip' + s, `fingertips, ${w}`]]; }),
+  ['hem', 'bottom edge of skirt or top, or the crotch'],
+  ['kneeL', 'knee, LEFT side of picture'], ['ankleL', 'ankle, LEFT side of picture'],
+  ['kneeR', 'knee, RIGHT side of picture'], ['ankleR', 'ankle, RIGHT side of picture']];
+export const SIDE_MARKS = [['neck', 'middle of the neck'], ['shoulder', 'middle of the shoulder'], ['elbow', 'middle of the elbow'],
+  ['wrist', 'middle of the wrist'], ['tip', 'fingertips'], ['knee', 'middle of the knee'], ['ankle', 'middle of the ankle']];
+
+export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8, resolution = 96 } = {}) {
+  const views = inputViews.filter((v) => !v.mirrored).map((v) => ({ ...v,
+    templateCenterX: estimateSilhouetteCenterX(v.mask, v.width, v.height, v.bounds) }));
+  const front = views.find((v) => v.angleDegrees === 0);
+  const side = views.find((v) => v.angleDegrees === 90) || views.find((v) => v.angleDegrees === 270);
+  if (!front || !side) throw new Error('Guided mode needs a front photo and a left or right side photo.');
+  const sign = side.angleDegrees === 90 ? 1 : -1;
+  const scale = (v) => v.bounds.height / H;
+  const row = (v, y) => Math.round(clamp(v.bounds.minY + (0.5 - y / H) * v.bounds.height, v.bounds.minY, v.bounds.maxY));
+  const F = {}, S = {};
+  for (const [k, p] of Object.entries(marks.front)) F[k] = { x: (p.x - front.templateCenterX) / scale(front), y: (0.5 - (p.y - front.bounds.minY) / front.bounds.height) * H };
+  for (const [k, p] of Object.entries(marks.side)) S[k] = sign * (p.x - side.templateCenterX) / scale(side);
+
+  // Foreground run at height y that contains (or is nearest to) world coordinate `at`.
+  const runsAt = (v, y, dir) => {
+    const py = row(v, y), out = [];
+    for (let x = 0, start = -1; x <= v.width; x++) {
+      const on = x < v.width && v.mask[py * v.width + x];
+      if (on && start < 0) start = x;
+      if (!on && start >= 0) {
+        const ends = [start, x].map((e) => dir * (e - v.templateCenterX) / scale(v));
+        out.push([Math.min(...ends), Math.max(...ends)]); start = -1;
+      }
+    }
+    return out;
+  };
+  const run = (v, y, at, dir = 1) => {
+    const gap = ([a, b]) => Math.max(a - at, at - b, 0);
+    return runsAt(v, y, dir).reduce((m, r) => (!m || gap(r) < gap(m) ? r : m), null);
+  };
+  // Outer extent of a solid part, so pale holes in a mask cannot shred it.
+  const span = (v, y, dir = 1, lo = -9, hi = 9) => {
+    const r = runsAt(v, y, dir).map(([a, b]) => [Math.max(a, lo), Math.min(b, hi)]).filter(([a, b]) => b > a);
+    return r.length ? [Math.min(...r.map((q) => q[0])), Math.max(...r.map((q) => q[1]))] : null;
+  };
+  const track = (pts) => (y) => {
+    const p = pts.filter((q) => q && Number.isFinite(q.y)).sort((a, b) => b.y - a.y);
+    let i = 0; while (i < p.length - 2 && y < p[i + 1].y) i++;
+    const a = p[i], b = p[i + 1] || a, t = a.y === b.y ? 0 : clamp((a.y - y) / (a.y - b.y), 0, 1);
+    return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+  };
+  const joint = (f, s) => F[f] && { x: F[f].x, y: F[f].y, z: S[s] ?? 0 };
+
+  const positions = [], indices = [], parts = [];
+  const loft = (name, top, bottom, rows, section, power = 2) => {
+    let rings = [];
+    for (let i = 0; i <= rows; i++) { const y = top + (bottom - top) * i / rows, s = section(y); if (s) rings.push({ y, ...s }); }
+    if (rings.length < 2) return;
+    rings = rings.map((r, i) => {
+      const n = [rings[i - 1] || r, r, rings[i + 1] || r], avg = (k) => (n[0][k] + 2 * n[1][k] + n[2][k]) / 4;
+      return { y: r.y, cx: avg('cx'), cz: avg('cz'), rx: avg('rx'), rz: avg('rz') };
+    });
+    const N = 32, base = positions.length / 3, curve = (c) => Math.sign(c) * Math.abs(c) ** (2 / power);
+    for (const r of rings) for (let j = 0; j < N; j++) {
+      const a = j / N * Math.PI * 2;
+      positions.push(r.cx + r.rx * curve(Math.cos(a)), r.y, r.cz + r.rz * curve(Math.sin(a)));
+    }
+    const at = (i, j) => base + i * N + (j % N);
+    for (let i = 0; i < rings.length - 1; i++) for (let j = 0; j < N; j++) {
+      indices.push(at(i, j), at(i, j + 1), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j));
+    }
+    for (const [i, up] of [[0, true], [rings.length - 1, false]]) {
+      const c = positions.length / 3; positions.push(rings[i].cx, rings[i].y, rings[i].cz);
+      for (let j = 0; j < N; j++) indices.push(c, at(i, up ? j + 1 : j), at(i, up ? j : j + 1));
+    }
+    parts.push(name);
+  };
+  const ellipse = (x, z) => ({ cx: (x[0] + x[1]) / 2, cz: (z[0] + z[1]) / 2, rx: Math.max(0.006, (x[1] - x[0]) / 2), rz: Math.max(0.006, (z[1] - z[0]) / 2) });
+
+  const arms = ['L', 'R'].map((s) => {
+    const pts = [joint('shoulder' + s, 'shoulder'), joint('elbow' + s, 'elbow'), joint('wrist' + s, 'wrist')];
+    if (pts.some((p) => !p)) return null;
+    const w = run(front, pts[2].y, pts[2].x);
+    return { s, pts, at: track(pts), tipY: F['tip' + s]?.y ?? pts[2].y, r: clamp(w ? (w[1] - w[0]) / 2 : 0.03, 0.015, 0.05) };
+  }).filter(Boolean);
+
+  const topY = H / 2, hem = F.hem?.y ?? -0.1, chin = F.chin?.y ?? H * 0.33, neck = F.neck?.y ?? chin - 0.04;
+  const core = (y) => {
+    let lo = -9, hi = 9;
+    for (const arm of arms) {
+      if (y > arm.pts[0].y - 0.08 || y < arm.tipY) continue;
+      const edge = arm.at(Math.max(y, arm.pts[2].y)).x;
+      if (edge < 0) lo = Math.max(lo, edge + arm.r); else hi = Math.min(hi, edge - arm.r);
+    }
+    const x = span(front, y, 1, lo, hi), z = span(side, y, sign);
+    return x && z ? ellipse(x, z) : null;
+  };
+  loft('head', topY - 0.004, neck, 48, core, 2.2);
+  loft('torso', neck, hem, 56, core, 2.5);
+
+  for (const arm of arms) {
+    loft('arm-' + arm.s, arm.pts[0].y, arm.pts[2].y, 30, (y) => {
+      const c = arm.at(y), w = run(front, y, c.x), half = w ? (w[1] - w[0]) / 2 : 9;
+      const alone = half <= arm.r * 2, r = alone ? half : arm.r * 1.5;
+      return { cx: alone ? (w[0] + w[1]) / 2 : c.x, cz: c.z, rx: r, rz: r };
+    });
+    const tip = joint('tip' + arm.s, 'tip');
+    if (tip) {
+      const hand = track([arm.pts[2], tip]);
+      loft('hand-' + arm.s, arm.pts[2].y, tip.y, 14, (y) => {
+        const c = hand(y), w = run(front, y, c.x), r = clamp(w ? (w[1] - w[0]) / 2 : arm.r, arm.r * 0.4, arm.r * 1.6);
+        return { cx: c.x, cz: c.z, rx: r, rz: r * 0.7 };
+      });
+    }
+  }
+  for (const s of ['L', 'R']) {
+    const knee = joint('knee' + s, 'knee'), ankle = joint('ankle' + s, 'ankle'); if (!knee || !ankle) continue;
+    const leg = track([{ x: ankle.x, y: hem + 0.06, z: knee.z }, knee, ankle]);
+    loft('leg-' + s, hem + 0.06, -H / 2 + 0.004, 56, (y) => {
+      const c = leg(Math.max(y, ankle.y)), x = run(front, y, c.x), z = run(side, y, c.z, sign);
+      if (!x || !z) return null;
+      if (x[1] - x[0] > 0.2) { if (c.x < 0) x[1] = Math.min(x[1], 0); else x[0] = Math.max(x[0], 0); }
+      return ellipse(x, z);
+    });
+  }
+
+  const P = new Float32Array(positions), normals = new Float32Array(P.length);
+  for (let t = 0; t < indices.length; t += 3) {
+    const [a, b, c] = [indices[t] * 3, indices[t + 1] * 3, indices[t + 2] * 3];
+    const u = [0, 1, 2].map((k) => P[b + k] - P[a + k]), v = [0, 1, 2].map((k) => P[c + k] - P[a + k]);
+    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    for (const i of [a, b, c]) for (let k = 0; k < 3; k++) normals[i + k] += n[k];
+  }
+  const colors = new Float32Array(P.length).fill(0.45), seen = new Uint8Array(P.length / 3);
+  const head = core(chin + (topY - chin) * 0.3);
+  const faceRegion = head && { shape: 'anterior-head-face-band', center: [head.cx, chin + (topY - chin) * 0.35, head.cz],
+    radii: [head.rx * 1.05, (topY - chin) * 0.45, head.rz], minZ: head.cz, maxZ: head.cz + head.rz * 1.3 };
+  for (let i = 0; i < P.length; i += 3) {
+    const l = Math.hypot(normals[i], normals[i + 1], normals[i + 2]) || 1;
+    for (let k = 0; k < 3; k++) normals[i + k] /= l;
+    const color = sampleTemplateViewColor(views, [P[i], P[i + 1], P[i + 2]], [normals[i], normals[i + 1], normals[i + 2]], H, { faceRegion });
+    if (color) { colors.set(color.slice(0, 3), i); seen[i / 3] = 1; }
+  }
+  fillUnobservedTopBottomColors(P, normals, colors, seen, H);
+  const atlas = buildTemplateTextureAtlas({ positions: P, photoProjectionPositions: P, normals, colors,
+    indices: new Uint32Array(indices), faceProjectionRegion: faceRegion }, views, H, { depthBufferSize: 640 });
+  const out = atlas.positions, size = [0, 1, 2].map((k) => {
+    let lo = Infinity, hi = -Infinity; for (let i = k; i < out.length; i += 3) { lo = Math.min(lo, out[i]); hi = Math.max(hi, out[i]); }
+    return hi - lo;
+  });
+  return { ...atlas, colors: atlas.textureColors, indices: atlas.indices, vertexCount: out.length / 3, faceCount: atlas.indices.length / 3,
+    dimensions: { width: size[0], height: size[1], depth: size[2] }, resolution, effectiveViewCount: views.length,
+    surfaceMethod: 'guided-landmark-parts', mirroredViews: [], parts };
+}
