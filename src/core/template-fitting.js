@@ -291,15 +291,16 @@ function buildFrontDepthTrack(views, part, targetHeight, sampleCount) {
       }
       if (!extents.length) continue;
       const silhouetteHalfDepth = median(extents);
-      // Place both arms in a shared anterior plane, partially embedded in the
-      // torso envelope. Depth magnitude comes from the actual side silhouette;
+      // The maintained profile reference places the hanging sleeves behind
+      // the torso centreline. Side views still provide unsigned depth only;
+      // the posterior sign is an explicit character-shape prior, while
       // front/back contours remain the sole source of bilateral X identity.
       // The v0.7.7 radius multiplier left sleeves and calves almost planar:
       // it frequently collapsed to the minimum clamp despite valid side data.
       // Use separate, bounded volumetric radii for the two appendage regions.
       // The side camera still supplies magnitude only, never left/right identity.
       const centerZ = part === 'arm'
-        ? clamp(silhouetteHalfDepth * 0.36, targetHeight * 0.018, targetHeight * 0.065)
+        ? -clamp(silhouetteHalfDepth * 0.36, targetHeight * 0.018, targetHeight * 0.065)
         : 0;
       const radiusFactor = part === 'arm' ? 0.34 : 0.36;
       const radiusMinimum = part === 'arm' ? targetHeight * 0.020 : targetHeight * 0.022;
@@ -313,7 +314,7 @@ function buildFrontDepthTrack(views, part, targetHeight, sampleCount) {
     }
   }
 
-  const centers = interpolateSeries(centerValues, targetHeight * (part === 'arm' ? 0.060 : 0));
+  const centers = interpolateSeries(centerValues, part === 'arm' ? -targetHeight * 0.060 : 0);
   const radii = interpolateSeries(radiusValues, targetHeight * (part === 'arm' ? 0.030 : 0.032)).map((value) =>
     clamp(value, targetHeight * 0.018, targetHeight * 0.042)
   );
@@ -917,13 +918,28 @@ function sampleMaskedBilinear(view, x, y) {
   };
 }
 
+/** Test whether a point lies inside the fitted frontal facial-photo region. */
+function isWithinFaceProjectionRegion(position, region) {
+  if (!position || !region || !Array.isArray(region.center) || !Array.isArray(region.radii)
+    || region.center.length !== 3 || region.radii.length !== 3
+    || !position.every(Number.isFinite)
+    || !region.center.every(Number.isFinite)
+    || !region.radii.every((value) => Number.isFinite(value) && value > 0)) return false;
+  const normalizedDistance = position.reduce((sum, value, axis) =>
+    sum + ((value - region.center[axis]) / region.radii[axis]) ** 2, 0);
+  return normalizedDistance <= 1;
+}
+
 /**
  * Project a surface sample into every genuine camera that faces it. Bilinear
  * foreground-only samples are combined around the strongest-facing anchor;
- * incompatible views are rejected in linear light so face/clothing detail
- * does not ghost at camera seams. The returned channels stay source sRGB.
+ * incompatible views are rejected in linear light so detail does not ghost
+ * at camera seams. Inside the complete facial-feature region, only the genuine
+ * Front camera may contribute: side views shape the head but cannot stamp a
+ * second profile eye/cheek across the frontal face. The returned channels stay
+ * source sRGB.
  */
-export function sampleTemplateViewColor(views, position, normal, targetHeight) {
+export function sampleTemplateViewColor(views, position, normal, targetHeight, options = {}) {
   if (!Array.isArray(views) || !views.length || !position || !normal
     || !Number.isFinite(targetHeight) || targetHeight <= 0) return null;
   const horizontalNormalMagnitude = Math.hypot(normal[0], normal[2]);
@@ -934,13 +950,17 @@ export function sampleTemplateViewColor(views, position, normal, targetHeight) {
   // nearby directly observed mesh vertices; unsupported interiors stay neutral.
   if (topBottomDominant) return null;
 
+  const faceRegionPosition = options.regionPosition || position;
+  const frontalFaceRegion = isWithinFaceProjectionRegion(faceRegionPosition, options.faceRegion);
   const candidates = [];
   for (let viewIndex = 0; viewIndex < views.length; viewIndex += 1) {
     const view = views[viewIndex];
     if (!(view.pixels instanceof Uint8ClampedArray) && !(view.pixels instanceof Uint8Array)) continue;
     if (!(view.mask instanceof Uint8Array) || view.pixels.length !== view.width * view.height * 4
       || view.mask.length !== view.width * view.height) continue;
-    const angle = view.angleDegrees * Math.PI / 180;
+    const angleDegrees = ((view.angleDegrees % 360) + 360) % 360;
+    if (frontalFaceRegion && Math.min(angleDegrees, 360 - angleDegrees) > 2) continue;
+    const angle = angleDegrees * Math.PI / 180;
     const direction = [Math.sin(angle), 0, Math.cos(angle)];
     const facing = Math.max(0, normal[0] * direction[0] + normal[1] * direction[1] + normal[2] * direction[2]);
     if (facing <= 0.025) continue;
@@ -986,8 +1006,8 @@ export function sampleTemplateViewColor(views, position, normal, targetHeight) {
   return sum.map((value) => linearToSrgbChannel(value / totalWeight));
 }
 
-function sampleViewColor(views, position, normal, targetHeight) {
-  return sampleTemplateViewColor(views, position, normal, targetHeight);
+function sampleViewColor(views, position, normal, targetHeight, options = {}) {
+  return sampleTemplateViewColor(views, position, normal, targetHeight, options);
 }
 
 /**
@@ -1102,6 +1122,118 @@ export function fillUnobservedTopBottomColors(positions, normals, colors, direct
     filledCount += 1;
   }
   return { filledCount, unfilledCount, searchRadius: radius, method: 'bounded-nearest-observed-surface-color' };
+}
+
+/**
+ * Continue only frontal-photo color onto nearby unobserved vertices in the
+ * fitted face region. Side-profile pixels are never used as seeds. A compact
+ * spatial hash, robust local color anchor, and short radius prevent eye/brow
+ * line art from being smeared over the cheeks or chin; distant unsupported
+ * facial surfaces keep the neutral fallback.
+ */
+export function fillUnobservedFaceColors(positions, colors, directlyObserved, faceRegion,
+  targetHeight = 1.8, options = {}) {
+  if (!positions || !colors || !directlyObserved
+    || positions.length % 3 !== 0 || colors.length !== positions.length
+    || directlyObserved.length !== positions.length / 3) {
+    throw new TypeError('Frontal face color fill requires matching position, color, and observation arrays.');
+  }
+  const height = clamp(Number(targetHeight) || 1.8, 0.5, 4);
+  const radius = clamp(Number(options.radius) || height * 0.038, height * 0.018, height * 0.065);
+  const cellSize = radius;
+  const radiusSquared = radius * radius;
+  const vertexCount = positions.length / 3;
+  const buckets = new Map();
+  const cellCoordinate = (value) => Math.floor(value / cellSize);
+  const bucketKey = (x, y, z) => `${x}:${y}:${z}`;
+  for (let vertex = 0; vertex < vertexCount; vertex += 1) {
+    if (!directlyObserved[vertex]) continue;
+    const offset = vertex * 3;
+    const point = [positions[offset], positions[offset + 1], positions[offset + 2]];
+    if (!isWithinFaceProjectionRegion(point, faceRegion)) continue;
+    const key = bucketKey(cellCoordinate(point[0]), cellCoordinate(point[1]), cellCoordinate(point[2]));
+    let bucket = buckets.get(key);
+    if (!bucket) buckets.set(key, bucket = []);
+    bucket.push(vertex);
+  }
+
+  let filledCount = 0;
+  let unfilledCount = 0;
+  for (let vertex = 0; vertex < vertexCount; vertex += 1) {
+    if (directlyObserved[vertex]) continue;
+    const offset = vertex * 3;
+    const point = [positions[offset], positions[offset + 1], positions[offset + 2]];
+    if (!isWithinFaceProjectionRegion(point, faceRegion)) continue;
+    const cx = cellCoordinate(point[0]);
+    const cy = cellCoordinate(point[1]);
+    const cz = cellCoordinate(point[2]);
+    const nearest = [];
+    for (let dz = -1; dz <= 1; dz += 1) {
+      for (let dy = -1; dy <= 1; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
+          const bucket = buckets.get(bucketKey(cx + dx, cy + dy, cz + dz));
+          if (!bucket) continue;
+          for (const candidate of bucket) {
+            const candidateOffset = candidate * 3;
+            const distanceSquared = (point[0] - positions[candidateOffset]) ** 2
+              + (point[1] - positions[candidateOffset + 1]) ** 2
+              + (point[2] - positions[candidateOffset + 2]) ** 2;
+            if (distanceSquared <= radiusSquared) nearest.push({ vertex: candidate, distanceSquared });
+          }
+        }
+      }
+    }
+    if (!nearest.length) {
+      unfilledCount += 1;
+      continue;
+    }
+    nearest.sort((a, b) => a.distanceSquared - b.distanceSquared);
+    const nearby = nearest.slice(0, 9).map((item) => {
+      const sourceOffset = item.vertex * 3;
+      return {
+        ...item,
+        linear: [
+          srgbToLinearChannel(colors[sourceOffset]),
+          srgbToLinearChannel(colors[sourceOffset + 1]),
+          srgbToLinearChannel(colors[sourceOffset + 2])
+        ]
+      };
+    });
+    const medianChannel = [0, 1, 2].map((axis) => {
+      const values = nearby.map((item) => item.linear[axis]).sort((a, b) => a - b);
+      return values[Math.floor(values.length / 2)];
+    });
+    const sum = [0, 0, 0];
+    let totalWeight = 0;
+    for (const item of nearby) {
+      const colorDistance = Math.hypot(
+        item.linear[0] - medianChannel[0],
+        item.linear[1] - medianChannel[1],
+        item.linear[2] - medianChannel[2]
+      );
+      if (colorDistance > 0.16) continue;
+      const weight = 1 / (item.distanceSquared + cellSize * cellSize * 0.04);
+      for (let axis = 0; axis < 3; axis += 1) sum[axis] += item.linear[axis] * weight;
+      totalWeight += weight;
+    }
+    if (totalWeight <= 1e-8) {
+      unfilledCount += 1;
+      continue;
+    }
+    const confidence = clamp(1 - Math.sqrt(nearest[0].distanceSquared) / radius, 0, 1);
+    for (let axis = 0; axis < 3; axis += 1) {
+      const localLinear = sum[axis] / totalWeight;
+      const neutralLinear = srgbToLinearChannel([0.62, 0.66, 0.72][axis]);
+      colors[offset + axis] = linearToSrgbChannel(localLinear * confidence + neutralLinear * (1 - confidence));
+    }
+    filledCount += 1;
+  }
+  return {
+    filledCount,
+    unfilledCount,
+    searchRadius: radius,
+    method: 'bounded-local-frontal-face-color-continuation'
+  };
 }
 
 /**
@@ -1268,11 +1400,12 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
   if (!views.length) throw new Error('UV photo projection needs at least one genuine foreground-masked source view.');
 
   const maximumMaskGuard = clamp(Math.floor(Number(options.maskGuardPixels) || 2), 0, 4);
-  const faceCore = mesh.faceCore || options.faceCore || null;
-  const hasFaceCore = Array.isArray(faceCore?.center) && faceCore.center.length === 3
-    && Array.isArray(faceCore?.radii) && faceCore.radii.length === 3
-    && faceCore.center.every(Number.isFinite)
-    && faceCore.radii.every((value) => Number.isFinite(value) && value > 0);
+  const faceRegion = mesh.faceProjectionRegion || options.faceProjectionRegion
+    || mesh.faceCore || options.faceCore || null;
+  const hasFaceRegion = Array.isArray(faceRegion?.center) && faceRegion.center.length === 3
+    && Array.isArray(faceRegion?.radii) && faceRegion.radii.length === 3
+    && faceRegion.center.every(Number.isFinite)
+    && faceRegion.radii.every((value) => Number.isFinite(value) && value > 0);
   const cellSize = 512;
   const tileCount = views.length + 1; // The final tile is neutral white for unsupported faces.
   const columns = tileCount <= 4 ? 2 : tileCount <= 9 ? 3 : 4;
@@ -1411,9 +1544,9 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
   let depthRejectedSampleCount = 0;
   let depthMissingSampleCount = 0;
   let maskRejectedSampleCount = 0;
-  let faceDetailTriangleCount = 0;
-  let faceDetailSideCameraRejectedCount = 0;
-  let faceDetailFrontAssignedCount = 0;
+  let faceRegionTriangleCount = 0;
+  let faceRegionSideCameraRejectedCount = 0;
+  let faceRegionFrontAssignedCount = 0;
   const cameraTriangleCounts = Array(views.length).fill(0);
   const triangleCount = mesh.indices.length / 3;
 
@@ -1456,23 +1589,27 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
       (points[0][1] + points[1][1] + points[2][1]) / 3,
       (points[0][2] + points[1][2] + points[2][2]) / 3
     ];
-    const faceCoreDistance = hasFaceCore
-      ? worldCentroid.reduce((total, value, axis) => total
-        + ((value - faceCore.center[axis]) / faceCore.radii[axis]) ** 2, 0)
-      : Infinity;
-    const faceDetailZone = faceCoreDistance <= 1.65;
-    if (faceDetailZone) faceDetailTriangleCount += 1;
+    const worldMidpoint = (a, b) => [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5];
+    const faceRegionSamples = [
+      points[0], points[1], points[2],
+      worldMidpoint(points[0], points[1]), worldMidpoint(points[1], points[2]),
+      worldMidpoint(points[2], points[0]), worldCentroid
+    ];
+    const faceRegionZone = hasFaceRegion
+      && faceRegionSamples.some((point) => isWithinFaceProjectionRegion(point, faceRegion));
+    if (faceRegionZone) faceRegionTriangleCount += 1;
     if (normalLength > 1e-12 && !topBottomSurface) {
       for (let viewIndex = 0; viewIndex < views.length; viewIndex += 1) {
         const view = views[viewIndex];
         const angleDegrees = ((view.angleDegrees % 360) + 360) % 360;
-        // The measured face-core patch is frontal detail. Side-profile images
-        // remain valid for head/hair geometry outside this patch, but painting
-        // their profile eye/cheek over the front-photo face creates two faces
-        // in an oblique orbit view. Keep that patch owned by the genuine Front
-        // camera only; its silhouette/depth constraints still use every view.
-        if (faceDetailZone && Math.min(angleDegrees, 360 - angleDegrees) > 2) {
-          faceDetailSideCameraRejectedCount += 1;
+        // The fitted brow-to-chin facial region is front-photo detail.
+        // Side-profile images still shape the head and remain eligible for
+        // surrounding hair/head texture, but their eye/cheek pixels must not
+        // stamp a second face over the frontal features in oblique orbit views.
+        // Keep this entire facial region owned by the genuine Front camera;
+        // silhouette and depth constraints still use every genuine view.
+        if (faceRegionZone && Math.min(angleDegrees, 360 - angleDegrees) > 2) {
+          faceRegionSideCameraRejectedCount += 1;
           continue;
         }
         const angle = view.angleDegrees * Math.PI / 180;
@@ -1517,10 +1654,10 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
     if (selectedView >= 0) {
       texturedTriangleCount += 1;
       cameraTriangleCounts[selectedView] += 1;
-      if (faceDetailZone && Math.min(
+      if (faceRegionZone && Math.min(
         ((views[selectedView].angleDegrees % 360) + 360) % 360,
         360 - (((views[selectedView].angleDegrees % 360) + 360) % 360)
-      ) <= 2) faceDetailFrontAssignedCount += 1;
+      ) <= 2) faceRegionFrontAssignedCount += 1;
     }
 
     for (let corner = 0; corner < 3; corner += 1) {
@@ -1570,11 +1707,20 @@ export function buildTemplateTextureAtlas(mesh, inputViews, targetHeight, option
       topBottomFallbackTriangleCount,
       depthMissingSampleCount,
       maskRejectedSampleCount,
-      faceDetailTriangleCount,
-      faceDetailSideCameraRejectedCount,
-      faceDetailFrontAssignedCount,
+      faceRegionTriangleCount,
+      faceRegionSideCameraRejectedCount,
+      faceRegionFrontAssignedCount,
+      // Keep the former names as read-only aliases for existing result consumers.
+      faceDetailTriangleCount: faceRegionTriangleCount,
+      faceDetailSideCameraRejectedCount: faceRegionSideCameraRejectedCount,
+      faceDetailFrontAssignedCount: faceRegionFrontAssignedCount,
       cameraTriangleCounts,
-      faceDetailCameraPolicy: hasFaceCore ? 'front-camera-only-inside-fitted-face-core' : 'not-applied-no-face-core',
+      faceRegionCameraPolicy: hasFaceRegion
+        ? 'single-front-camera-across-brow-eye-nose-mouth-chin-region'
+        : 'not-applied-no-face-region',
+      faceDetailCameraPolicy: hasFaceRegion
+        ? 'single-front-camera-across-brow-eye-nose-mouth-chin-region'
+        : 'not-applied-no-face-region',
       visibilitySamplesPerTriangle: 7,
       projection: 'pre-adjustment-photo-space-seven-point-depth-visibility-after-fit-studio-deformation',
       projectionCoordinateSpace: mesh.photoProjectionPositions ? 'pre-adjustment-measured-photo-space' : 'geometry-world-space'
@@ -1739,9 +1885,9 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
   const coreSection = { start: 0.015, end: 0.775 };
 
   // The two arms share only an unsigned depth magnitude from profile views.
-  // Assign a small mirrored depth stagger as an explicit bilateral prior so
-  // the arms do not collapse into one ribbon when viewed from the side. The
-  // sign is not inferred from a side photo and remains bounded by sleeve size.
+  // The hanging-arm depth prior is posterior (negative Z); side profiles
+  // contribute unsigned depth magnitude but cannot infer that sign. A small
+  // mirrored stagger keeps both sleeves separated without exceeding sleeve size.
   const armDepthAt = (profile, t, side) => {
     const depthTrack = tracks.armDepth;
     const sampleT = clamp(t, depthTrack.start, depthTrack.end);
@@ -1750,7 +1896,7 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     const measuredCenter = sampleContourTrack(depthTrack, sampleT, 'centerZ');
     const priorRadius = profile.depth * 0.22;
     const radiusZ = Math.max(0.014, Math.min(0.075, priorRadius * (1 - support) + measuredRadius * support)) * armThicknessScale;
-    const priorCenter = profile.depth * 0.72;
+    const priorCenter = -profile.depth * 0.58;
     const baseCenterZ = priorCenter * (1 - support) + measuredCenter * support;
     const stagger = Math.min(targetHeight * 0.018, radiusZ * 0.42);
     const signedStagger = (side === 'left' ? -1 : 1) * stagger;
@@ -1808,6 +1954,18 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     targetHeight * 0.052,
     Math.max(0.030, faceProfile.depth * 0.40 * scale('headDepth'))
   ];
+  // Texture ownership spans the complete visible facial feature area from the
+  // hairline/brows through eyes, nose, mouth and chin. It is wider than the
+  // small geometry ellipsoid, but stops before the rear skull/hair envelope.
+  // Only the frontal photo owns color in this region; side views still shape it.
+  const faceProjectionRegion = {
+    center: [...faceCenter],
+    radii: [
+      Math.max(faceRadii[0] * 1.55, faceProfile.width * 0.92 * scale('headWidth'), targetHeight * 0.075),
+      targetHeight * 0.105,
+      Math.max(faceRadii[2] * 2.0, faceProfile.depth * 0.82 * scale('headDepth'), targetHeight * 0.048)
+    ]
+  };
   const handShapes = ['left', 'right'].map((side) => {
     const track = tracks.arms[side];
     const handX = sampleContourTrack(track, track.end, 'centerX');
@@ -1915,7 +2073,7 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
           distance = smoothMinimum(distance, legDistance, hipBlend);
         }
         const faceDistance = ellipsoidDistance(x, y, z, faceCenter, faceRadii);
-        distance = smoothMinimum(distance, faceDistance, 0.006);
+        distance = smoothMinimum(distance, faceDistance, 0.012);
         for (const shape of handShapes) {
           distance = smoothMinimum(distance,
             ellipsoidDistance(x, y, z, shape.center, shape.radii), 0.014);
@@ -2253,6 +2411,7 @@ async function buildSmoothUnionSurface({ profiles, tracks, targetHeight, resolut
     boundaryCappedLoopCount: repaired.cappedLoopCount,
     boundaryCappedEdgeCount: repaired.cappedEdgeCount,
     faceCore: { center: faceCenter, radii: faceRadii },
+    faceProjectionRegion,
     shapeAdjustments: { ...shapeAdjustments },
     bounds: { halfX, halfY, halfZ }
   };
@@ -2291,7 +2450,10 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
     const position = [positions[offset], positions[offset + 1], positions[offset + 2]];
     const photoPosition = [photoProjectionPositions[offset], photoProjectionPositions[offset + 1], photoProjectionPositions[offset + 2]];
     const normal = [normals[offset], normals[offset + 1], normals[offset + 2]];
-    const sampled = sampleViewColor(views, photoPosition, normal, targetHeight);
+    const sampled = sampleViewColor(views, photoPosition, normal, targetHeight, {
+      faceRegion: surface.faceProjectionRegion,
+      regionPosition: position
+    });
     const color = sampled || [0.62, 0.66, 0.72];
     colors[offset] = color[0]; colors[offset + 1] = color[1]; colors[offset + 2] = color[2];
     if (sampled) {
@@ -2311,10 +2473,14 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
   const localSurfaceColorFallback = fillUnobservedTopBottomColors(
     positions, normals, colors, directlyObservedColors, targetHeight
   );
+  const localFaceColorFallback = fillUnobservedFaceColors(
+    positions, colors, directlyObservedColors, surface.faceProjectionRegion, targetHeight
+  );
   const topology = topologyDiagnostics(positions, indices);
   const colorCoverage = vertexCount ? sampledColorVertexCount / vertexCount : 0;
   const textureProjection = buildTemplateTextureAtlas({
-    positions, photoProjectionPositions, normals, colors, indices, faceCore: surface.faceCore
+    positions, photoProjectionPositions, normals, colors, indices,
+    faceCore: surface.faceCore, faceProjectionRegion: surface.faceProjectionRegion
   }, views, targetHeight, {
     depthBufferSize: resolution >= 112 ? 640 : 512
   });
@@ -2380,8 +2546,10 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         sampledPoints: surface.gridSampleCount,
         activeCells: surface.activeCellCount,
         smoothUnionRadius: 0.024,
-        armBlend: 'measured-side-depth-with-mirrored-profile-stagger-and-extended-shoulder-taper',
+        armBlend: 'measured-posterior-side-depth-with-mirrored-profile-stagger-and-extended-shoulder-taper',
         armDepthCenterSeparation: surface.appendageDiagnostics.armDepthCenterSeparation,
+        leftArmCenterZ: surface.appendageDiagnostics.leftArmCenterZ,
+        rightArmCenterZ: surface.appendageDiagnostics.rightArmCenterZ,
         palmRadii: surface.appendageDiagnostics.palmRadii,
         thumbVolumeCount: surface.appendageDiagnostics.thumbVolumeCount,
         legBlend: 'measured-side-depth-with-left-right-stagger-and-extended-hip-taper',
@@ -2398,6 +2566,9 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         localSurfaceColorFallback: localSurfaceColorFallback.method,
         localSurfaceColorFallbackVertexCount: localSurfaceColorFallback.filledCount,
         neutralUnobservedTopBottomVertexCount: localSurfaceColorFallback.unfilledCount,
+        localFaceColorFallback: localFaceColorFallback.method,
+        localFaceColorFallbackVertexCount: localFaceColorFallback.filledCount,
+        neutralUnobservedFaceVertexCount: localFaceColorFallback.unfilledCount,
         gradientOrientation: 'world-x-right-y-up-z-forward',
         coreCrossSection: 'genuine-view-projection-strip-intersection-with-adaptive-rounded-convex-corners',
         coreCrossSectionViews: fitted.crossSectionDiagnostics.sourceViewCount,
@@ -2410,10 +2581,14 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
         gridSpacing: surface.gridSpacing,
         texturedTriangleCount: textureProjection.textureAtlasDiagnostics.texturedTriangleCount,
         texturedTriangleCoverage: textureProjection.textureAtlasDiagnostics.texturedTriangleCoverage,
-        faceDetailTriangleCount: textureProjection.textureAtlasDiagnostics.faceDetailTriangleCount,
-        faceDetailSideCameraRejectedCount: textureProjection.textureAtlasDiagnostics.faceDetailSideCameraRejectedCount,
-        faceDetailFrontAssignedCount: textureProjection.textureAtlasDiagnostics.faceDetailFrontAssignedCount,
-        faceDetailCameraPolicy: textureProjection.textureAtlasDiagnostics.faceDetailCameraPolicy,
+        faceRegionTriangleCount: textureProjection.textureAtlasDiagnostics.faceRegionTriangleCount,
+        faceRegionSideCameraRejectedCount: textureProjection.textureAtlasDiagnostics.faceRegionSideCameraRejectedCount,
+        faceRegionFrontAssignedCount: textureProjection.textureAtlasDiagnostics.faceRegionFrontAssignedCount,
+        faceRegionCameraPolicy: textureProjection.textureAtlasDiagnostics.faceRegionCameraPolicy,
+        faceDetailTriangleCount: textureProjection.textureAtlasDiagnostics.faceRegionTriangleCount,
+        faceDetailSideCameraRejectedCount: textureProjection.textureAtlasDiagnostics.faceRegionSideCameraRejectedCount,
+        faceDetailFrontAssignedCount: textureProjection.textureAtlasDiagnostics.faceRegionFrontAssignedCount,
+        faceDetailCameraPolicy: textureProjection.textureAtlasDiagnostics.faceRegionCameraPolicy,
         atlasDimensions: [textureProjection.textureAtlas.width, textureProjection.textureAtlas.height],
         shapeAdjustments: { ...shapeAdjustments }
       }
@@ -2452,6 +2627,10 @@ export async function reconstructTemplateGuidedMesh(inputViews, options = {}) {
       hasTextureAtlas: true,
       isUnifiedSurface: topology.connectedComponentCount === 1,
       faceCore: { center: [...surface.faceCore.center], radii: [...surface.faceCore.radii] },
+      faceProjectionRegion: {
+        center: [...surface.faceProjectionRegion.center],
+        radii: [...surface.faceProjectionRegion.radii]
+      },
       warning: 'One blended procedural surface with a mask-guarded multi-view UV photo atlas; no licensed base mesh, skeletal rig, skin weights, semantic anatomy recognition, or hidden-anatomy inference is included.'
     }
   };

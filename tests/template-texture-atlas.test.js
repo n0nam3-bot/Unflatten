@@ -110,6 +110,28 @@ export async function runTextureAtlasTests() {
   assert.equal(faceAtlas.textureAtlasDiagnostics.cameraTriangleCounts[1], 0,
     'the profile-facing face-detail triangle must not be textured by the Right camera');
   assert.equal(faceAtlas.textureAtlasDiagnostics.faceDetailFrontAssignedCount, 2);
+
+  const crossingFaceRegion = {
+    ...sourceMesh,
+    positions: new Float32Array([
+      0.000, 0.000, 0.000,
+      0.000, 0.100, 0.000,
+      0.000, 0.000, 0.100
+    ]),
+    normals: new Float32Array([1, 0, 0, 1, 0, 0, 1, 0, 0]),
+    colors: new Float32Array(9).fill(0.5),
+    indices: new Uint32Array([0, 1, 2]),
+    faceProjectionRegion: { center: [0, 0, 0], radii: [0.03, 0.03, 0.03] }
+  };
+  const crossingFaceAtlas = buildTemplateTextureAtlas(crossingFaceRegion, views, 1.8);
+  assert.equal(crossingFaceAtlas.textureAtlasDiagnostics.faceRegionTriangleCount, 1,
+    'a triangle touching the facial region at any corner or edge sample must be treated as facial');
+  assert.ok(crossingFaceAtlas.textureAtlasDiagnostics.faceRegionSideCameraRejectedCount > 0,
+    'a crossing triangle cannot switch to a side-profile photo merely because its centroid lies outside the face region');
+  assert.equal(crossingFaceAtlas.textureAtlasDiagnostics.cameraTriangleCounts[1], 0,
+    'the Right camera must never own a triangle that touches the front-owned face patch');
+  assert.equal(crossingFaceAtlas.textureAtlasDiagnostics.fallbackTriangleCount, 1,
+    'a profile-facing facial edge must use the local frontal color fallback rather than a second profile face');
   assert.equal(result.textureAtlas.pixels.length, result.textureAtlas.width * result.textureAtlas.height * 4);
   assert.equal(result.textureAtlasDiagnostics.texturedTriangleCoverage, 1);
   const photoSpaceAdjustedMesh = {

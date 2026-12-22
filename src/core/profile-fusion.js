@@ -11,7 +11,7 @@
  * applies a 10% raw-volume trim cap and restores the exact hull on safety or
  * topology failure.
  */
-import { projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.9.2';
+import { projectHeightNormalizedPoint } from './turntable-coordinates.js?v=0.9.3';
 
 const wrapDegrees = (value) => ((Number(value) % 360) + 360) % 360;
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));

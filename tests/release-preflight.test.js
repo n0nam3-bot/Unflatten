@@ -249,9 +249,11 @@ export function runReleasePreflightTests() {
       && templateTests.includes('front/back photographs must not be projected onto an unobserved top-facing surface')
       && templateTests.includes('distant unsupported underside must remain neutral'),
     'release preparation must preserve conservative local color continuation and neutral unsupported crown/underside regressions');
-    assert.ok(templateFitting.includes('front-camera-only-inside-fitted-face-core')
-      && atlasTests.includes('side-profile cameras must be excluded from the frontal face-detail patch'),
-    'release preparation must preserve frontal face texture ownership and the duplicate-profile-face regression');
+    assert.ok(templateFitting.includes('single-front-camera-across-brow-eye-nose-mouth-chin-region')
+      && templateFitting.includes('fillUnobservedFaceColors')
+      && atlasTests.includes('a crossing triangle cannot switch to a side-profile photo')
+      && templateTests.includes('posterior depth track'),
+    'release preparation must preserve posterior arm placement and one continuous front-owned facial region');
 
     const meshExporters = fs.readFileSync(path.join(temporaryRoot, 'src/utils/mesh-exporters.js'), 'utf8');
     assert.ok(meshExporters.includes('attributes.TEXCOORD_0 = 3')

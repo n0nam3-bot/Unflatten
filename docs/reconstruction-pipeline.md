@@ -1,4 +1,14 @@
-# Unflatten reconstruction pipeline — 0.9.2
+# Unflatten reconstruction pipeline — 0.9.3
+## v0.9.3: posterior hanging arms and one continuous frontal face-photo region
+
+The arm-depth track previously placed both sleeves in a positive-Z anterior plane, including its fallback when side measurements were missing. The maintained annotation identifies the desired hanging-arm position behind the torso. The measured side silhouette still provides only unsigned depth magnitude, so v0.9.3 applies an explicit, bounded posterior prior to measured and fallback centres. The same base centre is reused for sleeve geometry, palm/thumb placement, and inverse photo-coordinate mapping; the existing mirrored left/right stagger remains bounded. This is a default pose prior, not semantic identification of front/back arm articulation from two profile images.
+
+The old frontal texture lock covered only the compact face-core ellipsoid, leaving cheek and side-face triangles free to receive profile-eye/cheek texture. v0.9.3 adds a wider frontal face-photo region spanning the visible hairline/brow, eye, nose, mouth, and chin area. Both vertex-color sampling and UV assignment allow only the genuine Front (0°) photo inside this region. A triangle is considered facial when any of its three corners, three edge midpoints, or centroid touches the region, preventing a side-camera triangle from crossing the face boundary because its centroid lies just outside. Side photos still constrain the head profile and texture the surrounding hair/head surface outside this region.
+
+When a facial surface turns away from the front camera, the pipeline may continue color only from nearby directly observed frontal-face vertices using a short spatial radius, a robust local color anchor, and linear-light compatibility checks. It does not copy profile eyes/cheeks, extrapolate facial detail across the skull, or invent unsupported landmarks; distant vertices retain the neutral fallback. The procedural face volume also uses a softer SDF blend into the head. The frontal image supplies the actual brows, eyes, nose, mouth, and chin appearance; this is not semantic facial-landmark detection, a rigged face, or a complete anatomical reconstruction.
+
+Synthetic tests cover both arm-depth directions, side-camera rejection in the vertex and atlas paths, triangles crossing the face-region boundary, bounded frontal color continuation, and a closed unified surface. The maintained v0.9.2 screenshots establish the failure being addressed, but a new browser export is still required to visually accept the change.
+
 ## v0.9.2: frontal face texture ownership and conservative crown/underside color
 
 The fitted face-core patch now accepts UV photo ownership only from the genuine Front (0°) camera. Side-profile photos still contribute to geometry and may texture surrounding head/hair surfaces, but cannot place their profile eye/cheek over the same frontal face patch. This is a geometric region policy around the existing procedural face core, not semantic facial recognition.

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { fitTemplateProfiles, fitContourComponentTracks, sampleTemplateViewColor, repairSmallBoundaryLoops, reconstructTemplateGuidedMesh, normalizeTemplateShapeAdjustments, buildViewSectionPlanes, evaluateViewConstrainedSectionDistance, getViewSectionRoundingRadius, fillUnobservedTopBottomColors } from '../src/core/template-fitting.js';
+import { fitTemplateProfiles, fitContourComponentTracks, sampleTemplateViewColor, repairSmallBoundaryLoops, reconstructTemplateGuidedMesh, normalizeTemplateShapeAdjustments, buildViewSectionPlanes, evaluateViewConstrainedSectionDistance, getViewSectionRoundingRadius, fillUnobservedTopBottomColors, fillUnobservedFaceColors } from '../src/core/template-fitting.js';
 
 function makeView(angleDegrees, halfWidth, color) {
   const width = 128;
@@ -428,8 +428,8 @@ export async function runTemplateFittingTests() {
     'side-supported lower limbs must use measured depth instead of a thin fixed fraction');
   const supportedDepthPoints = contourTracks.armDepth.points.filter((point) => point.observations > 0);
   assert.ok(supportedDepthPoints.length > 8
-    && supportedDepthPoints.every((point) => point.centerZ > 0 && point.centerZ < 1.8 * 0.12),
-  '90° and 270° camera directions must produce a bounded canonical anterior depth track');
+    && supportedDepthPoints.every((point) => point.centerZ < 0 && point.centerZ > -1.8 * 0.12),
+  '90° and 270° side silhouettes must place the arms in the bounded posterior depth track');
 
   // Real side masks often merge the hanging sleeve with the jacket. They must
   // still constrain the arm-depth envelope even when each sampled row has only
@@ -449,8 +449,8 @@ export async function runTemplateFittingTests() {
   const connectedSideTracks = fitContourComponentTracks(connectedSideViews, { targetHeight: 1.8 });
   assert.ok(connectedSideTracks.supportedArmDepthSamples > 8,
     'connected side silhouettes must provide arm-depth support without a detached sleeve run');
-  assert.ok(connectedSideTracks.armDepth.points.some((point) => point.observations > 0 && point.centerZ > 0),
-    'connected side silhouettes must produce a positive, measured anterior arm-depth track');
+  assert.ok(connectedSideTracks.armDepth.points.some((point) => point.observations > 0 && point.centerZ < 0),
+    'connected side silhouettes must produce a negative, measured posterior arm-depth track');
   assert.ok(Math.max(...connectedSideTracks.armDepth.points.filter((point) => point.observations > 0)
     .map((point) => point.radiusZ)) >= 0.068,
   'connected sleeve/torso masks must still produce a rounded arm-depth envelope');
@@ -492,6 +492,52 @@ export async function runTemplateFittingTests() {
   'the genuine Left (270°) camera must sample positive model depth on the left side of its image');
   assert.ok(Math.abs(rightProjectionColor[0] - leftProjectionColor[0]) > 0.08,
     'opposed side cameras must not silently reuse mirrored horizontal texels');
+
+  const faceRegion = { center: [0, 0, 0.08], radii: [0.18, 0.18, 0.16] };
+  const facialSamplePosition = [0, 0, 0.08];
+  const frontalFaceColor = sampleTemplateViewColor(
+    [rightProjectionView, leftProjectionView, ...views.filter((view) => view.angleDegrees === 0)
+      .map((view) => ({ ...view, templateCenterX: view.bounds.centerX }))],
+    facialSamplePosition, [0.72, 0, 0.70], 1.8,
+    { faceRegion, regionPosition: facialSamplePosition }
+  );
+  assert.ok(frontalFaceColor && frontalFaceColor[0] > 0.7,
+    'the frontal photo must own the facial feature patch even when a side camera is also facing the triangle');
+  assert.equal(sampleTemplateViewColor(
+    [rightProjectionView, leftProjectionView], facialSamplePosition, [1, 0, 0], 1.8,
+    { faceRegion, regionPosition: facialSamplePosition }
+  ), null, 'a side profile must not paint a second eye/cheek onto the frontal facial region');
+  const outsideFaceSideColor = sampleTemplateViewColor(
+    [rightProjectionView], [0.4, 0, 0.08], [1, 0, 0], 1.8,
+    { faceRegion, regionPosition: [0.4, 0, 0.08] }
+  );
+  assert.ok(outsideFaceSideColor,
+    'side photographs must remain eligible for the surrounding head and hair outside the facial region');
+
+  const faceFillPositions = new Float32Array([
+    0.000, 0.000, 0.080,
+    0.012, 0.004, 0.082,
+    0.32, 0.000, 0.080
+  ]);
+  const faceFillColors = new Float32Array([
+    0.72, 0.43, 0.34,
+    0.62, 0.66, 0.72,
+    0.62, 0.66, 0.72
+  ]);
+  const faceFillObserved = new Uint8Array([1, 0, 0]);
+  const faceFill = fillUnobservedFaceColors(
+    faceFillPositions, faceFillColors, faceFillObserved, faceRegion, 1.8, { radius: 0.06 }
+  );
+  assert.equal(faceFill.filledCount, 1,
+    'the unobserved cheek surface should continue color locally from the front-owned facial patch');
+  assert.equal(faceFill.unfilledCount, 0,
+    'vertices outside the frontal face region must remain untouched rather than being counted as facial fill targets');
+  assert.ok(faceFillColors[3] > 0.60 && faceFillColors[5] < 0.55,
+    'local cheek continuation should preserve a compatible skin-tone color');
+  assert.ok(Math.abs(faceFillColors[6] - 0.62) < 1e-6
+    && Math.abs(faceFillColors[7] - 0.66) < 1e-6
+    && Math.abs(faceFillColors[8] - 0.72) < 1e-6,
+  'outside-face hair/skull colors must not be changed by the face-only continuation');
 
   // A side silhouette is intentionally asymmetric above the torso: the
   // character's face projects forward while the rear hair extends backward.
@@ -630,13 +676,20 @@ export async function runTemplateFittingTests() {
     assert.equal(mesh.surfaceDiagnostics.nonManifoldEdgeCount, 0);
     assert.equal(mesh.surfaceMethod, 'smooth-union-sdf-marching-tetrahedra');
     assert.ok(mesh.surfaceDiagnostics.implicitGrid.activeCells > 0);
-    assert.equal(mesh.surfaceDiagnostics.implicitGrid.armBlend, 'measured-side-depth-with-mirrored-profile-stagger-and-extended-shoulder-taper');
+    assert.equal(mesh.surfaceDiagnostics.implicitGrid.armBlend, 'measured-posterior-side-depth-with-mirrored-profile-stagger-and-extended-shoulder-taper');
+    assert.ok(appendageDiagnostics.leftArmCenterZ < 0 && appendageDiagnostics.rightArmCenterZ < 0,
+      'the final arm surface and both hand anchors must sit behind the torso centreline');
     assert.equal(mesh.surfaceDiagnostics.implicitGrid.legBlend, 'measured-side-depth-with-left-right-stagger-and-extended-hip-taper');
     assert.equal(mesh.surfaceDiagnostics.implicitGrid.shoulderBlend, 'broad-at-deltoid-tapering-through-upper-arm');
     assert.equal(mesh.surfaceDiagnostics.implicitGrid.hipBlend, 'broad-at-hip-tapering-through-upper-thigh');
     assert.ok(mesh.templateFit.faceCore.radii[2] > 0
       && mesh.templateFit.faceCore.radii[2] < fitted.profiles[6].depth * 0.5,
     'face proxy depth must stay close to the head envelope instead of projecting a large face mask');
+    assert.ok(mesh.templateFit.faceProjectionRegion.radii[0] > mesh.templateFit.faceCore.radii[0]
+      && mesh.templateFit.faceProjectionRegion.radii[1] > mesh.templateFit.faceCore.radii[1],
+    'frontal texture ownership must span the brows, eyes, nose, mouth and chin instead of only a tiny face-core ellipsoid');
+    assert.equal(mesh.surfaceDiagnostics.implicitGrid.faceRegionCameraPolicy,
+      'single-front-camera-across-brow-eye-nose-mouth-chin-region');
     assert.equal(mesh.surfaceDiagnostics.implicitGrid.colorProjection, 'foreground-edge-preserving-bilinear-linear-light-consensus');
     const [gridX, gridY, gridZ] = mesh.surfaceDiagnostics.implicitGrid.dimensions;
     assert.ok(gridX <= 116 && gridY <= 264 && gridZ <= 86,

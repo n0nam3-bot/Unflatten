@@ -12,6 +12,17 @@
 
 # Unflatten roadmap
 
+## Implemented — v0.9.3 posterior arm placement and continuous frontal face ownership (synthetic regressions passed; maintained-character review pending)
+
+- [x] Move the hanging arm/hand depth prior behind the torso centreline, including measured side-view tracks and the no-side-data fallback; preserve the bounded left/right stagger.
+- [x] Keep arm, palm, thumb, and inverse photo-coordinate mapping on the same posterior depth convention.
+- [x] Expand face texture ownership to one frontal region spanning the hairline/brows, eyes, nose, mouth, and chin rather than only the tiny face-core ellipsoid.
+- [x] Restrict both per-vertex color sampling and UV atlas ownership to the genuine Front camera inside that region; classify triangles using all seven visibility samples so a side-camera seam cannot slip across the facial boundary.
+- [x] Continue nearby unobserved cheek/chin color only from directly observed, compatible frontal-face colors; preserve neutral fallback outside the bounded search radius.
+- [x] Increase the face-to-head SDF blend radius so the small face volume joins the head surface more softly.
+- [x] Add regressions for posterior arm placement, side-camera exclusion, triangle/region boundary crossings, local face-color continuation, and unchanged side-photo eligibility outside the face.
+- [ ] Re-export the maintained character and review arms from front/side/oblique views plus the brows, eyes, nose, mouth, chin, and hairline at close range. The repository evidence currently contains screenshots of the v0.9.2 result, not a post-change export; visual acceptance remains pending.
+
 ## Implemented — v0.9.2 frontal texture ownership and conservative unobserved-surface color (synthetic regressions added; maintained-character review pending)
 
 - [x] Restrict triangles inside the fitted face-core ellipsoid to the genuine Front camera so side-profile eye/cheek pixels cannot create a second face in oblique orbit views.
@@ -44,7 +55,7 @@
 
 This document records implementation status. Move an item to **Completed** only after implementation is present, deterministic tests pass, and behavior is verified. A synthetic regression alone does not prove the maintained character looks correct.
 
-**Current application baseline:** `v0.9.2` — Template-guided is the selected browser-based development path with local Fit Studio corrections and continuity-regularized front/back limb contour assignment. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
+**Current application baseline:** `v0.9.3` — Template-guided is the selected browser-based development path with local Fit Studio corrections and continuity-regularized front/back limb contour assignment. The older directional visual-hull method remains available as a coarse, potentially blocky fallback; it is not the target model quality. The v0.6.3 constrained yaw-only camera-angle refinement remains active where identifiable. The template proxy remains experimental and requires maintained-character visual validation.
 
 ## Completed — v0.8.7 release-preflight forward compatibility
 
