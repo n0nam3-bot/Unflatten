@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { reconstructFromImages } from '../core/reconstructor.js?v=0.9.8';
-import { buildGuidedMesh } from '../core/guided-model.js?v=0.9.8';
-import { pickLandmarks } from './landmark-picker.js?v=0.9.8';
-import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.9.8';
-import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.9.8';
-import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.9.8';
-import { createBufferGeometry, createTextureAtlasTexture, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.9.8';
+import { reconstructFromImages } from '../core/reconstructor.js?v=0.9.9';
+import { buildGuidedMesh } from '../core/guided-model.js?v=0.9.9';
+import { pickLandmarks } from './landmark-picker.js?v=0.9.9';
+import { reconstructTemplateGuidedMesh } from '../core/template-fitting.js?v=0.9.9';
+import { analyzeMultiViewGeometry } from '../core/camera-geometry.js?v=0.9.9';
+import { createSilhouetteMask, getMaskBounds } from '../utils/image-processing.js?v=0.9.9';
+import { createBufferGeometry, createTextureAtlasTexture, downloadCompressedGLB, downloadCompressedOBJ, downloadGLB, downloadOBJ, downloadQuantizedGLB, optimizeMeshForExport } from '../utils/mesh-exporters.js?v=0.9.9';
 import {
   VIEW_DIRECTIONS,
   assignPhotoDirection,
@@ -20,7 +20,7 @@ import {
   findDuplicatePhotoFiles,
   mergePhotoFiles,
   removePhotoAt
-} from '../utils/photo-collection.js?v=0.9.8';
+} from '../utils/photo-collection.js?v=0.9.9';
 
 const AUTO_BACKGROUND_THRESHOLD = 26;
 const MAX_PHOTOS = 8;
@@ -134,6 +134,7 @@ function showMesh(mesh, refitCamera = true) {
   const geometry = createBufferGeometry(mesh, THREE);
   const texture = createTextureAtlasTexture(mesh, THREE);
   const material = new THREE.MeshStandardMaterial({
+    side: THREE.DoubleSide,
     vertexColors: true,
     map: texture,
     roughness: 0.82,

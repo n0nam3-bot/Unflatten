@@ -615,6 +615,7 @@ export async function createGLBBlob(mesh, THREE, GLTFExporter) {
   const geometry = createBufferGeometry(mesh, THREE);
   const map = createTextureAtlasTexture(mesh, THREE);
   const material = new THREE.MeshStandardMaterial({
+    side: THREE.DoubleSide,
     vertexColors: true, map, roughness: 0.82, metalness: 0.02
   });
   const scene = new THREE.Scene();

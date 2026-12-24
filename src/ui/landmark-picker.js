@@ -1,5 +1,5 @@
-import { FRONT_MARKS, SIDE_MARKS } from '../core/guided-model.js?v=0.9.8';
-import { estimateSilhouetteCenterX } from '../core/turntable-coordinates.js?v=0.9.8';
+import { FRONT_MARKS, SIDE_MARKS } from '../core/guided-model.js?v=0.9.9';
+import { estimateSilhouetteCenterX } from '../core/turntable-coordinates.js?v=0.9.9';
 
 let saved = { key: '', front: {}, side: {} }; // kept for this page visit so rebuilds need no retapping
 
@@ -10,7 +10,10 @@ export function pickLandmarks(views) {
   if (!front || !side) return Promise.reject(new Error('Guided mode needs a front photo and a left or right side photo.'));
   const steps = [...FRONT_MARKS.map(([k, t]) => ['front', front, k, t]), ...SIDE_MARKS.map(([k, t]) => ['side', side, k, t])];
   const key = [front, side].map((v) => `${v.width}x${v.height}:${v.bounds.minX},${v.bounds.maxX},${v.bounds.minY}`).join('|');
-  if (saved.key !== key) saved = { key, front: {}, side: {} };
+  if (saved.key !== key) {
+    saved = { key, front: {}, side: {} };
+    try { const old = JSON.parse(localStorage.getItem('unflatten-marks')); if (old?.key === key) saved = old; } catch { /* storage unavailable */ }
+  }
   const marks = { front: { ...saved.front }, side: { ...saved.side } };
   const center = (v) => estimateSilhouetteCenterX(v.mask, v.width, v.height, v.bounds);
 
@@ -39,7 +42,7 @@ export function pickLandmarks(views) {
   let i = 0, draft = null, note = '', zoom = 1;
 
   return new Promise((resolve) => {
-    const done = (value) => { if (value) saved = { key, ...value }; box.remove(); resolve(value); };
+    const done = (value) => { if (value) { saved = { key, ...value }; try { localStorage.setItem('unflatten-marks', JSON.stringify(saved)); } catch { /* storage unavailable */ } } box.remove(); resolve(value); };
     const draw = (typing) => {
       const [name, view, k, text] = steps[i];
       label.textContent = `${i + 1} of ${steps.length} · ${name} photo: ${text}. ${note}`;

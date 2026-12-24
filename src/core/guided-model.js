@@ -1,15 +1,16 @@
 // Landmark-guided character: each part is built separately from user-marked points and silhouettes.
-import { estimateSilhouetteCenterX } from './turntable-coordinates.js?v=0.9.8';
-import { buildTemplateTextureAtlas, fillUnobservedTopBottomColors, sampleTemplateViewColor } from './template-fitting.js?v=0.9.8';
+import { estimateSilhouetteCenterX } from './turntable-coordinates.js?v=0.9.9';
+import { buildTemplateTextureAtlas, fillUnobservedTopBottomColors, sampleTemplateViewColor } from './template-fitting.js?v=0.9.9';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-export const FRONT_MARKS = [['chin', 'chin'], ['neck', 'base of the neck'],
+export const FRONT_MARKS = [['chin', 'chin'], ['nose', 'tip of the nose'], ['brow', 'eyebrows, midway between them'],
+  ['faceL', 'edge of the face beside the eye, LEFT side of picture'], ['faceR', 'edge of the face beside the eye, RIGHT side of picture'], ['neck', 'base of the neck'],
   ...['L', 'R'].flatMap((s) => { const w = s === 'L' ? 'LEFT side of picture' : 'RIGHT side of picture';
     return [['shoulder' + s, `shoulder, ${w}`], ['elbow' + s, `elbow, ${w}`], ['wrist' + s, `wrist, ${w}`], ['tip' + s, `fingertips, ${w}`]]; }),
   ['hem', 'bottom edge of skirt or top, or the crotch'],
   ['kneeL', 'knee, LEFT side of picture'], ['ankleL', 'ankle, LEFT side of picture'],
   ['kneeR', 'knee, RIGHT side of picture'], ['ankleR', 'ankle, RIGHT side of picture']];
-export const SIDE_MARKS = [['neck', 'middle of the neck'], ['shoulder', 'middle of the shoulder'], ['elbow', 'middle of the elbow'],
+export const SIDE_MARKS = [['nose', 'tip of the nose'], ['chin', 'tip of the chin'], ['neck', 'middle of the neck'], ['shoulder', 'middle of the shoulder'], ['elbow', 'middle of the elbow'],
   ['wrist', 'middle of the wrist'], ['tip', 'fingertips'], ['knee', 'middle of the knee'], ['ankle', 'middle of the ankle']];
 
 export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8, resolution = 96 } = {}) {
@@ -56,26 +57,32 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
   const joint = (f, s) => F[f] && { x: F[f].x, y: F[f].y, z: S[s] ?? 0 };
 
   const positions = [], inset = [], indices = [], parts = [];
-  const loft = (name, top, bottom, rows, section, power = 2) => {
+  const loft = (name, top, bottom, rows, section, power = 2, N = 32, shape, skip) => {
     let rings = [];
     for (let i = 0; i <= rows; i++) { const y = top + (bottom - top) * i / rows, s = section(y); if (s) rings.push({ y, ...s }); }
     if (rings.length < 2) return;
-    for (let pass = 0; pass < (name === 'head' || name === 'torso' ? 6 : 2); pass++) rings = rings.map((r, i) => {
+    for (let pass = 0; pass < (name === 'body' ? 6 : 2); pass++) rings = rings.map((r, i) => {
       const n = [rings[i - 1] || r, r, rings[i + 1] || r], avg = (k) => (n[0][k] + 2 * n[1][k] + n[2][k]) / 4;
       return { y: r.y, cx: avg('cx'), cz: avg('cz'), rx: avg('rx'), rz: avg('rz') };
     });
-    const N = 32, base = positions.length / 3, curve = (c) => Math.sign(c) * Math.abs(c) ** (2 / power);
+    const base = positions.length / 3, curve = (c) => Math.sign(c) * Math.abs(c) ** (2 / power);
     for (const r of rings) for (let j = 0; j < N; j++) {
       const a = j / N * Math.PI * 2;
       const dx = r.rx * curve(Math.cos(a)), dz = r.rz * curve(Math.sin(a));
-      positions.push(r.cx + dx, r.y, r.cz + dz);
+      const z = shape ? shape(r.cx + dx, r.y, r.cz + dz) : r.cz + dz;
+      positions.push(r.cx + dx, r.y, z);
       // Sample slightly inside the outline so edges do not pick up background colour.
-      const k = name === 'head' ? 0.97 : 0.9;
-      inset.push(r.cx + dx * k, r.y, r.cz + dz * k);
+      const k = name === 'face' ? 1 : name === 'body' ? 0.95 : 0.9;
+      inset.push(r.cx + dx * k, r.y, r.cz + (z - r.cz) * k);
     }
     const at = (i, j) => base + i * N + (j % N);
+    const tri = (...t) => {
+      if (skip && skip(...[0, 1, 2].map((k) => (positions[t[0] * 3 + k] + positions[t[1] * 3 + k] + positions[t[2] * 3 + k]) / 3))) return;
+      indices.push(...t);
+    };
     for (let i = 0; i < rings.length - 1; i++) for (let j = 0; j < N; j++) {
-      indices.push(at(i, j), at(i, j + 1), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j));
+      tri(at(i, j), at(i, j + 1), at(i + 1, j));
+      tri(at(i, j + 1), at(i + 1, j + 1), at(i + 1, j));
     }
     for (const [i, up] of [[0, true], [rings.length - 1, false]]) {
       const c = positions.length / 3; positions.push(rings[i].cx, rings[i].y, rings[i].cz);
@@ -97,17 +104,45 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
   const core = (y) => {
     let lo = -9, hi = 9;
     for (const arm of arms) {
-      if (y > arm.pts[0].y - 0.08 || y < arm.tipY - 0.06) continue;
+      if (y > arm.pts[0].y - 0.08 || y < arm.tipY - 0.12) continue;
       const edge = arm.at(Math.max(y, arm.pts[2].y)).x;
       const pad = arm.r * (y < arm.pts[2].y + 0.02 ? 1.8 : 1);
       if (edge < 0) lo = Math.max(lo, edge + pad); else hi = Math.min(hi, edge - pad);
     }
-    const x = span(front, y, 1, lo, hi), z = span(side, y, sign);
+    let x = span(front, y, 1, lo, hi);
+    if (y < neck - 0.15) {
+      const joined = runsAt(front, y, 1).sort((a, b) => a[0] - b[0]).reduce((out, r) => {
+        const last = out[out.length - 1];
+        if (last && r[0] - last[1] < 3 / scale(front)) last[1] = r[1]; else out.push([...r]);
+        return out;
+      }, []);
+      const mid = joined.find(([a, b]) => a <= 0 && b >= 0);
+      if (mid) x = [Math.max(mid[0], lo), Math.min(mid[1], hi)];
+    }
+    const z = span(side, y, sign);
     return x && z ? ellipse(x, z) : null;
   };
-  loft('head', topY - 0.004, neck, 48, core, 2.2);
-  loft('torso', neck, hem, 56, core, 2.5);
-
+  // Separate face: an egg-shaped head with a real nose; the hair shell is pushed back to open a window for it.
+  let face = null;
+  if (F.nose && F.brow && F.faceL && F.faceR && Number.isFinite(S.nose) && Number.isFinite(S.chin)) {
+    const half = clamp(Math.abs(F.faceR.x - F.faceL.x) / 2, 0.025, 0.2), cx = (F.faceL.x + F.faceR.x) / 2;
+    const noseY = F.nose.y, browY = F.brow.y, crown = browY + (browY - chin) * 0.75;
+    const bump = half * 0.22, base = S.nose - bump, cz = base - half * 1.05;
+    const profile = track([{ x: S.chin - 0.004, z: 0, y: chin }, { x: base, z: 0, y: noseY }, { x: base - 0.004, z: 0, y: browY }, { x: cz + half * 0.3, z: 0, y: crown }]);
+    const zf = (y) => profile(y).x;
+    const rx = (y) => y > browY ? half * Math.sqrt(Math.max(0.05, 1 - ((y - browY) / (crown - browY)) ** 2))
+      : y > noseY ? half : half * (1 - 0.62 * clamp((noseY - y) / (noseY - chin), 0, 1) ** 1.6);
+    face = { half, cx, cz, noseY, browY, crown, bump, zf, rx };
+  }
+  const inWindow = face && ((x, y, z) => y > chin && y < face.browY && Math.abs(x - face.cx) < face.rx(y) * 0.93
+    && z > face.cz + (face.zf(y) - face.cz) * 0.2);
+  let low = hem;
+  while (low > hem - 0.1 && runsAt(front, low - 0.01, 1).some(([a, b]) => a < 0 && b > 0)) low -= 0.01;
+  loft('body', topY - 0.004, low, 110, core, 2.3, 48, undefined, inWindow);
+  if (face) {
+    loft('face', face.crown, chin, 56, (y) => ({ cx: face.cx, cz: face.cz, rx: face.rx(y), rz: face.zf(y) - face.cz }), 2, 64,
+      (x, y, z) => z > face.cz ? z + face.bump * Math.exp(-(((x - face.cx) / (face.half * 0.14)) ** 2) - ((y - face.noseY) / (face.half * 0.2)) ** 2) : z);
+  }
   for (const arm of arms) {
     loft('arm-' + arm.s, arm.pts[0].y, arm.pts[2].y, 30, (y) => {
       const c = arm.at(y), w = run(front, y, c.x), half = w ? (w[1] - w[0]) / 2 : 9;
@@ -126,11 +161,16 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
   for (const s of ['L', 'R']) {
     const knee = joint('knee' + s, 'knee'), ankle = joint('ankle' + s, 'ankle'); if (!knee || !ankle) continue;
     const leg = track([{ x: ankle.x, y: hem + 0.06, z: knee.z }, knee, ankle]);
+    const kx = run(front, knee.y, knee.x), kz = run(side, knee.y, knee.z, sign);
+    const cap = (r, c, ref) => {
+      const max = ref ? (ref[1] - ref[0]) * 0.72 : 0.08;
+      return r[1] - r[0] > max * 2 ? [c - max, c + max] : r;
+    };
     loft('leg-' + s, hem + 0.06, -H / 2 + 0.004, 56, (y) => {
       const c = leg(Math.max(y, ankle.y)), x = run(front, y, c.x), z = run(side, y, c.z, sign);
       if (!x || !z) return null;
       if (x[1] - x[0] > 0.2) { if (c.x < 0) x[1] = Math.min(x[1], 0); else x[0] = Math.max(x[0], 0); }
-      return ellipse(x, z);
+      return ellipse(cap(x, c.x, kx), cap(z, c.z, kz));
     });
   }
 
@@ -143,7 +183,8 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
   }
   const colors = new Float32Array(P.length).fill(0.45), seen = new Uint8Array(P.length / 3);
   const head = core(chin + (topY - chin) * 0.3);
-  const faceRegion = head && { shape: 'anterior-head-face-band', center: [head.cx, chin + (topY - chin) * 0.35, head.cz],
+  const faceRegion = face ? { shape: 'anterior-head-face-band', center: [face.cx, (face.browY + chin) / 2, face.cz],
+    radii: [face.half, (face.browY - chin) * 0.75, face.half], minZ: face.cz, maxZ: S.nose + 0.03 } : head && { shape: 'anterior-head-face-band', center: [head.cx, chin + (topY - chin) * 0.35, head.cz],
     radii: [head.rx * 1.05, (topY - chin) * 0.45, head.rz], minZ: head.cz, maxZ: head.cz + head.rz * 1.3 };
   for (let i = 0; i < P.length; i += 3) {
     const l = Math.hypot(normals[i], normals[i + 1], normals[i + 2]) || 1;
