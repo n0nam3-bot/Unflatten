@@ -1,6 +1,6 @@
 // Landmark-guided character: each part is built separately from user-marked points and silhouettes.
-import { estimateSilhouetteCenterX } from './turntable-coordinates.js?v=0.9.9';
-import { buildTemplateTextureAtlas, fillUnobservedTopBottomColors, sampleTemplateViewColor } from './template-fitting.js?v=0.9.9';
+import { estimateSilhouetteCenterX } from './turntable-coordinates.js?v=0.9.10';
+import { buildTemplateTextureAtlas, sampleTemplateViewColor } from './template-fitting.js?v=0.9.10';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const FRONT_MARKS = [['chin', 'chin'], ['nose', 'tip of the nose'], ['brow', 'eyebrows, midway between them'],
@@ -56,8 +56,8 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
   };
   const joint = (f, s) => F[f] && { x: F[f].x, y: F[f].y, z: S[s] ?? 0 };
 
-  const positions = [], inset = [], indices = [], parts = [];
-  const loft = (name, top, bottom, rows, section, power = 2, N = 32, shape, skip) => {
+  const positions = [], inset = [], flats = [], indices = [], parts = [], gone = new Set();
+  const loft = (name, top, bottom, rows, section, power = 2, N = 32, shape, cut) => {
     let rings = [];
     for (let i = 0; i <= rows; i++) { const y = top + (bottom - top) * i / rows, s = section(y); if (s) rings.push({ y, ...s }); }
     if (rings.length < 2) return;
@@ -69,15 +69,23 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
     for (const r of rings) for (let j = 0; j < N; j++) {
       const a = j / N * Math.PI * 2;
       const dx = r.rx * curve(Math.cos(a)), dz = r.rz * curve(Math.sin(a));
-      const z = shape ? shape(r.cx + dx, r.y, r.cz + dz) : r.cz + dz;
-      positions.push(r.cx + dx, r.y, z);
+      let x = r.cx + dx;
+      const z = shape ? shape(x, r.y, r.cz + dz) : r.cz + dz;
+      // Vertices inside the face opening slide to its edge, so the hair ends in a clean line.
+      if (cut && cut.test(x, r.y, z)) { gone.add(positions.length / 3); x = cut.edge(x, r.y); }
+      positions.push(x, r.y, z);
       // Sample slightly inside the outline so edges do not pick up background colour.
-      const k = name === 'face' ? 1 : name === 'body' ? 0.95 : 0.9;
-      inset.push(r.cx + dx * k, r.y, r.cz + (z - r.cz) * k);
+      const k = name === 'face' ? 0.95 : name === 'body' ? 0.95 : 0.65;
+      // Flattened depth makes limbs and cheeks use the clean front/back photos instead of the side photo.
+      const flat = name === 'face' ? 0.5 : name === 'body' ? 1 : 0.15;
+      inset.push(r.cx + (x - r.cx) * k, name.startsWith('arm') ? Math.min(r.y, top - 0.09) : r.y, r.cz + (z - r.cz) * k * flat);
+      flats.push(flat);
     }
     const at = (i, j) => base + i * N + (j % N);
     const tri = (...t) => {
-      if (skip && skip(...[0, 1, 2].map((k) => (positions[t[0] * 3 + k] + positions[t[1] * 3 + k] + positions[t[2] * 3 + k]) / 3))) return;
+      const moved = t.filter((i) => gone.has(i)).length;
+      // Drop the cells on the opening's top and bottom edges; they would stretch across the face.
+      if (moved === 3 || (moved && t.some((i) => !gone.has(i) && cut.column(positions[i * 3])))) return;
       indices.push(...t);
     };
     for (let i = 0; i < rings.length - 1; i++) for (let j = 0; j < N; j++) {
@@ -87,6 +95,7 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
     for (const [i, up] of [[0, true], [rings.length - 1, false]]) {
       const c = positions.length / 3; positions.push(rings[i].cx, rings[i].y, rings[i].cz);
       inset.push(rings[i].cx, rings[i].y, rings[i].cz);
+      flats.push(1);
       for (let j = 0; j < N; j++) indices.push(c, at(i, up ? j + 1 : j), at(i, up ? j : j + 1));
     }
     parts.push(name);
@@ -127,21 +136,25 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
   if (F.nose && F.brow && F.faceL && F.faceR && Number.isFinite(S.nose) && Number.isFinite(S.chin)) {
     const half = clamp(Math.abs(F.faceR.x - F.faceL.x) / 2, 0.025, 0.2), cx = (F.faceL.x + F.faceR.x) / 2;
     const noseY = F.nose.y, browY = F.brow.y, crown = browY + (browY - chin) * 0.75;
-    const bump = half * 0.22, base = S.nose - bump, cz = base - half * 1.05;
+    const bump = half * 0.1, base = S.nose - bump, cz = base - half * 1.05;
     const profile = track([{ x: S.chin - 0.004, z: 0, y: chin }, { x: base, z: 0, y: noseY }, { x: base - 0.004, z: 0, y: browY }, { x: cz + half * 0.3, z: 0, y: crown }]);
     const zf = (y) => profile(y).x;
     const rx = (y) => y > browY ? half * Math.sqrt(Math.max(0.05, 1 - ((y - browY) / (crown - browY)) ** 2))
       : y > noseY ? half : half * (1 - 0.62 * clamp((noseY - y) / (noseY - chin), 0, 1) ** 1.6);
     face = { half, cx, cz, noseY, browY, crown, bump, zf, rx };
   }
-  const inWindow = face && ((x, y, z) => y > chin && y < face.browY && Math.abs(x - face.cx) < face.rx(y) * 0.93
-    && z > face.cz + (face.zf(y) - face.cz) * 0.2);
+  const opening = face && {
+    column: (x) => Math.abs(x - face.cx) < face.half * 0.85,
+    test: (x, y, z) => y > chin + 0.012 && y < face.browY - 0.012 && Math.abs(x - face.cx) < face.rx(y) * 0.93
+      && z > face.cz + (face.zf(y) - face.cz) * 0.2,
+    edge: (x, y) => face.cx + (x < face.cx ? -1 : 1) * face.rx(y) * 0.93
+  };
   let low = hem;
   while (low > hem - 0.1 && runsAt(front, low - 0.01, 1).some(([a, b]) => a < 0 && b > 0)) low -= 0.01;
-  loft('body', topY - 0.004, low, 110, core, 2.3, 48, undefined, inWindow);
+  loft('body', topY - 0.004, low, 110, core, 2.3, 64, undefined, opening);
   if (face) {
     loft('face', face.crown, chin, 56, (y) => ({ cx: face.cx, cz: face.cz, rx: face.rx(y), rz: face.zf(y) - face.cz }), 2, 64,
-      (x, y, z) => z > face.cz ? z + face.bump * Math.exp(-(((x - face.cx) / (face.half * 0.14)) ** 2) - ((y - face.noseY) / (face.half * 0.2)) ** 2) : z);
+      (x, y, z) => z > face.cz ? z + face.bump * Math.exp(-(((x - face.cx) / (face.half * 0.2)) ** 2) - ((y - face.noseY) / (face.half * 0.22)) ** 2) : z);
   }
   for (const arm of arms) {
     loft('arm-' + arm.s, arm.pts[0].y, arm.pts[2].y, 30, (y) => {
@@ -189,10 +202,19 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
   for (let i = 0; i < P.length; i += 3) {
     const l = Math.hypot(normals[i], normals[i + 1], normals[i + 2]) || 1;
     for (let k = 0; k < 3; k++) normals[i + k] /= l;
-    const color = sampleTemplateViewColor(views, [Q[i], Q[i + 1], Q[i + 2]], [normals[i], normals[i + 1], normals[i + 2]], H, { faceRegion });
+    const k = flats[i / 3], n = [normals[i] * k, normals[i + 1] * k, normals[i + 2]], m = Math.hypot(...n) || 1;
+    const color = sampleTemplateViewColor(views, [Q[i], Q[i + 1], Q[i + 2]], n.map((v) => v / m), H, { faceRegion });
     if (color) { colors.set(color.slice(0, 3), i); seen[i / 3] = 1; }
   }
-  fillUnobservedTopBottomColors(P, normals, colors, seen, H);
+  // Points no photo can see take the colour of their neighbours instead of staying grey.
+  for (let pass = 0; pass < 24; pass++) {
+    const next = [];
+    for (let t = 0; t < indices.length; t += 3) {
+      const tri = indices.slice(t, t + 3), from = tri.find((i) => seen[i]);
+      if (from !== undefined) for (const i of tri) if (!seen[i]) next.push([i, from]);
+    }
+    for (const [i, from] of next) { colors.copyWithin(i * 3, from * 3, from * 3 + 3); seen[i] = 1; }
+  }
   const atlas = buildTemplateTextureAtlas({ positions: P, photoProjectionPositions: Q, normals, colors,
     indices: new Uint32Array(indices), faceProjectionRegion: faceRegion }, views, H, { depthBufferSize: 640 });
   const out = atlas.positions, size = [0, 1, 2].map((k) => {
@@ -201,5 +223,5 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
   });
   return { ...atlas, colors: atlas.textureColors, indices: atlas.indices, vertexCount: out.length / 3, faceCount: atlas.indices.length / 3,
     dimensions: { width: size[0], height: size[1], depth: size[2] }, resolution, effectiveViewCount: views.length,
-    surfaceMethod: 'guided-landmark-parts', mirroredViews: [], parts };
+    surfaceMethod: 'guided-landmark-parts', marks, mirroredViews: [], parts };
 }

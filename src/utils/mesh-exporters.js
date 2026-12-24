@@ -253,6 +253,7 @@ function* objTextChunks(mesh, options = {}) {
   const positionDecimals = Math.max(2, Math.min(6, Math.floor(options.positionDecimals ?? 3)));
   const colorDecimals = Math.max(2, Math.min(4, Math.floor(options.colorDecimals ?? 3)));
   yield '# Unflatten optimized reconstruction\n# Vertex colors use the OBJ RGB extension (sRGB)\no UnflattenModel\n';
+  if (mesh.marks) yield `# unflatten-marks ${JSON.stringify(mesh.marks)}\n`;
   const linesPerChunk = 4096;
   let lines = [];
   for (let index = 0; index < mesh.positions.length; index += 3) {
