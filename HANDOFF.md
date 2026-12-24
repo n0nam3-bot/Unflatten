@@ -1,6 +1,6 @@
 # UNFLATTEN — AI / ENGINEERING HANDOFF
 
-> **Application baseline:** v0.9.10 · **Current development path:** Guided tap-to-mark (default); Template-guided and visual hull are fallbacks. The visual-hull fallback keeps constrained yaw-only camera-angle refinement.
+> **Application baseline:** v0.9.11 · **Current development path:** Guided tap-to-mark (default); Template-guided and visual hull are fallbacks. The visual-hull fallback keeps constrained yaw-only camera-angle refinement.
 > **Repository:** `n0nam3-bot/Unflatten` · **Branch:** `main` · **Deployment:** GitHub Pages.
 
 ## Required reading order

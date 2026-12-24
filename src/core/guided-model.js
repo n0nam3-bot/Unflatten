@@ -1,6 +1,6 @@
 // Landmark-guided character: each part is built separately from user-marked points and silhouettes.
-import { estimateSilhouetteCenterX } from './turntable-coordinates.js?v=0.9.10';
-import { buildTemplateTextureAtlas, sampleTemplateViewColor } from './template-fitting.js?v=0.9.10';
+import { estimateSilhouetteCenterX } from './turntable-coordinates.js?v=0.9.11';
+import { buildTemplateTextureAtlas, sampleTemplateViewColor } from './template-fitting.js?v=0.9.11';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const FRONT_MARKS = [['chin', 'chin'], ['nose', 'tip of the nose'], ['brow', 'eyebrows, midway between them'],
@@ -56,7 +56,7 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
   };
   const joint = (f, s) => F[f] && { x: F[f].x, y: F[f].y, z: S[s] ?? 0 };
 
-  const positions = [], inset = [], flats = [], indices = [], parts = [], gone = new Set();
+  const positions = [], inset = [], flats = [], info = [], indices = [], parts = [], gone = new Set();
   const loft = (name, top, bottom, rows, section, power = 2, N = 32, shape, cut) => {
     let rings = [];
     for (let i = 0; i <= rows; i++) { const y = top + (bottom - top) * i / rows, s = section(y); if (s) rings.push({ y, ...s }); }
@@ -80,6 +80,7 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
       const flat = name === 'face' ? 0.5 : name === 'body' ? 1 : 0.15;
       inset.push(r.cx + (x - r.cx) * k, name.startsWith('arm') ? Math.min(r.y, top - 0.09) : r.y, r.cz + (z - r.cz) * k * flat);
       flats.push(flat);
+      info.push({ name, cx: r.cx, cz: r.cz, rx: r.rx, top });
     }
     const at = (i, j) => base + i * N + (j % N);
     const tri = (...t) => {
@@ -96,6 +97,7 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
       const c = positions.length / 3; positions.push(rings[i].cx, rings[i].y, rings[i].cz);
       inset.push(rings[i].cx, rings[i].y, rings[i].cz);
       flats.push(1);
+      info.push({ name, cx: rings[i].cx, cz: rings[i].cz, rx: rings[i].rx, top });
       for (let j = 0; j < N; j++) indices.push(c, at(i, up ? j + 1 : j), at(i, up ? j : j + 1));
     }
     parts.push(name);
@@ -215,8 +217,62 @@ export async function buildGuidedMesh(inputViews, marks, { targetHeight: H = 1.8
     }
     for (const [i, from] of next) { colors.copyWithin(i * 3, from * 3, from * 3 + 3); seen[i] = 1; }
   }
+  // Limbs, the front of the face and the neck are painted straight from the front/back photos,
+  // clamped inside their own outline, so they cannot pick up background or neighbouring parts.
+  function paintDirect(atlas) {
+    const back = views.find((v) => v.angleDegrees === 180) || front;
+    const sameOrder = atlas.indices.length === indices.length && indices.every((v, n) =>
+      [0, 1, 2].every((k) => Math.abs(atlas.positions[atlas.indices[n] * 3 + k] - P[v * 3 + k]) < 1e-5));
+    if (!sameOrder) return;
+    // One corner per triangle, so a front-painted face never shares a texture point with a back-painted one.
+    const source = atlas.indices, unshare = (a, size) => {
+      const out = new a.constructor(source.length * size);
+      source.forEach((v, n) => out.set(a.subarray(v * size, v * size + size), n * size));
+      return out;
+    };
+    for (const key of ['positions', 'normals', 'textureColors']) atlas[key] = unshare(atlas[key], 3);
+    atlas.uvs = unshare(atlas.uvs, 2);
+    atlas.indices = Uint32Array.from(source, (_, n) => n);
+    const old = atlas.textureAtlas, W = Math.max(old.width, front.width + back.width);
+    const h = old.height + Math.max(front.height, back.height), pixels = new Uint8ClampedArray(W * h * 4);
+    const copy = (src, sw, sh, x, y) => {
+      for (let r = 0; r < sh; r++) pixels.set(src.subarray(r * sw * 4, (r + 1) * sw * 4), ((y + r) * W + x) * 4);
+    };
+    copy(old.pixels, old.width, old.height, 0, 0);
+    copy(front.pixels, front.width, front.height, 0, old.height);
+    copy(back.pixels, back.width, back.height, front.width, old.height);
+    for (let i = old.height * W * 4 + 3; i < pixels.length; i += 4) pixels[i] = 255;
+    for (let i = 0; i < atlas.uvs.length; i += 2) { atlas.uvs[i] *= old.width / W; atlas.uvs[i + 1] *= old.height / h; }
+    for (let t = 0; t < indices.length; t += 3) {
+      const ids = indices.slice(t, t + 3), a = info[ids[0]];
+      const limb = /^(arm|hand|leg)/.test(a.name);
+      const faceFront = a.name === 'face' && ids.every((i) => P[i * 3 + 2] > info[i].cz && Math.abs(P[i * 3] - info[i].cx) < info[i].rx * 0.92);
+      const neckBand = face && a.name === 'body' && ids.every((i) => P[i * 3 + 1] > chin - 0.09 && P[i * 3 + 1] < chin + 0.012
+        && P[i * 3 + 2] > info[i].cz && Math.abs(P[i * 3] - face.cx) < face.half * 0.8);
+      if (!limb && !faceFront && !neckBand) continue;
+      const isFront = ids.reduce((sum, i) => sum + P[i * 3 + 2] - info[i].cz, 0) >= 0;
+      const view = isFront ? front : back, dir = isFront ? 1 : -1, margin = 3 / scale(view);
+      ids.forEach((i, c) => {
+        const { cx, rx, top } = info[i];
+        const y = a.name.startsWith('arm') ? Math.min(P[i * 3 + 1], top - 0.09) : Math.max(P[i * 3 + 1], -H / 2 + 0.015);
+        let x = P[i * 3];
+        if (limb) {
+          const r = run(view, y, cx, dir) || [cx - rx, cx + rx];
+          const lo = Math.max(r[0], cx - rx) + margin, hi = Math.min(r[1], cx + rx) - margin;
+          x = lo < hi ? clamp(cx + (x - cx) * 0.8, lo, hi) : (r[0] + r[1]) / 2;
+        }
+        const px = view.templateCenterX + dir * x * scale(view) + (view === front ? 0 : front.width);
+        const py = view.bounds.minY + (0.5 - y / H) * view.bounds.height + old.height;
+        const n = atlas.indices[t + c];
+        atlas.uvs[n * 2] = px / W; atlas.uvs[n * 2 + 1] = py / h;
+        atlas.textureColors.fill(1, n * 3, n * 3 + 3);
+      });
+    }
+    atlas.textureAtlas = { ...old, width: W, height: h, pixels };
+  }
   const atlas = buildTemplateTextureAtlas({ positions: P, photoProjectionPositions: Q, normals, colors,
     indices: new Uint32Array(indices), faceProjectionRegion: faceRegion }, views, H, { depthBufferSize: 640 });
+  paintDirect(atlas);
   const out = atlas.positions, size = [0, 1, 2].map((k) => {
     let lo = Infinity, hi = -Infinity; for (let i = k; i < out.length; i += 3) { lo = Math.min(lo, out[i]); hi = Math.max(hi, out[i]); }
     return hi - lo;
